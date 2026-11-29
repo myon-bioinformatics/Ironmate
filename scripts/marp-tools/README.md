@@ -1,6 +1,6 @@
 # Locked Marp integration tools
 
-Both `ci.yml` and `mcp-tests.yml` install this package with `npm ci --prefix scripts/marp-tools
+`ci.yml` installs this package with `npm ci --prefix scripts/marp-tools
 --ignore-scripts`. These are test tools, not Ironmate runtime dependencies. The root
 locked Playwright installation remains separate and is never replaced by these tools.
 

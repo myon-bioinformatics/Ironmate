@@ -149,11 +149,10 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert collector['with']['artifact-pattern'] == 'junit-*'
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "mcp-tests.yml"])
-def test_setup_junit_runs_before_tests_and_is_collected(workflow):
+def test_setup_junit_runs_before_tests_and_is_collected():
     import yaml
 
-    jobs = yaml.load((ROOT / ".github" / "workflows" / workflow).read_text(),
+    jobs = yaml.load((ROOT / ".github" / "workflows" / "ci.yml").read_text(),
                      Loader=yaml.BaseLoader)["jobs"]
     expected = []
     for job, first_test in (
@@ -204,11 +203,10 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
     ]
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "mcp-tests.yml"])
-def test_workflow_uses_locked_marp_tools(workflow):
+def test_workflow_uses_locked_marp_tools():
     import yaml
 
-    config = yaml.load((ROOT / '.github/workflows' / workflow).read_text(),
+    config = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(),
                        Loader=yaml.BaseLoader)
     jobs = config['jobs']
     assert config['permissions'] == {'contents': 'read'}

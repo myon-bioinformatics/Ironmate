@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "*.py"
+      - "ironlib/**"
       - "vendor.lock.json"
       - "vendor/**"
       - "scripts/**"
@@ -20,6 +21,7 @@ on:
     branches: [main]
     paths:
       - "*.py"
+      - "ironlib/**"
       - "vendor.lock.json"
       - "vendor/**"
       - "scripts/**"
@@ -73,12 +75,19 @@ jobs:
         run: |
           time uv sync --locked
           du -sk .venv "$(uv cache dir)"
-      - name: Fetch pinned shared vendor tool
+      - name: Resolve parent main for shared vendor tools
+        id: parent-vendor-tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -S scripts/parent_vendor_tools_resolve.py --emit-github-actions
+      - name: Fetch shared vendor tool at resolved parent main
         id: vendor_tool
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/myon-bioinformatics
-          ref: main
+          ref: ${{ steps.parent-vendor-tools.outputs.sha }}
           path: .vendor-sync-tools
           persist-credentials: false
       - name: Verify checked-in vendor copies
@@ -113,7 +122,8 @@ jobs:
             setup-uv=${{ steps.setup_uv.outcome }}
             setup-node=${{ steps.setup_node.outcome }}
             Install the locked Python environment=${{ steps.python_env.outcome }}
-            Fetch pinned shared vendor tool=${{ steps.vendor_tool.outcome }}
+            Resolve parent main for shared vendor tools=${{ steps.parent-vendor-tools.outcome }}
+            Fetch shared vendor tool at resolved parent main=${{ steps.vendor_tool.outcome }}
             Verify checked-in vendor copies=${{ steps.verify_vendor.outcome }}
             Recreate locked vendor files from GitHub=${{ steps.recreate_vendor.outcome }}
             Install pinned pptxgenjs and ExcelJS=${{ steps.npm_packages.outcome }}
@@ -197,15 +207,15 @@ jobs:
         run: |
           time uv sync --locked
           du -sk .venv "$(uv cache dir)"
-      # Share the audited, locked test-only CLIs with mcp-tests.yml without
-      # replacing the root Playwright installation used by browser tests.
+      # The test-only CLIs (Marp, Mermaid with its pinned Puppeteer peer) and all
+      # their transitive packages come from scripts/marp-tools/package-lock.json, not a live
+      # resolution: a floating peer once selected a puppeteer before its puppeteer-core existed.
       - name: Install pinned Node packages and the locked Marp CLI tools
         id: marp_tools
         run: |
           npm ci
           npm ci --prefix scripts/marp-tools --ignore-scripts --no-audit --no-fund
-      # The sibling MCP workflow writes this archive cache on main only.
-      # APT still checks each .deb against the current signed indexes.
+      # APT validates downloads against signed indexes. Only main saves the archive cache.
       - name: Restore apt downloads (written only by main)
         id: apt_restore
         timeout-minutes: 2
@@ -237,6 +247,18 @@ jobs:
         run: |
           grep -v '^#' scripts/apt-ci-uno.txt | xargs sudo apt-get install --no-install-recommends -y
           soffice --version
+      - name: Make apt downloads cacheable (main only)
+        id: apt_cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash  # pipefail: a failed --finish must fail the step, not be hidden by tee
+        run: sudo python3 -S scripts/configure_ci_apt.py --finish "$RUNNER_TEMP/apt-archives" | tee -a "$GITHUB_OUTPUT"
+      - name: Save apt downloads (main only, when they changed)
+        id: apt_save
+        if: steps.apt_cache.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: apt-${{ runner.os }}-marp-${{ github.run_id }}
       - name: Locate browser
         id: locate_browser
         shell: bash
@@ -254,6 +276,8 @@ jobs:
             Bound apt dependency setup=${{ steps.apt_config.outcome }}
             Install Japanese fonts for diagram evidence=${{ steps.japanese_fonts.outcome }}
             Install minimal LibreOffice for the UNO check=${{ steps.libreoffice.outcome }}
+            Make apt downloads cacheable (main only)=${{ steps.apt_cache.outcome }}
+            Save apt downloads (main only, when they changed)=${{ steps.apt_save.outcome }}
             Locate browser=${{ steps.locate_browser.outcome }}
         run: python3 -S scripts/ci_setup_junit.py marp build/test-results/setup.xml
       - name: Preserve setup JUnit before tests
@@ -338,8 +362,7 @@ jobs:
         timeout-minutes: 5
         run: >-
           npm install --prefix build/clipboard-tools --no-save --ignore-scripts --package-lock=false --no-audit --no-fund "playwright@>=1.64.1"
-      # The sibling MCP workflow populates this archive cache on main only.
-      # APT still validates downloads against the current signed indexes.
+      # Cache WebKit's larger dependency set. Chromium and Firefox use the runner's APT defaults.
       - name: Restore WebKit apt downloads (written only by main)
         id: apt_restore
         if: matrix.browser == 'webkit'
@@ -373,6 +396,18 @@ jobs:
         run: |
           node -p '"Playwright " + require("./build/clipboard-tools/node_modules/playwright/package.json").version'
           node build/clipboard-tools/node_modules/playwright/cli.js install ${{ matrix.browser }}
+      - name: Make apt downloads cacheable (main only)
+        id: apt_cache
+        if: matrix.browser == 'webkit' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash  # pipefail: a failed --finish must fail the step, not be hidden by tee
+        run: sudo python3 -S scripts/configure_ci_apt.py --finish "$RUNNER_TEMP/apt-archives" | tee -a "$GITHUB_OUTPUT"
+      - name: Save apt downloads (main only, when they changed)
+        id: apt_save
+        if: steps.apt_cache.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: apt-${{ runner.os }}-clipboard-${{ matrix.browser }}-${{ github.run_id }}
       - name: Record setup JUnit before tests
         if: ${{ !cancelled() }}
         env:
@@ -384,6 +419,8 @@ jobs:
             Bound apt dependency setup=${{ steps.apt_config.outcome }}
             Install clipboard browser OS dependencies=${{ steps.browser_os_deps.outcome }}
             Install browser matching the resolved Playwright package=${{ steps.browser_binary.outcome }}
+            Make apt downloads cacheable (main only)=${{ steps.apt_cache.outcome }}
+            Save apt downloads (main only, when they changed)=${{ steps.apt_save.outcome }}
         run: python3 -S scripts/ci_setup_junit.py clipboard-${{ matrix.browser }} build/test-results/setup.xml
       - name: Preserve setup JUnit before tests
         if: ${{ !cancelled() }}

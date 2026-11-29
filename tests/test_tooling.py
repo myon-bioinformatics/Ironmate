@@ -132,15 +132,8 @@ def test_workflow_keeps_coverage_budgets_and_setup_failure_visibility():
                          if step.get("name") == "Restore apt downloads (written only by main)")
     assert restore_index < setup_index < fonts_index
     restore = marp_steps[restore_index]
-    mcp = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())["jobs"]["marp-integration"]["steps"]
-    sibling_restore = next(step for step in mcp if step.get("name") == restore["name"])
-    producer = next(step for step in mcp if step.get("name") == "Save apt downloads (main only, when they changed)")
     assert restore["timeout-minutes"] == 2 and "if" not in restore
-    assert restore["uses"] == sibling_restore["uses"] and restore["uses"].startswith("actions/cache/restore@")
-    assert restore["with"] == sibling_restore["with"]
-    assert restore["with"]["path"] == producer["with"]["path"] == "${{ runner.temp }}/apt-archives"
-    assert restore["with"]["key"] == producer["with"]["key"]
-    assert all(not step.get("uses", "").startswith(("actions/cache@", "actions/cache/save@")) for step in marp_steps)
+    assert restore["uses"].startswith("actions/cache/restore@")
     setup_run = marp_steps[setup_index]["run"]
     assert 'sudo python3 -S scripts/configure_ci_apt.py --archives "$RUNNER_TEMP/apt-archives"' in setup_run
     assert "sudo apt-config dump" in setup_run and "Dir::Cache::Archives" in setup_run
@@ -195,14 +188,6 @@ def test_clipboard_workflow_uses_matching_browsers_with_version_floors_and_keeps
     assert restore["if"] == "matrix.browser == 'webkit'"
     assert restore["timeout-minutes"] == 2
     assert restore["uses"].startswith("actions/cache/restore@")
-    mcp_jobs = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())["jobs"]
-    mcp_steps = mcp_jobs["studio-clipboard"]["steps"]
-    producer = next(step for step in mcp_steps if step.get("name") == "Save apt downloads (main only, when they changed)")
-    sibling_restore = next(step for step in mcp_steps if step.get("name") == "Restore apt downloads (written only by main)")
-    assert restore["with"] == sibling_restore["with"]
-    assert restore["with"]["path"] == producer["with"]["path"] == "${{ runner.temp }}/apt-archives"
-    assert restore["with"]["key"] == producer["with"]["key"]
-    assert all(not step.get("uses", "").startswith(("actions/cache@", "actions/cache/save@")) for step in steps)
     assert apt["timeout-minutes"] == 2
     assert apt["env"]["CLIPBOARD_BROWSER"] == "${{ matrix.browser }}"
     assert '[ "$CLIPBOARD_BROWSER" = webkit ]' in apt["run"]
@@ -296,18 +281,28 @@ def test_cli_rejects_unknown_arguments(capsys):
 
 
 def test_workflow_restores_apt_downloads_everywhere_but_saves_them_only_from_main():
-    jobs = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())["jobs"]
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for job_id in ("marp-integration", "studio-clipboard"):
         steps = jobs[job_id]["steps"]
         names = [s.get("name") for s in steps]
-        restore = steps[names.index("Restore apt downloads (written only by main)")]
+        restore_name = ("Restore WebKit apt downloads (written only by main)" if job_id == "studio-clipboard"
+                        else "Restore apt downloads (written only by main)")
+        restore_index = names.index(restore_name)
+        restore = steps[restore_index]
         setup = names.index("Bound apt dependency setup")
         finish_step = steps[names.index("Make apt downloads cacheable (main only)")]
         save = steps[names.index("Save apt downloads (main only, when they changed)")]
-        assert names.index("Restore apt downloads (written only by main)") < setup < names.index(finish_step["name"])
-        assert restore["uses"].startswith("actions/cache/restore@") and "if" not in restore
+        assert restore_index < setup < names.index(finish_step["name"])
+        assert restore["uses"].startswith("actions/cache/restore@")
+        assert restore["with"]["path"] == save["with"]["path"] == "${{ runner.temp }}/apt-archives"
         assert '--archives "$RUNNER_TEMP/apt-archives"' in steps[setup]["run"]
-        assert finish_step["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        main_push = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        if job_id == "studio-clipboard":
+            assert restore["if"] == "matrix.browser == 'webkit'"
+            assert finish_step["if"] == "matrix.browser == 'webkit' && " + main_push
+        else:
+            assert "if" not in restore
+            assert finish_step["if"] == main_push
         assert '--finish "$RUNNER_TEMP/apt-archives" | tee -a "$GITHUB_OUTPUT"' in finish_step["run"]
         assert finish_step["shell"] == "bash"  # pipefail, so tee cannot hide a failure
         assert save["uses"].startswith("actions/cache/save@")
@@ -813,16 +808,11 @@ class RepositoryHygieneTest(unittest.TestCase):
 # ═══ · vendor automation ═════════════════════════════════════════════════════════════════════════════════
 # Regression checks for vendor verification CI wiring.
 
-WORKFLOW = ".github/workflows/mcp-tests.yml"
-CI_WORKFLOW = ".github/workflows/ci.yml"
-WORKFLOWS = (WORKFLOW, CI_WORKFLOW)
-PIN = "main"  # 🔁 ci.yml checks out parent main
+WORKFLOW = ".github/workflows/ci.yml"
 
 
-def _workflow(workflow=WORKFLOW):
-    import yaml
-
-    return yaml.load((ROOT / workflow).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def _workflow():
+    return yaml.load((ROOT / WORKFLOW).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
 def _lock_files(root=ROOT):
@@ -831,9 +821,8 @@ def _lock_files(root=ROOT):
     return lock["files"]
 
 
-@pytest.mark.parametrize("workflow", WORKFLOWS)
-def test_vendor_ci_verifies_lock_without_auto_updates(workflow):
-    ci = _workflow(workflow)
+def test_vendor_ci_verifies_lock_without_auto_updates():
+    ci = _workflow()
     assert {"push", "pull_request"} <= set(ci["on"])
     assert "schedule" not in ci["on"]
     assert "workflow_dispatch" not in ci["on"]
@@ -845,7 +834,7 @@ def test_vendor_ci_verifies_lock_without_auto_updates(workflow):
     assert job["permissions"] == {"contents": "read"}
     assert "continue-on-error" not in job
     steps = job["steps"]
-    text = (ROOT / workflow).read_text(encoding="utf-8")
+    text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
     assert "vendor_sync.py promote" not in text
     assert "vendor_sync.py update" not in text
     assert "sync_vendor_provenance" not in text
@@ -860,8 +849,7 @@ def test_vendor_ci_verifies_lock_without_auto_updates(workflow):
         for s in steps
         if s.get("with", {}).get("repository") == "myon-bioinformatics/myon-bioinformatics"
     ]
-    expected_pin = "${{ steps.parent-vendor-tools.outputs.sha }}" if workflow == WORKFLOW else PIN
-    assert pins == [expected_pin]
+    assert pins == ["${{ steps.parent-vendor-tools.outputs.sha }}"]
     for step in steps:
         if step.get("uses", "").startswith("actions/checkout@"):
             assert step["with"]["persist-credentials"] == "false"
@@ -880,7 +868,7 @@ def test_canonical_vendor_evidence_membership_is_derived_from_lock():
 
 
 def test_parent_vendor_sync_checkout_resolves_parent_main_at_runtime():
-    # mcp-tests resolves parent main to one SHA first, so the whole run uses one parent commit.
+    # Resolve parent main once so the whole run uses the same parent commit.
     text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
     steps = _workflow()["jobs"]["test"]["steps"]
     resolve = next(i for i, s in enumerate(steps) if s.get("id") == "parent-vendor-tools")
@@ -893,14 +881,6 @@ def test_parent_vendor_sync_checkout_resolves_parent_main_at_runtime():
     assert "parent_vendor_tools_resolve.py --emit-github-actions" in steps[resolve]["run"]
     assert steps[resolve]["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
     assert "steps.parent-vendor-tools.outputs.sha" in text
-    assert "974da5eb9593df652b132e4b0f1a679f67422566" not in text
-    assert "14ef53c8316015d1350e62ff9cce3301103e65a7" not in text
-
-
-def test_parent_vendor_sync_checkout_follows_main():
-    text = (ROOT / CI_WORKFLOW).read_text(encoding="utf-8")
-    assert "repository: myon-bioinformatics/myon-bioinformatics\n          ref: main\n" in text
-    assert "26c442bc51b8a2837fe2556782b2937f396932af" not in text
     assert "974da5eb9593df652b132e4b0f1a679f67422566" not in text
     assert "14ef53c8316015d1350e62ff9cce3301103e65a7" not in text
 
@@ -919,8 +899,7 @@ def test_vendor_catalog_audit_resolves_parent_main_at_runtime():
     assert "octolytics" not in text
 
 
-@pytest.mark.parametrize("workflow", WORKFLOWS)
-def test_workflow_stages_locked_vendor_evidence(tmp_path, workflow):
+def test_workflow_stages_locked_vendor_evidence(tmp_path):
     lock_path = tmp_path / "vendor.lock.json"
     shutil.copyfile(ROOT / "vendor.lock.json", lock_path)
     for entry in _lock_files():
@@ -930,7 +909,7 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path, workflow):
     tools = ROOT / ".vendor-sync-tools"  # the parent checkout ci.yml makes
     if not (tools / "vendor_stage.py").is_file():
         pytest.skip("parent vendor tools checkout not present")
-    steps = _workflow(workflow)["jobs"]["test"]["steps"]
+    steps = _workflow()["jobs"]["test"]["steps"]
     stage = next(s for s in steps if s.get("name") == "Stage canonical vendor evidence")
     assert stage["if"] == "always()"
     command = stage["run"].replace(

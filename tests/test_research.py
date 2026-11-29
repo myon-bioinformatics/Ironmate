@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import random
+import struct
 import subprocess
 import sys
 import unittest
@@ -518,7 +519,13 @@ def test_undefined_energy_remains_null_and_identity_has_no_nan():
 
 
 def _rgba_pixels(rows):
-    return [pixel for row in rows for pixel in itertools.batched(row, 4, strict=True)]
+    return [pixel for row in rows for pixel in struct.iter_unpack('4B', bytes(row))]
+
+
+def test_rgba_pixels_keeps_strict_row_boundaries():
+    assert _rgba_pixels([b'\x01\x02\x03\x04', [5, 6, 7, 8]]) == [(1, 2, 3, 4), (5, 6, 7, 8)]
+    with pytest.raises(struct.error):
+        _rgba_pixels([b'\x01\x02\x03', b'\x04'])
 
 
 def test_seeded_perturbations_png_roundtrip_and_source_preserved():

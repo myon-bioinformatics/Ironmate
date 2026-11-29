@@ -517,6 +517,10 @@ def test_undefined_energy_remains_null_and_identity_has_no_nan():
     assert value['foreground']['IoU']==value['rgba_similarity']==1
 
 
+def _rgba_pixels(rows):
+    return [pixel for row in rows for pixel in itertools.batched(row, 4, strict=True)]
+
+
 def test_seeded_perturbations_png_roundtrip_and_source_preserved():
     pixels=[(x*13,y*17,80,255) for y in range(8) for x in range(8)]
     original=list(pixels)
@@ -525,7 +529,7 @@ def test_seeded_perturbations_png_roundtrip_and_source_preserved():
         assert (a,b,r)==q.perturb(8,8,pixels,kind)
         assert pixels==original and len(a)==len(b)==64
         w,h,rows=q.decode_png(q._png(8,8,b))
-        assert (w,h)==(8,8) and b==[tuple(row[i:i+4]) for row in rows for i in range(0,len(row),4)]
+        assert (w, h) == (8, 8) and b == _rgba_pixels(rows)
     _,_,recipe=q.perturb(8,8,pixels,'thin_line_loss')
     assert recipe['reference_variant']!='original'
 
@@ -541,14 +545,14 @@ def test_checked_in_evidence_recomputes_scores_without_timing_assertions():
     def prepared_source(filename, width, height):
         source = (folder / filename).read_bytes()
         sw, sh, rows = q.decode_png(source)
-        pixels = [tuple(row[i:i + 4]) for row in rows for i in range(0, len(row), 4)]
+        pixels = _rgba_pixels(rows)
         return hashlib.sha256(source).hexdigest(), q._resize(pixels, sw, sh, width, height)
 
     for c in report['cases']:
         def read(name):
             w,h,rows=q.decode_png((folder/c[name]).read_bytes())
             assert (w,h)==(c['width'],c['height'])
-            return [tuple(row[i:i+4]) for row in rows for i in range(0,len(row),4)]
+            return _rgba_pixels(rows)
         a,b=read('reference_png'),read('candidate_png')
         assert hashlib.sha256(bytes(x for p in a for x in p)).hexdigest()==c['reference_sha256']
         assert hashlib.sha256(bytes(x for p in b for x in p)).hexdigest()==c['candidate_sha256']

@@ -1509,7 +1509,7 @@ def test_studio_html_contains_unique_controls_used_by_initialization():
             required.update({"digest", "message"})
         assert required, page
         assert all(len(pages.ids.get(name, [])) == 1 for name in required), (page, sorted(n for n in required if len(pages.ids.get(n, [])) != 1))
-    assert 'data-close data-acts="pptx json png svg base64"' in assets["index.html"].decode("utf-8")   # 📤 the toolbar's candidates
+    assert 'data-close data-acts="pptx json save-md save-html png svg base64"' in assets["index.html"].decode("utf-8")   # 📤 the toolbar's candidates
 
 
 _WORKSPACE = ("const assert=require('node:assert/strict'),"

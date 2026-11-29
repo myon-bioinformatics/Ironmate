@@ -18,7 +18,7 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "emoji_sequences", "emoji_identity", "emoji_name", "emoji_find", "emoji_inventory",
            "load_emoji_names", "hidden_text", "hidden_text_rules", "strip_hidden", "hidden_text_scan",
            "mojibake_text", "restore_mojibake", "mojibake_scan", "decode_text", "readable_text",
-           "python_symbols", "discover_files", "discover_python"]
+           "python_symbols", "discover_files", "discover_python", "inspect_openxml"]
 
 
 def _limit(value, name):
@@ -2735,6 +2735,120 @@ def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id)
     return 0
 
 
+
+def inspect_openxml(source, *, max_members=2000, max_xml_bytes=2_000_000,
+                    max_total_bytes=64_000_000):
+    """Read-only, bounded OOXML ZIP structure probe; not an Office conformance check.
+
+    Return XML root names/element counts and missing internal relationship targets.
+    No text/cell contents are returned. Accept a path or bytes, without extracting.
+    """
+    import io
+    import posixpath
+    from urllib.parse import unquote, urlsplit
+    from zipfile import ZipFile, BadZipFile
+
+    for name, limit in (("max_members", max_members), ("max_xml_bytes", max_xml_bytes),
+                        ("max_total_bytes", max_total_bytes)):
+        _limit(limit, name)
+    package = io.BytesIO(bytes(source)) if isinstance(source, (bytes, bytearray, memoryview)) else source
+    rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    issues, parts, relationships = [], [], 0
+    try:
+        with ZipFile(package) as archive:
+            entries = archive.infolist()
+            if len(entries) > max_members or sum(e.file_size for e in entries) > max_total_bytes:
+                raise ValueError("package size or member count exceeds limit")
+            names = set()
+            for entry in entries:
+                path = entry.filename
+                if (not path or path.startswith("/") or "\\" in path
+                        or any(p in ("", ".", "..") for p in path.rstrip("/").split("/"))):
+                    raise ValueError("unsafe package member name")
+                if entry.flag_bits & 1:
+                    raise ValueError("encrypted package member unsupported")
+                if entry.is_dir():
+                    continue
+                if path in names:
+                    raise ValueError("duplicate package member")
+                names.add(path)
+            if "[Content_Types].xml" not in names:
+                raise ValueError("not an OpenXML package (missing content types)")
+            kind = ("pptx" if "ppt/presentation.xml" in names else
+                    "xlsx" if "xl/workbook.xml" in names else
+                    "docx" if "word/document.xml" in names else "other-openxml")
+            for entry in entries:
+                name = entry.filename
+                if entry.is_dir() or not (name.endswith(".xml") or name.endswith(".rels")):
+                    continue
+                if entry.file_size > max_xml_bytes:
+                    raise ValueError("XML part size exceeds limit")
+                with archive.open(entry) as stream:
+                    payload = stream.read(max_xml_bytes + 1)
+                if len(payload) > max_xml_bytes or len(payload) != entry.file_size:
+                    raise ValueError("XML part exceeds declared size or limit")
+                if b"<!DOCTYPE" in payload.upper() or b"<!ENTITY" in payload.upper():
+                    raise ValueError("XML DTD and entities unsupported")
+                try:
+                    root = ET.fromstring(payload)
+                except ET.ParseError:
+                    issues.append({"kind": "invalid_xml", "part": name})
+                    continue
+                parts.append({"path": name, "root": root.tag,
+                              "elements": sum(1 for _ in root.iter())})
+                if name == "[Content_Types].xml" and root.tag != (
+                        "{http://schemas.openxmlformats.org/package/2006/content-types}Types"):
+                    issues.append({"kind": "invalid_content_types_root", "part": name})
+                if not name.endswith(".rels"):
+                    continue
+                if root.tag != rel_ns + "Relationships":
+                    issues.append({"kind": "invalid_relationships_root", "part": name})
+                    continue
+                if name == "_rels/.rels":
+                    source_dir = ""
+                elif "/_rels/" in name:
+                    parent, rel_file = name.rsplit("/_rels/", 1)
+                    if not rel_file.endswith(".rels"):
+                        issues.append({"kind": "invalid_rels_path", "part": name})
+                        continue
+                    source_dir = posixpath.dirname(parent + "/" + rel_file[:-5])
+                else:
+                    issues.append({"kind": "invalid_rels_path", "part": name})
+                    continue
+                seen_ids = set()
+                for rel in root:
+                    if rel.tag != rel_ns + "Relationship":
+                        issues.append({"kind": "invalid_relationship", "part": name})
+                        continue
+                    relationships += 1
+                    rel_id = rel.get("Id")
+                    if not rel_id or rel_id in seen_ids:
+                        issues.append({"kind": "duplicate_or_empty_id", "part": name})
+                    seen_ids.add(rel_id)
+                    mode, target = rel.get("TargetMode", "Internal"), rel.get("Target", "")
+                    if mode == "External":
+                        continue
+                    if mode != "Internal" or not target:
+                        issues.append({"kind": "invalid_target", "part": name})
+                        continue
+                    url = urlsplit(target)
+                    decoded = unquote(url.path)
+                    if url.scheme or url.netloc or "\\" in decoded or not decoded:
+                        issues.append({"kind": "invalid_target", "part": name})
+                        continue
+                    resolved = posixpath.normpath(
+                        decoded.lstrip("/") if decoded.startswith("/")
+                        else posixpath.join(source_dir, decoded))
+                    if resolved in (".", "..") or resolved.startswith("../"):
+                        issues.append({"kind": "invalid_target", "part": name})
+                    elif resolved not in names:
+                        issues.append({"kind": "missing_target", "part": name, "target": resolved})
+            return {"kind": kind, "members": len(names), "xml_parts": parts,
+                    "relationships": relationships, "issues": issues}
+    except BadZipFile as error:
+        raise ValueError("invalid ZIP package") from error
+
+
 def _print_cli_report(report, format):
     if format == "text":
         for key, value in report.items():
@@ -2780,6 +2894,7 @@ def main(argv=None):
     parser.add_argument("--format", choices=("json", "jsonl", "text"), default="json",
                         help="Output format for search, configuration, environment or factor reports")
     modes.add_argument("--corpus", action="store_true", help="Show existing explained regression inputs")
+    modes.add_argument("--openxml", metavar="FILE", help="Inspect a PPTX/XLSX/DOCX ZIP without extracting; 0 valid, 1 findings, 2 invalid")
     modes.add_argument("--junit", metavar="FILE",
                        help="Read JUnit failure identities as JSON; 0 complete, 2 invalid, 3 partial")
     parser.add_argument("--repository", help="Explicit owner/name for --junit provenance")
@@ -2817,6 +2932,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.text_report and args.restore_mojibake is None:
         parser.error("--text-report requires --read-text or --restore-mojibake")
+    if args.openxml is not None:
+        try:
+            report = inspect_openxml(args.openxml, max_xml_bytes=args.max_bytes)
+        except (OSError, ValueError, RuntimeError) as error:
+            print(type(error).__name__, file=sys.stderr)
+            return 2
+        _print_cli_report(report, args.format)
+        return 1 if report["issues"] else 0
     if args.junit is not None:
         return _junit_cli(args.junit, max_bytes=args.max_bytes, max_cases=args.max_matches,
                           repository=args.repository, commit_sha=args.commit_sha,

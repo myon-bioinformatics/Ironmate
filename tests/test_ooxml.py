@@ -2106,3 +2106,34 @@ def test_convert_paths_reports_detected_encoding(tmp_path):
     path.write_bytes(b'\xef\xbb\xbf' + 'a\n1\n'.encode('utf-8'))
     _spec, report = convert_paths([('A', path)], autofilter=True)
     assert report == [{'name': 'A', 'encoding': 'utf-8-sig', 'rows': 2, 'columns': 1}]
+
+
+def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
+    """The independent read-only probe validates both Office writer paths."""
+    probe = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py")
+    source, edited = tmp_path / "source.pptx", tmp_path / "edited.pptx"
+    sample_pptx_xml_shapes(source)
+    edit_shape(source, edited, shape_name="Target", fill_rgb="#112233")
+    for path in (source, edited):
+        report = probe.inspect_openxml(path)
+        assert report["kind"] == "pptx"
+        assert report["issues"] == [], report["issues"]
+        assert any(p["path"] == "ppt/slides/slide1.xml" for p in report["xml_parts"])
+        assert report["relationships"] > 0
+
+    spec = {"sheets": [{"name": "S", "rows": [[{"v": "こんにちは"}, {"v": 123}]]}]}
+    workbook = write_package(spec)
+    workbook_report = probe.inspect_openxml(workbook)
+    assert workbook_report["kind"] == "xlsx"
+    assert workbook_report["issues"] == [], workbook_report["issues"]
+    assert any(p["path"] == "xl/worksheets/sheet1.xml" for p in workbook_report["xml_parts"])
+
+    # A structurally broken export must be caught without attempting repair.
+    broken = BytesIO()
+    with ZipFile(BytesIO(workbook)) as original, ZipFile(broken, "w") as altered:
+        for name in original.namelist():
+            if name != "xl/worksheets/sheet1.xml":
+                altered.writestr(name, original.read(name))
+    failures = probe.inspect_openxml(broken.getvalue())["issues"]
+    assert {"kind": "missing_target", "part": "xl/_rels/workbook.xml.rels",
+            "target": "xl/worksheets/sheet1.xml"} in failures

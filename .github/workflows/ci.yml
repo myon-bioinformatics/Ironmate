@@ -147,7 +147,7 @@ jobs:
 
   failure-identity:
     needs: [studio-clipboard]
-    if: always()
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       actions: read

@@ -166,6 +166,19 @@ jobs:
           path: build/controlled-failure/
           if-no-files-found: error
           retention-days: 14
+      - name: Compare standard-library CLI outputs on Python 3.15 and 3.12
+        shell: bash
+        run: |
+          write_outputs() {
+            local version=$1
+            shift
+            "$@" -S flow_export.py examples/flow.json --format mermaid > "$RUNNER_TEMP/flow-$version.md"
+            "$@" -S pptx_inspect.py docs/evidence/pr97-layout/source.pptx > "$RUNNER_TEMP/pptx-$version.json"
+          }
+          write_outputs 3.15 python
+          write_outputs 3.12 uv run --no-project --python 3.12 python
+          diff -u "$RUNNER_TEMP/flow-3.15.md" "$RUNNER_TEMP/flow-3.12.md"
+          diff -u "$RUNNER_TEMP/pptx-3.15.json" "$RUNNER_TEMP/pptx-3.12.json"
       - name: Stage canonical vendor evidence
         if: always()
         run: >-

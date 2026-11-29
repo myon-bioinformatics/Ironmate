@@ -437,7 +437,7 @@ jobs:
 
   failure-identity:
     needs: [test, marp-integration, studio-clipboard]
-    if: always()
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       actions: read

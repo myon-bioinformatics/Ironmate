@@ -135,7 +135,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
                        ('junit.xml' if path.endswith('/') else Path(path).name))
     collector = jobs['failure-identity']
     assert collector['needs'] == ['test', 'marp-integration', 'studio-clipboard']
-    assert collector['if'] == 'always()'
+    assert collector['if'] == '${{ !cancelled() }}'
     assert collector['uses'].endswith('@main')  # 🔁 own reusable workflows follow main
     marp_steps = jobs['marp-integration']['steps']
     install = next(s for s in marp_steps if s.get('name') == 'Install pinned Node packages and the locked Marp CLI tools')

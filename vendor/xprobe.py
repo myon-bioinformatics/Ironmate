@@ -2130,16 +2130,23 @@ def portability_findings(root=".", *, min_python=None, max_python=(3, 14), local
       such a call reads the file.
 
     Imports inside ``try``/``except ImportError`` or ``if sys.version_info`` are guarded
-    and not reported. ``min_python=None`` takes ``requires-python = ">=X.Y"`` from
-    ``root``'s pyproject.toml, else 3.10.
+    and not reported. ``min_python=None`` takes ``[project].requires-python = ">=X.Y"``
+    from ``root``'s pyproject.toml, else 3.10.
     """
     source = "argument"
     if min_python is None:
         min_python, source = (3, 10), "default"
         project = Path(root) / "pyproject.toml"
         if project.is_file():
-            found = re.search(r'(?m)^\s*requires-python\s*=\s*["\']\s*>=\s*(\d+)\.(\d+)',
-                              project.read_text(encoding="utf-8", errors="replace"))
+            import tomllib
+
+            try:
+                with project.open("rb") as stream:
+                    metadata = tomllib.load(stream).get("project")
+            except ValueError:  # Invalid TOML or UTF-8.
+                metadata = None
+            requirement = metadata.get("requires-python") if isinstance(metadata, dict) else None
+            found = re.match(r"\s*>=\s*(\d+)\.(\d+)", requirement) if isinstance(requirement, str) else None
             if found:
                 min_python, source = (int(found.group(1)), int(found.group(2))), "pyproject.toml"
     for name, value in (("min_python", min_python), ("max_python", max_python)):

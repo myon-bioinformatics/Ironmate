@@ -276,9 +276,9 @@ To turn CSV into xlsx, use the [Excel workbook](docs/xlsx-exceljs.md). Encoding 
 
 ## 🎞️ Browser evidence
 
-![Image Studio, pixel tools and Slide Studio at desktop and mobile widths in Chromium](docs/evidence/browser.gif)
+![Image Studio, image tools and Slide Studio at desktop and mobile widths in Chromium](docs/evidence/browser.gif)
 
-🗓️ 2026-11-07 · 🧭 Chromium 153 · 🐧 Linux · receipt [`docs/evidence/browser.json`](docs/evidence/browser.json)
+🗓️ 2026-11-07 · 🧭 Chromium 153 · 🐧 Linux · 🎞️ 2026-11-29 (Chromium 158) · receipt [`docs/evidence/browser.json`](docs/evidence/browser.json)
 
 | 🧪 Suite | Result |
 | --- | --- |
@@ -296,7 +296,7 @@ To turn CSV into xlsx, use the [Excel workbook](docs/xlsx-exceljs.md). Encoding 
 
 ```sh
 python3 -S image_studio.py --build-site /tmp/site/Ironmate
-uv run --project ../BrowserTestKit --group pages --group browser python ../BrowserTestKit/tools/evidence_gif.py docs/evidence/browser.gif --serve /tmp/site --plan docs/evidence/browser.json
+uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif docs/evidence/browser.gif --serve /tmp/site --force   # 🧾 plan: browser.json
 ```
 
 ## Comparing screenshots across browsers

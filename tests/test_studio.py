@@ -1090,7 +1090,7 @@ def test_one_studio_toolbar_table_gives_each_act_one_face_and_one_meaning():
     assert {'forward', 'backward', 'front', 'back', 'duplicate', 'slide-copy', 'undo-2', 'undo', 'redo', 'redo-2', 'delete'} <= acts
     assert not hasattr(b, 'PHONE_TOOLS') and not hasattr(b, 'phone_toolbar') and not hasattr(b, 'image_toolbar')
     imports = [k['face'] for _g, row in groups for c in row if c['act'] == 'import' for k in c['candidates']]
-    assert imports == ['画像', 'カメラ', 'クリップボード', 'JSON']
+    assert imports == ['画像', 'カメラ', 'クリップボード', 'Markdown', 'JSON']
 
 
 def test_slides_page_is_emoji_only_and_every_control_is_bound():
@@ -1163,17 +1163,17 @@ def test_slides_page_is_emoji_only_and_every_control_is_bound():
         assert re.search(rf'(^|[\s{{,])("{re.escape(act)}"|{re.escape(act)})(\(|:)', script, re.M), act  # acts.x / files.x
     assert 1 in b.SLIDES_TEXT['scale'] and b.SLIDES_TEXT['size'] % 8 == 0
     # 🔷 💾: a candidate that is an action names it in the markup, and the script has it; 😊 (^^) candidates are only stamped
-    named = dict((act, acts_) for acts_, act in re.findall(r'data-acts="([a-z0-9 ]+)" data-words="[^"]*" data-candidates="[^"]*" data-act="([a-z]+)"', html))
+    named = dict((act, acts_) for acts_, act in re.findall(r'data-acts="([a-z0-9 -]+)" data-words="[^"]*" data-candidates="[^"]*" data-act="([a-z]+)"', html))
     assert named == {'shape': 'rect ellipse triangle arrow', 'look': 'fill stroke fade bold font', 'turn': 'cw ccw upright',
-                     'import': 'image camera clipboard open', 'export': 'pptx json png svg base64'}, named
+                     'import': 'image camera clipboard markdown open', 'export': 'pptx json save-md save-html png svg base64'}, named
     # 📥 どの形式から？ 📤 どの形式に？ the formats are candidates in words, and a pick hides the row (data-close)
     assert [(a, c) for c, a in re.findall(r'data-close data-acts="[^"]*" data-words="[^"]*" data-candidates="([^"]*)" data-act="(\w+)"', html)] == [
-        ('import', '画像 カメラ クリップボード JSON'), ('export', 'PPTX JSON PNG SVG Base64')]
+        ('import', '画像 カメラ クリップボード Markdown JSON'), ('export', 'PPTX JSON Markdown HTML PNG SVG Base64')]
     assert '<select data-format' not in html
     for act in ' '.join(named.values()).split():
         assert re.search(rf'(^|[\s{{,])("{act}"|{act})(\(|:)', script, re.M), act
     assert not re.search(r'data-act="(pptx|save|open|image|bold|color)"', html)                   # 📥 📤 🎨 then the choice: no button each
-    assert re.findall(r'<input type="file" hidden data-ui-file="([a-z]+)"', html) == ['image', 'camera', 'open'] and 'data-file=' not in html   # 📥 the toolbar's choosers
+    assert re.findall(r'<input type="file" hidden data-ui-file="([a-z]+)"', html) == ['image', 'camera', 'markdown', 'open'] and 'data-file=' not in html   # 📥 the toolbar's choosers
     assert f'data-text-scale="{" ".join(f"{v:g}" for v in b.SLIDES_TEXT["scale"])}"' in html
     # 🎛️ with nothing selected the inspector is the page's: 幅・高さ (every page, 64–4096), 背景・透明 (this page); ONE-EDITOR P3
     assert re.findall(r'data-property="(\w+)" data-kinds="page"', html) == ['width', 'height', 'background', 'transparent']

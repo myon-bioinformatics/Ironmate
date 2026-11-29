@@ -2546,6 +2546,84 @@ pages.addEventListener("ui-pager", (e) => {
   keep();
   render();
 });
+// Standard Markdown arrives as a .md file or a typed clipboard data URL. Do not guess from arbitrary raw Base64.
+const markdownData = /^data:text\/markdown(?:;charset=utf-8)?;base64,/i;
+function readMarkdownData(value) {
+  const encoded = value.trim().replace(markdownData, "");
+  if (!encoded || encoded.length > 350000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw Error("MarkdownのBase64が不正です。");
+  try {
+    const data = atob(encoded);
+    if (btoa(data) !== encoded) throw Error();
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(data, c => c.charCodeAt(0)));
+  } catch {
+    throw Error("MarkdownのBase64またはUTF-8が不正です。");
+  }
+}
+function markdownPages(text) {
+  const lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n"),
+    pages = [];
+  let section = [], fence = "";
+  for (const [i, line] of lines.entries()) {
+    const marker = /^ {0,3}((?:\x60{3,}|~{3,}))(.*)$/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (fence[0] === marker[1][0] && marker[1].length >= fence.length && !marker[2].trim()) fence = "";
+    }
+    if (!fence && /^---[ \t]*$/.test(line) && !lines[i - 1]?.trim() && !lines[i + 1]?.trim()) {
+      pages.push(section.join("\n").trim()); section = [];
+    } else section.push(line);
+  }
+  pages.push(section.join("\n").trim());
+  if (!pages.some(Boolean) || pages.length > 20 || pages.some(text => text.length > 2000))
+    throw Error("Markdownは1〜20ページ、1ページ2000文字までです。");
+  return pages;
+}
+function replaceDeck(next) {
+  const before = state();
+  deck = D.validate(next);
+  active = 0;
+  level = plain;
+  textFactor = 1;
+  selected = null;
+  record(before);
+}
+function openMarkdown(text) {
+  const slides = markdownPages(text).map(content => {
+    const scene = blank(), lines = content.split("\n");
+    const heading = /^#{1,6}[ \t]+(.+)$/.exec(lines[0]);
+    let top = 48;
+    for (const [headingLayer, value] of heading ? [[true, heading[1]], [false, lines.slice(1).join("\n").trimStart()]] : [[false, content]]) {
+      if (!value) continue;
+      const layer = { id: uid("text"), kind: "text", name: headingLayer ? "md-title" : "text", x: 64, y: top,
+        w: 1152, h: 1, rotation: 0, opacity: 1, text: value, fill: "#000000", fontSize: headingLayer ? 48 : 32,
+        font: "sans", bold: headingLayer, wrap: true };
+      fit(layer);
+      while (top + layer.h > 674 && layer.fontSize > 12) { layer.fontSize--; fit(layer); }
+      if (top + layer.h > 674) throw Error("1ページに収まりません。空行で囲んだ --- で分けてください。");
+      scene.layers.push(layer);
+      top += layer.h + 18;
+    }
+    return scene;
+  });
+  replaceDeck({ schema: D.SCHEMA, title: "Markdown", slides });
+}
+async function importClipboard(clipboard = navigator.clipboard) {
+  let text;
+  try { text = await clipboard?.readText?.(); } catch { /* keep existing image clipboard fallback */ }
+  if (typeof text === "string" && markdownData.test(text.trim())) { openMarkdown(readMarkdownData(text)); return; }
+  const input = typeof text === "string" ? { readText: async () => text, read: clipboard.read?.bind(clipboard) } : clipboard;
+  try {
+    return await C.clipboardImage((bytes, mime) => files.image(new Blob([bytes], { type: mime })), input);
+  } catch (error) {
+    if (typeof text === "string" && text.trim() && !["clipboard-denied", "clipboard-read-failed"].includes(error.code)) throw error;
+    if (!["clipboard-denied", "clipboard-unsupported", "clipboard-read-failed", "clipboard-no-image"].includes(error.code)) throw error;
+    const box = $("slides-paste-text");
+    box.value = "";
+    $("slides-paste-status").textContent = "";
+    $("slides-paste").showModal();
+    box.focus();
+  }
+}
 const acts = {
   text() {
     const size = textSize * textFactor,
@@ -2637,7 +2715,23 @@ const acts = {
   open: () => toolbar.choose("open"), // 📥 a host or IronmateSlideStudio.act without a file: the toolbar's chooser
   image: () => toolbar.choose("image"),
   camera: () => toolbar.choose("camera"),
-  clipboard: () => C.clipboardImage((bytes, mime) => files.image(new Blob([bytes], { type: mime }))), // 📋 画像も Base64 の文字も
+  clipboard: () => importClipboard(),
+  markdown: () => toolbar.choose("markdown"),
+  "save-md"() {
+    const text = deck.slides.map(scene => scene.layers.filter(l => l.kind === "text")
+      .map(l => (l.name === "md-title" ? "# " : "") + l.text).join("\n\n")).join("\n\n---\n\n");
+    C.save("ironmate-slides.md", text + "\n", "text/markdown;charset=utf-8");
+  },
+  async "save-html"() {
+    const pages = [];
+    for (const [i, scene] of deck.slides.entries()) {
+      const svg = C.svg(scene, await slideSource(scene));
+      pages.push('<section><img alt="Slide ' + (i + 1) + '" src="data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) + '"></section>');
+    }
+    C.save("ironmate-slides.html", '<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<title>Ironmate Slides</title><style>body{margin:0;background:#ddd}main{max-width:1280px;margin:auto}section{margin:1em;break-after:page}section:last-child{break-after:auto}img{display:block;width:100%;height:auto}</style><main>'
+      + pages.join("\n") + "</main></html>", "text/html;charset=utf-8");
+  },
   json: () => C.save("ironmate-slides.json", D.deckText(deck), "application/json"),
   async svg() {
     const s = slide();
@@ -2681,18 +2775,15 @@ const files = {
     record(before);
   },
   pixels: (file) => files.image(file, slide(), "pixelated"), // ▦ ドット絵はくっきり拡大
+  async markdown(file) {
+    if (file.size > 256 * 1024) throw Error("Markdownは256 KiB以下です。");
+    openMarkdown(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
+  },
   async open(file) {
     // 📥 JSON: 全スライド、またはシーン 1 枚（画像工房・DRAgoWing のヒートマップ）を 1 ページの資料として。↩️ で前の資料へ
     if (file.size > 32 * 1024 * 1024) throw Error("全スライドJSONは32MiB以下です。");
-    const data = JSON.parse(await file.text()),
-      next = D.validate(data?.schema === C.SCHEMA ? { schema: D.SCHEMA, title: "Ironmate", slides: [data] } : data);
-    const before = state();
-    deck = next;
-    active = 0;
-    level = plain;
-    textFactor = 1;
-    selected = null;
-    record(before);
+    const data = JSON.parse(await file.text());
+    replaceDeck(data?.schema === C.SCHEMA ? { schema: D.SCHEMA, title: "Ironmate", slides: [data] } : data);
   },
 };
 let busy = false;
@@ -2720,13 +2811,38 @@ function press(name, value) {
   if (acts[name]) return run(acts[name]);
 }
 const toolbar = PySaiyanWeBoo.bindToolbar($("slides-toolbar"), press);
+const pasteBox = $("slides-paste-text"), pasteDialog = $("slides-paste");
+async function acceptPaste(value) {
+  const ok = await run(async () => {
+    if (markdownData.test(value.trim())) openMarkdown(readMarkdownData(value));
+    else {
+      const {bytes, mime} = C.imageText(value);
+      await files.image(new Blob([bytes], {type: mime}));
+    }
+  });
+  if (ok) { pasteBox.value = ""; pasteDialog.close(); }
+  else $("slides-paste-status").textContent = $("slides-status").textContent;
+}
+pasteBox.addEventListener("paste", (event) => {
+  const value = event.clipboardData?.getData("text/plain");
+  if (!value) return;
+  event.preventDefault();
+  pasteBox.value = value;
+  acceptPaste(value);
+});
+$("slides-paste-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (event.submitter?.value === "cancel") { pasteBox.value = ""; pasteDialog.close(); }
+  else acceptPaste(pasteBox.value);
+});
+pasteDialog.addEventListener("close", () => { pasteBox.value = ""; });
 // 🖱️ ファイルをスライドに落とす: JSON は 📥 JSON、ほかは 📥 画像（1 つ目だけ）
 stage.addEventListener("dragover", (e) => e.dataTransfer?.types.includes("Files") && e.preventDefault());
 stage.addEventListener("drop", (e) => {
   const [file] = e.dataTransfer?.files ?? [];
   if (!file) return;
   e.preventDefault();
-  press(/json/i.test(file.type) || /\.json$/i.test(file.name) ? "open" : "image", file);
+  press(/json/i.test(file.type) || /\.json$/i.test(file.name) ? "open" : /\.(?:md|markdown)$/i.test(file.name) ? "markdown" : "image", file);
 });
 document.addEventListener("keydown", (e) => {
   if (editing || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; // ← → Home End: the pager's own keys
@@ -2830,8 +2946,8 @@ PSWB_PARTS = {
         '</div>'
         '<div class="ui-toolbar-row" data-ui-group="file">'
         '<button type="button" data-act="new" data-ui-word="新規" aria-label="最初から（白紙 1 枚）" title="最初から（白紙 1 枚）">🆕</button>'
-        '<button type="button" data-close data-acts="image camera clipboard open" data-words="画像（PNG・JPEG・WebP をこのページに）|カメラ（撮った写真をこのページに）|クリップボード（コピーした画像・Base64 をこのページに）|JSON（全スライド、またはシーン 1 枚：画像工房・DRAgoWing のヒートマップ）" data-candidates="画像 カメラ クリップボード JSON" data-act="import" data-ui-word="インポート" aria-label="インポート（どの形式から？ 候補から選ぶ）" title="インポート（どの形式から？ 候補から選ぶ）">📥</button>'
-        '<button type="button" data-close data-acts="pptx json png svg base64" data-words="PPTX（全スライド、PowerPoint で編集できる）|JSON（全スライド、また開ける）|PNG（このページ）|SVG（このページ）|Base64（このページの PNG を data URI でコピー、Flutter などへ）" data-candidates="PPTX JSON PNG SVG Base64" data-act="export" data-ui-word="エクスポート" aria-label="エクスポート（どの形式に？ 候補から選ぶ）" title="エクスポート（どの形式に？ 候補から選ぶ）">📤</button>'
+        '<button type="button" data-close data-acts="image camera clipboard markdown open" data-words="画像（PNG・JPEG・WebP をこのページに）|カメラ（撮った写真をこのページに）|クリップボード（画像・画像Base64、またはFormat LabのMarkdown）|Markdown（.md を編集できるテキストのスライドに）|JSON（全スライド、またはシーン 1 枚：画像工房・DRAgoWing のヒートマップ）" data-candidates="画像 カメラ クリップボード Markdown JSON" data-act="import" data-ui-word="インポート" aria-label="インポート（どの形式から？ 候補から選ぶ）" title="インポート（どの形式から？ 候補から選ぶ）">📥</button>'
+        '<button type="button" data-close data-acts="pptx json save-md save-html png svg base64" data-words="PPTX（全スライド、PowerPoint で編集できる）|JSON（全スライド、また開ける）|Markdown（全スライドの文字）|HTML（全スライドの見た目、オフラインで閲覧）|PNG（このページ）|SVG（このページ）|Base64（このページの PNG を data URI でコピー、Flutter などへ）" data-candidates="PPTX JSON Markdown HTML PNG SVG Base64" data-act="export" data-ui-word="エクスポート" aria-label="エクスポート（どの形式に？ 候補から選ぶ）" title="エクスポート（どの形式に？ 候補から選ぶ）">📤</button>'
         '<button type="button" class="ui-button" id="labels-switch" data-ui-labels-switch data-ui-word="📱 To iconic" aria-pressed="false" aria-label="💻 To textual ⇄ 📱 To iconic" title="💻 To textual ⇄ 📱 To iconic">💻</button>'
         '</div>'
         '<div class="ui-toolbar-row" data-ui-group="detail">'
@@ -2897,6 +3013,7 @@ PSWB_PARTS = {
         '</fieldset>'
         '<input type="file" hidden data-ui-file="image" accept="image/png,image/jpeg,image/webp" aria-label="画像（PNG・JPEG・WebP をこのページに）" />'
         '<input type="file" hidden data-ui-file="camera" accept="image/png,image/jpeg,image/webp" capture="environment" aria-label="カメラ（撮った写真をこのページに）" />'
+        '<input type="file" hidden data-ui-file="markdown" accept=".md,.markdown,text/markdown" aria-label="Markdown（.md を編集できるテキストのスライドに）" />'
         '<input type="file" hidden data-ui-file="open" accept=".json,application/json" aria-label="JSON（全スライド、またはシーン 1 枚：画像工房・DRAgoWing のヒートマップ）" />'
         '</div>'),
     "slides-rows": (
@@ -2952,17 +3069,17 @@ def studio_toolbar() -> tuple[list, dict[str, str], dict[str, str]]:
         "pages": ("🗂️", "一覧", "ページの一覧（タップでそのページへ）"),
         "new": ("🆕", "新規", "最初から（白紙 1 枚）"),
         # 📥 📤 then the format, in words (a file one has its chooser: PySaiyanWeBoo's accept / capture)
-        "import": ("📥", "インポート", "インポート（どの形式から？ 候補から選ぶ）", "画像 カメラ クリップボード JSON", "image camera clipboard open",
-                   "画像（PNG・JPEG・WebP をこのページに）|カメラ（撮った写真をこのページに）|クリップボード（コピーした画像・Base64 をこのページに）"
-                   "|JSON（全スライド、またはシーン 1 枚：画像工房・DRAgoWing のヒートマップ）"),
-        "export": ("📤", "エクスポート", "エクスポート（どの形式に？ 候補から選ぶ）", "PPTX JSON PNG SVG Base64", "pptx json png svg base64",
-                   "PPTX（全スライド、PowerPoint で編集できる）|JSON（全スライド、また開ける）|PNG（このページ）|SVG（このページ）"
+        "import": ("📥", "インポート", "インポート（どの形式から？ 候補から選ぶ）", "画像 カメラ クリップボード Markdown JSON", "image camera clipboard markdown open",
+                   "画像（PNG・JPEG・WebP をこのページに）|カメラ（撮った写真をこのページに）|クリップボード（画像・画像Base64、またはFormat LabのMarkdown）"
+                   "|Markdown（.md を編集できるテキストのスライドに）|JSON（全スライド、またはシーン 1 枚：画像工房・DRAgoWing のヒートマップ）"),
+        "export": ("📤", "エクスポート", "エクスポート（どの形式に？ 候補から選ぶ）", "PPTX JSON Markdown HTML PNG SVG Base64", "pptx json save-md save-html png svg base64",
+                   "PPTX（全スライド、PowerPoint で編集できる）|JSON（全スライド、また開ける）|Markdown（全スライドの文字）|HTML（全スライドの見た目、オフラインで閲覧）|PNG（このページ）|SVG（このページ）"
                    "|Base64（このページの PNG を data URI でコピー、Flutter などへ）"),
         "inspect": ("🎛️", "詳細", "詳細（選んだものの位置・大きさ・種類別の設定。何も選んでいなければページの大きさ・背景）"),
         "grid": ("⊞", "4枚表示", "4枚表示（その場で編集）"),
     }
     picture = "image/png,image/jpeg,image/webp"
-    choosers = {"image": picture, "camera": picture + " environment", "open": ".json,application/json"}
+    choosers = {"image": picture, "camera": picture + " environment", "open": ".json,application/json", "markdown": ".md,.markdown,text/markdown"}
     rows = (("create", "text shape emoji kaomoji clock"), ("adjust", "undo-2 undo redo redo-2"),
             ("update", "edit look turn duplicate delete"), ("order", "forward backward front back"),
             ("pages", "slide-add slide-copy slide-delete pages"), ("file", "new import export"),
@@ -3042,6 +3159,10 @@ def _slides_html() -> str:
             f'{PSWB_PARTS["pager"]}'
             '<p id="slides-status" class="slides-status" role="status"></p>'
             f'<div class="slides-tools">{PSWB_PARTS.get("slides-toolbar", "")}</div>\n'
+            '<dialog id="slides-paste" aria-label="クリップボードから貼り付け"><form id="slides-paste-form">'
+            '<label>Format LabのMarkdown、または画像のBase64を貼り付け<textarea id="slides-paste-text" rows="4"></textarea></label>'
+            '<button type="submit" value="apply">読み込む</button><button type="submit" value="cancel">キャンセル</button>'
+            '<p id="slides-paste-status" role="status"></p></form></dialog>'
             f'{STUDIO_PIXEL_PANEL}</div>\n'                                       # ▦ the dot-art editor; its ➕ puts the art on this page
             "    </main>\n  </body>\n</html>\n")
 

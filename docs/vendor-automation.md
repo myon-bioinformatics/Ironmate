@@ -57,8 +57,7 @@ adjacent GHI. Its baseline is recorded in `vendor.lock.json`.
 The catalog audit compares the checked-in lock before candidate enrollment.
 Candidates are checked in a separate disposable root and never replace the
 adopted lock or vendor bytes. Explicit catalog skips are not enrollment targets.
-The existing projection of retired git_inspector/vendor_sync entries remains
-idempotent. The pinned merged parent #112 registry includes the flow workspace
+The parent consumer registry is compared directly without local retirement projections. The pinned merged parent #112 registry includes the flow workspace
 runtime and records Ironmate #126 as its reviewed baseline. Parent CI verified
 the adopted source blobs, LICENSE and child files at that immutable revision;
 a later CI-only pin update leaves that adopted lock and runtime byte-for-byte unchanged.

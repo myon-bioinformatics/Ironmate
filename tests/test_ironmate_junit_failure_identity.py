@@ -100,7 +100,7 @@ def test_skip(): pass
 def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     import yaml
 
-    jobs = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(),
+    jobs = yaml.load((ROOT / '.github/workflows/mcp-tests.yml').read_text(),
                      Loader=yaml.BaseLoader)['jobs']
     steps = jobs['test']['steps']
     suite = next(s for s in steps if s.get('name') == 'Run default pytest suite (exclude heavy tests)')
@@ -156,11 +156,14 @@ def test_setup_junit_runs_before_tests_and_is_collected(workflow):
     jobs = yaml.load((ROOT / ".github" / "workflows" / workflow).read_text(),
                      Loader=yaml.BaseLoader)["jobs"]
     expected = []
-    for job, first_test in (
+    lanes = [
         ("test", "Verify vendor/pillow_min.py runs standalone under python -S"),
         ("marp-integration", "Run real Markdown to Marp to PPTX integration"),
         ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
-    ):
+    ] if workflow == "mcp-tests.yml" else [
+        ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
+    ]
+    for job, first_test in lanes:
         steps = jobs[job]["steps"]
         index = next(i for i, step in enumerate(steps) if step.get("name") == first_test)
         record, upload = steps[index - 2:index]
@@ -179,8 +182,11 @@ def test_setup_junit_runs_before_tests_and_is_collected(workflow):
         else:
             expected.append(artifact + "/" + filename)
     collector = jobs["failure-identity"]
-    assert collector["needs"] == ["test", "marp-integration", "studio-clipboard"]
-    assert json.loads(collector["with"]["expected-reports"])[-len(expected):] == expected
+    assert collector["needs"] == [job for job, _ in lanes]
+    reports = json.loads(collector["with"]["expected-reports"])
+    assert reports[-len(expected):] == expected
+    if workflow == "ci.yml":
+        assert reports == expected  # This run no longer produces suite or Marp reports.
 
 
 def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
@@ -204,11 +210,10 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
     ]
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "mcp-tests.yml"])
-def test_workflow_uses_locked_marp_tools(workflow):
+def test_workflow_uses_locked_marp_tools():
     import yaml
 
-    config = yaml.load((ROOT / '.github/workflows' / workflow).read_text(),
+    config = yaml.load((ROOT / '.github/workflows/mcp-tests.yml').read_text(),
                        Loader=yaml.BaseLoader)
     jobs = config['jobs']
     assert config['permissions'] == {'contents': 'read'}

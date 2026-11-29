@@ -120,7 +120,7 @@ def test_acquire_and_update_settings_are_bounded_and_fail_closed():
 
 
 def test_workflow_keeps_coverage_budgets_and_setup_failure_visibility():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())
     jobs = workflow["jobs"]
     marp = jobs["marp-integration"]
     assert marp["timeout-minutes"] == 15
@@ -132,15 +132,11 @@ def test_workflow_keeps_coverage_budgets_and_setup_failure_visibility():
                          if step.get("name") == "Restore apt downloads (written only by main)")
     assert restore_index < setup_index < fonts_index
     restore = marp_steps[restore_index]
-    mcp = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())["jobs"]["marp-integration"]["steps"]
-    sibling_restore = next(step for step in mcp if step.get("name") == restore["name"])
-    producer = next(step for step in mcp if step.get("name") == "Save apt downloads (main only, when they changed)")
+    producer = next(step for step in marp_steps if step.get("name") == "Save apt downloads (main only, when they changed)")
     assert restore["timeout-minutes"] == 2 and "if" not in restore
-    assert restore["uses"] == sibling_restore["uses"] and restore["uses"].startswith("actions/cache/restore@")
-    assert restore["with"] == sibling_restore["with"]
+    assert restore["uses"].startswith("actions/cache/restore@")
     assert restore["with"]["path"] == producer["with"]["path"] == "${{ runner.temp }}/apt-archives"
     assert restore["with"]["key"] == producer["with"]["key"]
-    assert all(not step.get("uses", "").startswith(("actions/cache@", "actions/cache/save@")) for step in marp_steps)
     setup_run = marp_steps[setup_index]["run"]
     assert 'sudo python3 -S scripts/configure_ci_apt.py --archives "$RUNNER_TEMP/apt-archives"' in setup_run
     assert "sudo apt-config dump" in setup_run and "Dir::Cache::Archives" in setup_run
@@ -788,7 +784,7 @@ class RepositoryHygieneTest(unittest.TestCase):
                 failures.append(f"{path.relative_to(ROOT)}: pip install")
         self.assertEqual(failures, [], "\n".join(failures))
         for relative in (
-            ".github/workflows/ci.yml",
+            ".github/workflows/mcp-tests.yml",
             ".github/workflows/pptx-review.yml",
         ):
             text = (ROOT / relative).read_text(encoding="utf-8")
@@ -815,8 +811,6 @@ class RepositoryHygieneTest(unittest.TestCase):
 
 WORKFLOW = ".github/workflows/mcp-tests.yml"
 CI_WORKFLOW = ".github/workflows/ci.yml"
-WORKFLOWS = (WORKFLOW, CI_WORKFLOW)
-PIN = "main"  # 🔁 ci.yml checks out parent main
 
 
 def _workflow(workflow=WORKFLOW):
@@ -831,9 +825,8 @@ def _lock_files(root=ROOT):
     return lock["files"]
 
 
-@pytest.mark.parametrize("workflow", WORKFLOWS)
-def test_vendor_ci_verifies_lock_without_auto_updates(workflow):
-    ci = _workflow(workflow)
+def test_vendor_ci_verifies_lock_without_auto_updates():
+    ci = _workflow()
     assert {"push", "pull_request"} <= set(ci["on"])
     assert "schedule" not in ci["on"]
     assert "workflow_dispatch" not in ci["on"]
@@ -845,7 +838,7 @@ def test_vendor_ci_verifies_lock_without_auto_updates(workflow):
     assert job["permissions"] == {"contents": "read"}
     assert "continue-on-error" not in job
     steps = job["steps"]
-    text = (ROOT / workflow).read_text(encoding="utf-8")
+    text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
     assert "vendor_sync.py promote" not in text
     assert "vendor_sync.py update" not in text
     assert "sync_vendor_provenance" not in text
@@ -860,8 +853,7 @@ def test_vendor_ci_verifies_lock_without_auto_updates(workflow):
         for s in steps
         if s.get("with", {}).get("repository") == "myon-bioinformatics/myon-bioinformatics"
     ]
-    expected_pin = "${{ steps.parent-vendor-tools.outputs.sha }}" if workflow == WORKFLOW else PIN
-    assert pins == [expected_pin]
+    assert pins == ["${{ steps.parent-vendor-tools.outputs.sha }}"]
     for step in steps:
         if step.get("uses", "").startswith("actions/checkout@"):
             assert step["with"]["persist-credentials"] == "false"
@@ -897,12 +889,18 @@ def test_parent_vendor_sync_checkout_resolves_parent_main_at_runtime():
     assert "14ef53c8316015d1350e62ff9cce3301103e65a7" not in text
 
 
-def test_parent_vendor_sync_checkout_follows_main():
-    text = (ROOT / CI_WORKFLOW).read_text(encoding="utf-8")
-    assert "repository: myon-bioinformatics/myon-bioinformatics\n          ref: main\n" in text
-    assert "26c442bc51b8a2837fe2556782b2937f396932af" not in text
-    assert "974da5eb9593df652b132e4b0f1a679f67422566" not in text
-    assert "14ef53c8316015d1350e62ff9cce3301103e65a7" not in text
+def test_workflows_keep_locked_and_latest_coverage_without_duplicate_suites():
+    latest, locked = _workflow(CI_WORKFLOW), _workflow()
+    assert set(latest["jobs"]) == {"studio-clipboard", "failure-identity"}
+    assert set(locked["jobs"]) == {"test", "marp-integration", "studio-clipboard", "failure-identity"}
+    for event in ("pull_request", "push"):
+        paths = set(latest["on"][event]["paths"])
+        assert paths == set(locked["on"][event]["paths"])
+        assert {"ironlib/**", "pytest.ini", CI_WORKFLOW, WORKFLOW} <= paths
+    for workflow in (latest, locked):
+        assert workflow["on"]["push"]["branches"] == ["main"]
+        assert workflow["permissions"] == {"contents": "read"}
+        assert workflow["jobs"]["studio-clipboard"]["strategy"]["matrix"]["browser"] == ["chromium", "firefox", "webkit"]
 
 
 def test_vendor_catalog_audit_resolves_parent_main_at_runtime():
@@ -919,18 +917,17 @@ def test_vendor_catalog_audit_resolves_parent_main_at_runtime():
     assert "octolytics" not in text
 
 
-@pytest.mark.parametrize("workflow", WORKFLOWS)
-def test_workflow_stages_locked_vendor_evidence(tmp_path, workflow):
+def test_workflow_stages_locked_vendor_evidence(tmp_path):
     lock_path = tmp_path / "vendor.lock.json"
     shutil.copyfile(ROOT / "vendor.lock.json", lock_path)
     for entry in _lock_files():
         dest = tmp_path / entry["destination"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / entry["destination"], dest)
-    tools = ROOT / ".vendor-sync-tools"  # the parent checkout ci.yml makes
+    tools = ROOT / ".vendor-sync-tools"  # the parent checkout mcp-tests.yml makes
     if not (tools / "vendor_stage.py").is_file():
         pytest.skip("parent vendor tools checkout not present")
-    steps = _workflow(workflow)["jobs"]["test"]["steps"]
+    steps = _workflow()["jobs"]["test"]["steps"]
     stage = next(s for s in steps if s.get("name") == "Stage canonical vendor evidence")
     assert stage["if"] == "always()"
     command = stage["run"].replace(

@@ -94,6 +94,18 @@ def node(script, data=None, *args):
     return json.loads(run.stdout) if run.stdout.strip() else None
 
 
+def test_markdown_split_matches_shared_provider_contract():
+    fixture = json.loads((ROOT / "tests/fixtures/markdown-slide-split.json").read_text(encoding="utf-8"))
+    assert fixture["schema"] == "markdown-slide-split/1"
+    cases = fixture["cases"]
+    provider = load_vendored("ironmate_markdown_slides", "vendor/markdown.py")
+    actual = node('console.log(JSON.stringify(input.map(text => c.splitMarkdownSlides(text))))',
+                  [case["input"] for case in cases])
+    for case, slides in zip(cases, actual, strict=True):
+        assert provider.split_slides(case["input"]) == case["expected"], case["id"]
+        assert slides == case["expected"], case["id"]
+
+
 def test_song_beep_plan_keeps_frequency_transposition_and_part_order():
     result = node('''
 const {arrangeSong, planSong} = c.composition;

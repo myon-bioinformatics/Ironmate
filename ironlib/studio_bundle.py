@@ -1556,10 +1556,41 @@ const IronmateComposition = (() => {
   return {arrangeSong, planSong};
 })();
 
+// markdown.split_slides is the syntax contract; tests/fixtures/markdown-slide-split.json supplies shared cases.
+// Input limits and layout remain in openMarkdown, after this browser-independent split.
+function splitMarkdownSlides(source) {
+  let lines = source.split(/\r\n|[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/);
+  if (lines[0]?.trimEnd() === "---") {
+    const closing = lines.findIndex((line, i) => i > 0 && ["---", "..."].includes(line.trimEnd()));
+    if (closing >= 0 && lines.slice(1, closing).some(line => /^[A-Za-z_][\p{L}\p{N}_ -]*:(\s|$)/u.test(line)))
+      lines = lines.slice(closing + 1);
+  }
+  const pages = [[]], hr = /^(?:\s*[-*_]){3,}\s*$/, fencePattern = /^(\x60{3,}|~{3,})(.*)$/;
+  let fence = "";
+  for (const [i, line] of lines.entries()) {
+    const marker = fencePattern.exec(line), code = Boolean(fence || marker), above = lines[i - 1] || "";
+    if (fence) {
+      if (marker && line.startsWith(fence)) fence = "";
+    } else if (marker) fence = marker[1];
+    const underline = line.trim().startsWith("-") && above.trim() && !hr.test(above) && !fencePattern.test(above);
+    if (hr.test(line) && !code && !underline) pages.push([]);
+    else pages.at(-1).push(line);
+  }
+  const trimLines = text => text.replace(/^\n+|\n+$/g, "");
+  const texts = pages.map(page => trimLines(page.join("\n")));
+  while (texts.length && !texts[0].trim()) texts.shift();
+  while (texts.length && !texts.at(-1).trim()) texts.pop();
+  return texts.map(content => {
+    const [first, ...rest] = content.split("\n"), heading = /^(#{1,6})\s+(.*)$/.exec(first);
+    return {level: heading ? heading[1].length : 0, title: heading ? heading[2].trim() : "",
+      body: heading ? trimLines(rest.join("\n")) : content, content};
+  });
+}
+
 /* Node: require("./studio/studio.js") is the composition model, with .tools, .slides and .slideShell beside it.
    Browser: the same objects as globals, then each page's UI below runs only on the page that names it in data-page. */
 if (typeof module === "object" && module.exports)
-  module.exports = Object.assign({}, StudioCore, {tools: IronmateTools, slides: IronmateSlides, slideShell: IronmateSlideShell, composition: IronmateComposition});
+  module.exports = Object.assign({}, StudioCore, {tools: IronmateTools, slides: IronmateSlides, slideShell: IronmateSlideShell, composition: IronmateComposition, splitMarkdownSlides});
 else Object.assign(globalThis, {StudioCore, IronmateTools, IronmateSlides, IronmateSlideShell});
 
 /* PSWB pixel-editor.js */
@@ -2559,26 +2590,6 @@ function readMarkdownData(value) {
     throw Error("MarkdownのBase64またはUTF-8が不正です。");
   }
 }
-function markdownPages(text) {
-  const lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n"),
-    pages = [];
-  let section = [], fence = "";
-  for (const [i, line] of lines.entries()) {
-    const marker = /^ {0,3}((?:\x60{3,}|~{3,}))(.*)$/.exec(line);
-    if (fence) {
-      if (marker && fence[0] === marker[1][0] && marker[1].length >= fence.length && !marker[2].trim()) fence = "";
-    } else if (marker) fence = marker[1];
-    else if (/^ {0,3}---[ \t]*$/.test(line) && i > 0 && !lines[i - 1].trim() && i + 1 < lines.length && !lines[i + 1].trim()) {
-      if (section.some(part => part.trim())) { pages.push(section.join("\n").trim()); section = []; }
-      continue;
-    }
-    section.push(line);
-  }
-  if (section.some(part => part.trim())) pages.push(section.join("\n").trim());
-  if (!pages.some(Boolean) || pages.length > 20 || pages.some(text => text.length > 2000))
-    throw Error("Markdownは1〜20ページ、1ページ2000文字までです。");
-  return pages;
-}
 function replaceDeck(next) {
   const before = state();
   deck = D.validate(next);
@@ -2589,11 +2600,13 @@ function replaceDeck(next) {
   record(before);
 }
 function openMarkdown(text) {
-  const slides = markdownPages(text).map(content => {
-    const scene = blank(), lines = content.split("\n");
-    const heading = /^#{1,6}[ \t]+(.+)$/.exec(lines[0]);
+  const pages = splitMarkdownSlides(text.replace(/^\uFEFF/, ""));
+  if (!pages.length || pages.length > 20 || pages.some(page => page.content.length > 2000))
+    throw Error("Markdownは1〜20ページ、1ページ2000文字までです。");
+  const slides = pages.map(({title, body}) => {
+    const scene = blank();
     let top = 48;
-    for (const [headingLayer, value] of heading ? [[true, heading[1]], [false, lines.slice(1).join("\n").trimStart()]] : [[false, content]]) {
+    for (const [headingLayer, value] of [[true, title], [false, body]]) {
       if (!value) continue;
       const layer = { id: uid("text"), kind: "text", name: headingLayer ? "md-title" : "text", x: 64, y: top,
         w: 1152, h: 1, rotation: 0, opacity: 1, text: value, fill: "#000000", fontSize: headingLayer ? 48 : 32,

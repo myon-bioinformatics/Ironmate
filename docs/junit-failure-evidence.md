@@ -1,10 +1,10 @@
 # Python failure evidence (#58)
 
-The Python 3.15 non-heavy lane emits `junit-py3.15/pytest-3.15.xml`.
-The existing unittest step remains before pytest. Pytest runs after a unittest
-failure if compilation succeeded and the run was not cancelled; unittest failure
-still makes the job fail. Neither suite uses `continue-on-error` or a shell success
-fallback. Uploads and the dependent collector run with `always()`; a missing report
+The Python 3.15 non-heavy lane in `mcp-tests.yml` emits
+`junit-py3.15/pytest-3.15.xml`. Pytest collects the existing unittest cases in the
+same run after compilation succeeds. A test failure still makes the job fail;
+the suite uses neither `continue-on-error` nor a shell success fallback.
+Uploads and the dependent collector run with `always()`; a missing report
 is an incomplete collection, not a successful empty result.
 
 `tests/test_ironmate_junit_failure_identity.py` runs real isolated child pytest twice,
@@ -24,8 +24,14 @@ The canonical reusable collector is
 `myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main` (🔁 own sources follow main, 2026-11-28).
 The `failure-identity` job passes `commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}`
 so the collector receipt records the workflow run's head commit.
-Its exact expected report list is the two paths above from the same run;
-`failure-identity` contains its compact corpus and collection receipt.
+`mcp-tests.yml` owns the locked suite, Marp/UNO/flow integration and locked
+Chromium/Firefox/WebKit clipboard checks. Its expected reports include the suite,
+controlled child, Marp and each lane's setup JUnit. `ci.yml` owns only the distinct
+Node/Playwright version-floor clipboard matrix; its collector expects those three
+browser setup reports. Both workflows watch the same union of source and workflow
+paths. The suite and Marp execute once per event, while both browser version
+policies remain covered. Each collector consumes reports from its own run;
+`failure-identity` contains that run's compact corpus and collection receipt.
 Raw JUnit stays in Actions artifacts (14 days), never Pages or the shared corpus.
 Collector success does not change a failed test job's conclusion.
 

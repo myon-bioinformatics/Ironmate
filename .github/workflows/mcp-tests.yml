@@ -11,10 +11,12 @@ on:
       - "research/**"
       - "studio/**"
       - "tests/**"
+      - "pytest.ini"
       - "package.json"
       - "package-lock.json"
       - "pyproject.toml"
       - "uv.lock"
+      - ".github/workflows/ci.yml"
       - ".github/workflows/mcp-tests.yml"
   push:
     branches: [main]
@@ -27,10 +29,12 @@ on:
       - "research/**"
       - "studio/**"
       - "tests/**"
+      - "pytest.ini"
       - "package.json"
       - "package-lock.json"
       - "pyproject.toml"
       - "uv.lock"
+      - ".github/workflows/ci.yml"
       - ".github/workflows/mcp-tests.yml"
 
 permissions:
@@ -217,6 +221,7 @@ jobs:
       # main writes; apt still checks each .deb against the signed indexes.
       - name: Restore apt downloads (written only by main)
         id: apt_restore
+        timeout-minutes: 2
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-archives

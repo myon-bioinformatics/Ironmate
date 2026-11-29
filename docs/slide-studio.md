@@ -65,7 +65,7 @@ fence behavior is part of that contract. The studio applies its 20-page and
 2000-character limits after splitting; layout and import limits remain local
 to the studio. Refresh this test data only with an intentional contract change.
 
-Fixture source: [markdown@002831e81e6f96121829993a956e7b24fe4ee9a7](https://github.com/myon-bioinformatics/markdown/blob/002831e81e6f96121829993a956e7b24fe4ee9a7/fixtures/contracts/slide-split.json).
+Fixture source: [markdown@68aee3fec62022f4df8c980a4b799fc8a6e6b35a](https://github.com/myon-bioinformatics/markdown/blob/68aee3fec62022f4df8c980a4b799fc8a6e6b35a/fixtures/contracts/slide-split.json).
 SHA-256: `16b4f7c65a87289b5f8887c1cafe53019e4b5ffae41e3d98b93f967b1492fa46`.
 
 The PC studio that the editor above replaced is gone, so that phones and PCs are built once. Its old address is gone too; its all-slide JSON opens in the editor (📥 → JSON). Precision controls and four-up editing are available in the same editor. The mosaic preview and slide exports use the same processed image; the deck JSON keeps the original picture and its editable settings. Image Studio's page went the same way: its tools (dot art, page size and background, heatmaps, mosaics, the detail settings, the clipboard) are in this editor, and its clipboard shelf and work-history files are gone (the undo steps, the kept deck and 📤 JSON cover them).

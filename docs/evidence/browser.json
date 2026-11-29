@@ -1,31 +1,40 @@
 {
   "schema": "btk-evidence-gif/2",
   "gif": "browser.gif",
-  "bytes": 215023,
-  "sha256": "40aefed8254f3f680a077835e8a7afe6c72780c8ae98efbda9d8ed729573c5cd",
-  "frames": 7,
+  "bytes": 111514,
+  "sha256": "7b3b38b61ec696402b0d612ab6debad8e6fb335a7ef971f90aab72b230d69b73",
+  "frames": 6,
   "canvas": "720x512",
-  "browser": "chromium 153.0.8010.12",
-  "recorded": "2026-11-08",
-  "commit": "020a20a5e0fe7c0220650408fb7731ea7b688359",
+  "browser": "chromium 158.0.8127.36",
+  "executable": {
+    "source": "revision",
+    "path": "/tmp/pwb/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell",
+    "revision": 1248
+  },
+  "recorded": "2026-11-29",
+  "commit": null,
+  "stills": {
+    "dir": null,
+    "files": []
+  },
   "encoder": {
-    "module": "PySaiyanWeBoo web_ui gif.js",
-    "web_ui": "d55e14fcf3f088522259295e4a8cf9564beb5721",
-    "bytes": 215023,
-    "frames": 7,
+    "module": "PySaiyanWeBoo gif.js",
+    "web_ui": "a17a8be45d40b4796fbe5fdad57dffe2e19a211f",
+    "bytes": 111514,
+    "frames": 6,
     "colors": 255,
     "thin": 0,
     "attempts": 1,
-    "stored": 7,
+    "stored": 6,
     "merged": 0,
-    "buckets": 3470,
+    "buckets": 2712,
     "overBudget": false,
-    "encodeMs": 129,
-    "images": 7,
+    "encodeMs": 147,
+    "images": 6,
     "reused": 0,
     "patches": 0,
     "synthesized": 0,
-    "capture_s": 6.2
+    "capture_s": 5.5
   },
   "limits": {
     "colors": 255,
@@ -34,13 +43,13 @@
     "last_hold_ms": 2000
   },
   "transfer": {
-    "screenshots": 7,
-    "png_bytes": 595540,
+    "screenshots": 6,
+    "png_bytes": 282116,
     "identical": 0,
     "patches": 0,
     "calls": 6,
-    "sent_bytes": 794064,
-    "gif_bytes": 215023
+    "sent_bytes": 376164,
+    "gif_bytes": 111514
   },
   "mapped": [],
   "summary": {
@@ -71,12 +80,10 @@
       "generator": null
     },
     {
-      "label": "🧰 Pixel tools",
+      "label": "🧰 画像ツール",
       "url": "/Ironmate/tools/",
       "viewport": "1280x800",
-      "steps": [
-        "click #generate"
-      ],
+      "steps": [],
       "status": "pass",
       "errors": [],
       "allowed": [],
@@ -84,7 +91,7 @@
       "generator": null
     },
     {
-      "label": "📱 Pixel tools",
+      "label": "📱 画像ツール",
       "url": "/Ironmate/tools/",
       "viewport": "392x848",
       "steps": [],
@@ -129,17 +136,12 @@
       "viewport": "392x848"
     },
     {
-      "label": "🧰 Pixel tools",
+      "label": "🧰 画像ツール",
       "url": "/Ironmate/tools/",
-      "viewport": "1280x800",
-      "steps": [
-        {
-          "click": "#generate"
-        }
-      ]
+      "viewport": "1280x800"
     },
     {
-      "label": "📱 Pixel tools",
+      "label": "📱 画像ツール",
       "url": "/Ironmate/tools/",
       "viewport": "392x848"
     },

@@ -204,7 +204,7 @@ let browser;
       return draft.value === "new paste draft";
     });
     assert.equal(draftSurvived, true, "a queued close event must not clear the reopened dialog");
-    // Indented and repeated separators are treated the same by Format Lab's export: no phantom page.
+    // The provider's split_slides contract preserves an intentional empty middle page.
     const markdown = "# 東京 🧪\n\n本文\n\n ---\n\n---\n\n## 2枚目";
     await paste.locator("textarea").fill("data:text/markdown;charset=utf-8;base64," + Buffer.from(markdown).toString("base64"));
     await paste.getByRole("button", { name: "読み込む" }).click();
@@ -218,9 +218,9 @@ let browser;
       }));
       throw new Error("Manual Markdown paste did not finish: " + JSON.stringify({ diagnostic, errors }), { cause });
     });
-    const imported = await page.evaluate(() => IronmateSlideStudio.deck.slides.map(slide => slide.layers[0].text));
-    assert.deepEqual(imported, ["東京 🧪", "2枚目"]);
-    checks.push("manual-clipboard-Markdown-two-slides");
+    const imported = await page.evaluate(() => IronmateSlideStudio.deck.slides.map(slide => slide.layers[0]?.text || ""));
+    assert.deepEqual(imported, ["東京 🧪", "", "2枚目"]);
+    checks.push("manual-clipboard-Markdown-empty-middle-slide");
     await scenario("later-item-after-getType-denial", { items: [{ formats: [{ type: "image/png", error: "NotAllowedError" }] }, binary()] });
     await scenario("later-format-after-corrupt-image", { items: [{ formats: [{ type: "image/jpeg", base64: image }, { type: "image/png", base64: image }] }] });
     await scenario("binary-MIME-mismatch", { items: [binary(image, "image/jpeg")] }, "clipboard-invalid-image");

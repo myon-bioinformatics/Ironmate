@@ -1,0 +1,298 @@
+{
+  "schema": "markdown-slide-split/1",
+  "callable": "markdown.split_slides",
+  "cases": [
+    {
+      "id": "unicode-titles",
+      "input": "# 実験 🧪\n\n本文\n\n---\n\n## 次へ\n\n続き\n",
+      "expected": [
+        {
+          "level": 1,
+          "title": "実験 🧪",
+          "body": "本文",
+          "content": "# 実験 🧪\n\n本文"
+        },
+        {
+          "level": 2,
+          "title": "次へ",
+          "body": "続き",
+          "content": "## 次へ\n\n続き"
+        }
+      ]
+    },
+    {
+      "id": "front-matter-dashes",
+      "input": "---\ntheme: plain\nsize: 16:9\n---\n\n# Title\n\nbody",
+      "expected": [
+        {
+          "level": 1,
+          "title": "Title",
+          "body": "body",
+          "content": "# Title\n\nbody"
+        }
+      ]
+    },
+    {
+      "id": "front-matter-dots",
+      "input": "---\ntitle: Sample\n...\n# Only",
+      "expected": [
+        {
+          "level": 1,
+          "title": "Only",
+          "body": "",
+          "content": "# Only"
+        }
+      ]
+    },
+    {
+      "id": "leading-break-without-settings",
+      "input": "---\n\n# A\n\n---\n\nB",
+      "expected": [
+        {
+          "level": 1,
+          "title": "A",
+          "body": "",
+          "content": "# A"
+        },
+        {
+          "level": 0,
+          "title": "",
+          "body": "B",
+          "content": "B"
+        }
+      ]
+    },
+    {
+      "id": "thematic-break-variants",
+      "input": "a\n\n- - -\n\nb\n\n* * *\n\nc\n\n___\n\nd",
+      "expected": [
+        {
+          "level": 0,
+          "title": "",
+          "body": "a",
+          "content": "a"
+        },
+        {
+          "level": 0,
+          "title": "",
+          "body": "b",
+          "content": "b"
+        },
+        {
+          "level": 0,
+          "title": "",
+          "body": "c",
+          "content": "c"
+        },
+        {
+          "level": 0,
+          "title": "",
+          "body": "d",
+          "content": "d"
+        }
+      ]
+    },
+    {
+      "id": "break-without-following-blank",
+      "input": "# A\n\n---\n# B",
+      "expected": [
+        {
+          "level": 1,
+          "title": "A",
+          "body": "",
+          "content": "# A"
+        },
+        {
+          "level": 1,
+          "title": "B",
+          "body": "",
+          "content": "# B"
+        }
+      ]
+    },
+    {
+      "id": "setext-underline",
+      "input": "Setext title\n---\n\nbody\n\n---\n\n# Next",
+      "expected": [
+        {
+          "level": 0,
+          "title": "",
+          "body": "Setext title\n---\n\nbody",
+          "content": "Setext title\n---\n\nbody"
+        },
+        {
+          "level": 1,
+          "title": "Next",
+          "body": "",
+          "content": "# Next"
+        }
+      ]
+    },
+    {
+      "id": "empty-middle-slide",
+      "input": "# First\n\n---\n\n---\n\n# Last",
+      "expected": [
+        {
+          "level": 1,
+          "title": "First",
+          "body": "",
+          "content": "# First"
+        },
+        {
+          "level": 0,
+          "title": "",
+          "body": "",
+          "content": ""
+        },
+        {
+          "level": 1,
+          "title": "Last",
+          "body": "",
+          "content": "# Last"
+        }
+      ]
+    },
+    {
+      "id": "only-outer-breaks",
+      "input": "---\n\n# Only\n\n---\n\n---\n",
+      "expected": [
+        {
+          "level": 1,
+          "title": "Only",
+          "body": "",
+          "content": "# Only"
+        }
+      ]
+    },
+    {
+      "id": "fenced-breaks",
+      "input": "# Code\n\n```yaml\n---\nkey: value\n```\n\n***\n\n# Next",
+      "expected": [
+        {
+          "level": 1,
+          "title": "Code",
+          "body": "```yaml\n---\nkey: value\n```",
+          "content": "# Code\n\n```yaml\n---\nkey: value\n```"
+        },
+        {
+          "level": 1,
+          "title": "Next",
+          "body": "",
+          "content": "# Next"
+        }
+      ]
+    },
+    {
+      "id": "long-and-mismatched-fences",
+      "input": "~~~~md\n---\n~~~\n```\n___\n~~~~\n\n---\n\n# Next",
+      "expected": [
+        {
+          "level": 0,
+          "title": "",
+          "body": "~~~~md\n---\n~~~\n```\n___\n~~~~",
+          "content": "~~~~md\n---\n~~~\n```\n___\n~~~~"
+        },
+        {
+          "level": 1,
+          "title": "Next",
+          "body": "",
+          "content": "# Next"
+        }
+      ]
+    },
+    {
+      "id": "unclosed-fence",
+      "input": "```md\n\n---\n\n# Still code",
+      "expected": [
+        {
+          "level": 0,
+          "title": "",
+          "body": "```md\n\n---\n\n# Still code",
+          "content": "```md\n\n---\n\n# Still code"
+        }
+      ]
+    },
+    {
+      "id": "lexical-fence-close",
+      "input": "```md\n---\n```tail\n\n---\n\n# Next",
+      "expected": [
+        {
+          "level": 0,
+          "title": "",
+          "body": "```md\n---\n```tail",
+          "content": "```md\n---\n```tail"
+        },
+        {
+          "level": 1,
+          "title": "Next",
+          "body": "",
+          "content": "# Next"
+        }
+      ]
+    },
+    {
+      "id": "preserve-body-spaces",
+      "input": "# Title  \n\n  indented body  \n\n---\n\n  plain body  ",
+      "expected": [
+        {
+          "level": 1,
+          "title": "Title",
+          "body": "  indented body  ",
+          "content": "# Title  \n\n  indented body  "
+        },
+        {
+          "level": 0,
+          "title": "",
+          "body": "  plain body  ",
+          "content": "  plain body  "
+        }
+      ]
+    },
+    {
+      "id": "crlf",
+      "input": "# One\r\n\r\n---\r\n\r\n# Two\r\n",
+      "expected": [
+        {
+          "level": 1,
+          "title": "One",
+          "body": "",
+          "content": "# One"
+        },
+        {
+          "level": 1,
+          "title": "Two",
+          "body": "",
+          "content": "# Two"
+        }
+      ]
+    },
+    {
+      "id": "unicode-line-separators",
+      "input": "# One  ---  # Two",
+      "expected": [
+        {
+          "level": 1,
+          "title": "One",
+          "body": "",
+          "content": "# One"
+        },
+        {
+          "level": 1,
+          "title": "Two",
+          "body": "",
+          "content": "# Two"
+        }
+      ]
+    },
+    {
+      "id": "empty",
+      "input": "",
+      "expected": []
+    },
+    {
+      "id": "breaks-only",
+      "input": "---\n\n---\n",
+      "expected": []
+    }
+  ]
+}

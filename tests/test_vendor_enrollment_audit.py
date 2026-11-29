@@ -85,14 +85,6 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     ]
 
 
-def _project_ironmate_registry(registry):
-    target = next(x for x in registry['consumers'] if x['repository'] == 'myon-bioinformatics/Ironmate')
-    target['entries'] = [x for x in target['entries'] if not (
-        x['repository'] == 'myon-bioinformatics/myon-bioinformatics' and
-        x['source'] in {'git_inspector.py', 'vendor_sync.py'})]
-    return registry
-
-
 @pytest.mark.network
 def test_workflow_compare_matches_live_parent_registry(tmp_path):
     spec = importlib.util.spec_from_file_location(
@@ -106,7 +98,7 @@ def test_workflow_compare_matches_live_parent_registry(tmp_path):
 
     resolved = resolve_parent_vendor_tools_head(token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
     payloads = fetch_parent_vendor_tool_files(resolved["sha"])
-    registry = _project_ironmate_registry(payloads["vendor-consumers.json"])
+    registry = payloads["vendor-consumers.json"]
     tools = tmp_path / 'parent-tools'
     tools.mkdir()
     (tools / 'vendor-consumers.json').write_text(json.dumps(registry))

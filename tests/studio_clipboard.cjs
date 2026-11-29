@@ -130,7 +130,16 @@ let browser;
         Object.defineProperty(navigator, "clipboard", { configurable: true, value: config.absent ? undefined : clipboard });
       }, config);
       await page.evaluate(() => IronmateSlideStudio.act("clipboard"));                 // 📥 クリップボード, awaited
-      if (code) {
+      const dialog = page.locator("#slides-paste");
+      if (code === "paste-dialog") {
+        assert.equal(await dialog.isVisible(), true, name + " opens the manual paste fallback");
+        assert.equal(await page.locator("#slides-paste-text").evaluate(el => el === document.activeElement), true, name);
+        assert.equal(await snapshot(), before, name + " must preserve the deck");
+        assert.deepEqual({ ...(await failed()) }, { error: "false", code: "" }, name);
+        await dialog.getByRole("button", { name: "キャンセル" }).click();
+        assert.equal(await dialog.isVisible(), false, name);
+        assert.equal(await snapshot(), before, name + " cancel must preserve the deck");
+      } else if (code) {
         assert.deepEqual({ ...(await failed()) }, { error: "true", code }, name);
         assert.equal(await snapshot(), before, name + " must preserve the deck");
       } else {
@@ -169,17 +178,49 @@ let browser;
     await scenario("text-failed-image-readable", { textError: "UnknownError", items: [binary()] });
     await scenario("text-unsupported-image-readable", { textError: "NotSupportedError", items: [binary()] });
     await scenario("binary-only-API", { noText: true, items: [binary()] });
-    await scenario("both-APIs-denied", { textError: "NotAllowedError", readError: "NotAllowedError" }, "clipboard-denied");
-    await scenario("normal-text-image-denied", { text: "memo", readError: "NotAllowedError" }, "clipboard-denied");
-    await scenario("security-error", { noText: true, readError: "SecurityError" }, "clipboard-denied");
-    await scenario("API-absent", { absent: true }, "clipboard-unsupported");
-    await scenario("read-methods-absent", { noText: true, noRead: true }, "clipboard-unsupported");
-    await scenario("API-NotSupportedError", { noText: true, readError: "NotSupportedError" }, "clipboard-unsupported");
-    await scenario("API-other-failure", { noText: true, readError: "UnknownError" }, "clipboard-read-failed");
+    await scenario("both-APIs-denied", { textError: "NotAllowedError", readError: "NotAllowedError" }, "paste-dialog");
+    await scenario("normal-text-image-denied", { text: "memo", readError: "NotAllowedError" }, "paste-dialog");
+    await scenario("security-error", { noText: true, readError: "SecurityError" }, "paste-dialog");
+    await scenario("API-absent", { absent: true }, "paste-dialog");
+    await scenario("read-methods-absent", { noText: true, noRead: true }, "paste-dialog");
+    await scenario("API-NotSupportedError", { noText: true, readError: "NotSupportedError" }, "paste-dialog");
+    await scenario("API-other-failure", { noText: true, readError: "UnknownError" }, "paste-dialog");
     await scenario("text-only-no-image", { text: "memo", noRead: true }, "clipboard-no-image");
-    calls = await scenario("empty-clipboard", {}, "clipboard-no-image");
+    calls = await scenario("empty-clipboard", {}, "paste-dialog");
     assert.equal(calls.readText, 1, "do not retry readText");
-    await scenario("nonimage-items", { items: [{ formats: [{ type: "text/html" }] }] }, "clipboard-no-image");
+    await scenario("nonimage-items", { items: [{ formats: [{ type: "text/html" }] }] }, "paste-dialog");
+    await reset();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined }));
+    await page.evaluate(() => IronmateSlideStudio.act("clipboard"));
+    const paste = page.locator("#slides-paste");
+    // A dialog's close event is delivered later, after it may already have been opened again.
+    const draftSurvived = await paste.evaluate(async dialog => {
+      const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      dialog.close();
+      dialog.showModal();
+      const draft = dialog.querySelector("textarea");
+      draft.value = "new paste draft";
+      await closed;
+      return draft.value === "new paste draft";
+    });
+    assert.equal(draftSurvived, true, "a queued close event must not clear the reopened dialog");
+    // Indented and repeated separators are treated the same by Format Lab's export: no phantom page.
+    const markdown = "# 東京 🧪\n\n本文\n\n ---\n\n---\n\n## 2枚目";
+    await paste.locator("textarea").fill("data:text/markdown;charset=utf-8;base64," + Buffer.from(markdown).toString("base64"));
+    await paste.getByRole("button", { name: "読み込む" }).click();
+    await paste.waitFor({ state: "hidden" }).catch(async cause => {
+      const diagnostic = await page.evaluate(() => ({
+        app: document.querySelector("#slides-status").textContent,
+        dialog: document.querySelector("#slides-paste-status").textContent,
+        textareaLength: document.querySelector("#slides-paste-text").value.length,
+        pages: IronmateSlideStudio.deck.slides.length,
+        focused: document.activeElement?.id,
+      }));
+      throw new Error("Manual Markdown paste did not finish: " + JSON.stringify({ diagnostic, errors }), { cause });
+    });
+    const imported = await page.evaluate(() => IronmateSlideStudio.deck.slides.map(slide => slide.layers[0].text));
+    assert.deepEqual(imported, ["東京 🧪", "2枚目"]);
+    checks.push("manual-clipboard-Markdown-two-slides");
     await scenario("later-item-after-getType-denial", { items: [{ formats: [{ type: "image/png", error: "NotAllowedError" }] }, binary()] });
     await scenario("later-format-after-corrupt-image", { items: [{ formats: [{ type: "image/jpeg", base64: image }, { type: "image/png", base64: image }] }] });
     await scenario("binary-MIME-mismatch", { items: [binary(image, "image/jpeg")] }, "clipboard-invalid-image");

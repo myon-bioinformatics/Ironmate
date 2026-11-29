@@ -50,6 +50,30 @@ const url = process.env.IRONMATE_PAGES_URL || "http://127.0.0.1:8080/Ironmate/",
     assert.deepEqual((await state()).deck.slides[0].layers, []); // ⬜ starts blank
     for (const label of await mobile.$$eval("[data-act]", (nodes) => nodes.map((n) => n.textContent.trim())))
       assert.ok(!/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}A-Za-z]/u.test(label), label); // emoji only on the face
+    {
+      // Typed Markdown uses the existing clipboard action without treating ordinary Base64 as a document.
+      const md = "# 実験 🧪\n\n本文\n\n---\n\n## 次へ\n\n```md\n\n---\n\n```";
+      await mobile.evaluate(text => navigator.clipboard.writeText(text),
+        "data:text/markdown;charset=utf-8;base64," + Buffer.from(md).toString("base64"));
+      await pick("import", "クリップボード");
+      await mobile.waitForFunction(() => IronmateSlideStudio.deck.slides.length === 2);
+      assert.deepEqual((await state()).deck.slides.map(slide => slide.layers[0].text), ["実験 🧪", "次へ"]);
+      assert.ok((await state()).deck.slides[1].layers[1].text.includes("---"));
+      let download = mobile.waitForEvent("download");
+      await pick("export", "Markdown");
+      let file = await download;
+      assert.equal(file.suggestedFilename(), "ironmate-slides.md");
+      assert.match(fs.readFileSync(await file.path(), "utf8"), /実験 🧪[\s\S]*本文[\s\S]*---[\s\S]*次へ/);
+      download = mobile.waitForEvent("download");
+      await pick("export", "HTML");
+      file = await download;
+      assert.equal(file.suggestedFilename(), "ironmate-slides.html");
+      const html = fs.readFileSync(await file.path(), "utf8");
+      assert.equal((html.match(/src="data:image\/svg\+xml;charset=utf-8,/g) ?? []).length, 2);
+      assert.ok(!html.includes("<script"));
+      await act("undo");
+      assert.deepEqual((await state()).deck.slides[0].layers, []);
+    }
     await snap("blank");
     await act("text");
     assert.ok(await mobile.locator("#slides-edit").isVisible());
@@ -314,8 +338,8 @@ const url = process.env.IRONMATE_PAGES_URL || "http://127.0.0.1:8080/Ironmate/",
     // SVG; a pick does it and the row hides again.
     const saveAs = (format) => pick("export", format);
     await act("export");
-    assert.deepEqual(await mobile.locator("#slides-candidates button").allTextContents(), ["PPTX", "JSON", "PNG", "SVG", "Base64"]);
-    assert.equal(await mobile.getAttribute('#slides-candidates button >> nth=2', "title"), "PNG（このページ）");
+    assert.deepEqual(await mobile.locator("#slides-candidates button").allTextContents(), ["PPTX", "JSON", "Markdown", "HTML", "PNG", "SVG", "Base64"]);
+    assert.equal(await mobile.locator("#slides-candidates button", {hasText:/^PNG$/}).getAttribute("title"), "PNG（このページ）");
     const [pptx] = await Promise.all([mobile.waitForEvent("download"), mobile.locator("#slides-candidates button", { hasText: "PPTX" }).tap()]);
     assert.equal(await mobile.locator("#slides-candidates").isHidden(), true);                       // 選んだら候補は隠れる
     await pptx.saveAs(path.join(out, "phone.pptx"));

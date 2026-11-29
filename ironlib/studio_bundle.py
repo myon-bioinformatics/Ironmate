@@ -2565,15 +2565,16 @@ function markdownPages(text) {
   let section = [], fence = "";
   for (const [i, line] of lines.entries()) {
     const marker = /^ {0,3}((?:\x60{3,}|~{3,}))(.*)$/.exec(line);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (fence[0] === marker[1][0] && marker[1].length >= fence.length && !marker[2].trim()) fence = "";
+    if (fence) {
+      if (marker && fence[0] === marker[1][0] && marker[1].length >= fence.length && !marker[2].trim()) fence = "";
+    } else if (marker) fence = marker[1];
+    else if (/^ {0,3}---[ \t]*$/.test(line) && i > 0 && !lines[i - 1].trim() && i + 1 < lines.length && !lines[i + 1].trim()) {
+      if (section.some(part => part.trim())) { pages.push(section.join("\n").trim()); section = []; }
+      continue;
     }
-    if (!fence && /^---[ \t]*$/.test(line) && !lines[i - 1]?.trim() && !lines[i + 1]?.trim()) {
-      pages.push(section.join("\n").trim()); section = [];
-    } else section.push(line);
+    section.push(line);
   }
-  pages.push(section.join("\n").trim());
+  if (section.some(part => part.trim())) pages.push(section.join("\n").trim());
   if (!pages.some(Boolean) || pages.length > 20 || pages.some(text => text.length > 2000))
     throw Error("Markdownは1〜20ページ、1ページ2000文字までです。");
   return pages;

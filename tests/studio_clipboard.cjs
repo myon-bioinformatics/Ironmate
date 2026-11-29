@@ -193,10 +193,20 @@ let browser;
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined }));
     await page.evaluate(() => IronmateSlideStudio.act("clipboard"));
     const paste = page.locator("#slides-paste");
-    const markdown = "# 東京 🧪\n\n本文\n\n---\n\n## 2枚目";
+    // Indented and repeated separators are treated the same by Format Lab's export: no phantom page.
+    const markdown = "# 東京 🧪\n\n本文\n\n ---\n\n---\n\n## 2枚目";
     await paste.locator("textarea").fill("data:text/markdown;charset=utf-8;base64," + Buffer.from(markdown).toString("base64"));
     await paste.getByRole("button", { name: "読み込む" }).click();
-    await paste.waitFor({ state: "hidden" });
+    await paste.waitFor({ state: "hidden" }).catch(async cause => {
+      const diagnostic = await page.evaluate(() => ({
+        app: document.querySelector("#slides-status").textContent,
+        dialog: document.querySelector("#slides-paste-status").textContent,
+        textareaLength: document.querySelector("#slides-paste-text").value.length,
+        pages: IronmateSlideStudio.deck.slides.length,
+        focused: document.activeElement?.id,
+      }));
+      throw new Error("Manual Markdown paste did not finish: " + JSON.stringify({ diagnostic, errors }), { cause });
+    });
     const imported = await page.evaluate(() => IronmateSlideStudio.deck.slides.map(slide => slide.layers[0].text));
     assert.deepEqual(imported, ["東京 🧪", "2枚目"]);
     checks.push("manual-clipboard-Markdown-two-slides");

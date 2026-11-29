@@ -2836,7 +2836,8 @@ $("slides-paste-form").addEventListener("submit", (event) => {
   if (event.submitter?.value === "cancel") { pasteBox.value = ""; pasteDialog.close(); }
   else acceptPaste(pasteBox.value);
 });
-pasteDialog.addEventListener("close", () => { pasteBox.value = ""; });
+// A previous close event may be delivered after a new paste dialog is already open.
+pasteDialog.addEventListener("close", () => { if (!pasteDialog.open) pasteBox.value = ""; });
 // 🖱️ ファイルをスライドに落とす: JSON は 📥 JSON、ほかは 📥 画像（1 つ目だけ）
 stage.addEventListener("dragover", (e) => e.dataTransfer?.types.includes("Files") && e.preventDefault());
 stage.addEventListener("drop", (e) => {

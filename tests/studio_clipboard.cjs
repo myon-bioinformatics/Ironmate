@@ -193,6 +193,17 @@ let browser;
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined }));
     await page.evaluate(() => IronmateSlideStudio.act("clipboard"));
     const paste = page.locator("#slides-paste");
+    // A dialog's close event is delivered later, after it may already have been opened again.
+    const draftSurvived = await paste.evaluate(async dialog => {
+      const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      dialog.close();
+      dialog.showModal();
+      const draft = dialog.querySelector("textarea");
+      draft.value = "new paste draft";
+      await closed;
+      return draft.value === "new paste draft";
+    });
+    assert.equal(draftSurvived, true, "a queued close event must not clear the reopened dialog");
     // Indented and repeated separators are treated the same by Format Lab's export: no phantom page.
     const markdown = "# 東京 🧪\n\n本文\n\n ---\n\n---\n\n## 2枚目";
     await paste.locator("textarea").fill("data:text/markdown;charset=utf-8;base64," + Buffer.from(markdown).toString("base64"));

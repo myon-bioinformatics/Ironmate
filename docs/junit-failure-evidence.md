@@ -32,14 +32,8 @@ The canonical reusable collector is
 `myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main` (🔁 own sources follow main, 2026-11-28).
 The `failure-identity` job passes `commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}`
 so the collector receipt records the workflow run's head commit.
-`python-tests.yml` owns the locked suite, Marp/UNO/flow integration and locked
-Chromium/Firefox/WebKit clipboard checks. Its expected reports include the suite,
-controlled child, Marp and each lane's setup JUnit. `ci.yml` owns only the distinct
-Node/Playwright version-floor clipboard matrix; its collector expects those three
-browser setup reports. Both workflows watch the same union of source and workflow
-paths. The suite and Marp execute once per event, while both browser version
-policies remain covered. Each collector consumes reports from its own run;
-`failure-identity` contains that run's compact corpus and collection receipt.
+`python-tests.yml` runs the locked suite and Marp/UNO/flow integration. The collector consumes the suite,
+controlled child, Marp and both setup JUnit reports. `failure-identity` contains that run’s compact corpus and receipt.
 Raw JUnit stays in Actions artifacts (14 days), never Pages or the shared corpus.
 Collector success does not change a failed test job's conclusion.
 

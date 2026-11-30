@@ -37,7 +37,6 @@ NODE = (
     {'id': 'flow-export-browser', 'argv': ['node', 'tests/flow_export_browser.cjs'], 'needs': ['browser']},
     {'id': 'pages-browser', 'argv': ['node', 'tests/pages_browser.cjs'], 'needs': ['browser']},
     {'id': 'slides-browser', 'argv': ['node', 'tests/slides_browser.cjs'], 'needs': ['browser']},
-    {'id': 'studio-clipboard', 'argv': ['node', 'tests/studio_clipboard.cjs'], 'needs': ['browser']},
     {'id': 'studio-quality-browser', 'argv': ['node', 'tests/studio_quality_browser.cjs'], 'needs': ['browser']},
     {'id': 'studio-tradeoff-browser', 'argv': ['node', 'tests/studio_tradeoff_browser.cjs'], 'needs': ['browser']},
 )

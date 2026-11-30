@@ -292,8 +292,8 @@ To turn CSV into xlsx, use the [Excel workbook](docs/xlsx-exceljs.md). Encoding 
 | 🧪 Suite | Result |
 | --- | --- |
 | `tests/pages_browser.cjs` · `slides_browser.cjs` (against the built `/Ironmate/` site) | ✅ |
-| `tests/studio_clipboard.cjs` (Chromium) | ✅ 44 checks |
-| `tests/slides_browser.cjs` · `studio_clipboard.cjs` · `flow_export_browser.cjs` | ✅ |
+| [Portfolio のスライド工房クリップボード検証](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/blob/main/tests/studio_clipboard.cjs) | Chromium・Firefox・WebKit |
+| `tests/slides_browser.cjs` · `flow_export_browser.cjs` | ✅ |
 | `studio_quality` · `studio_tradeoff` browser checks | ✅ |
 | pytest flow / Marp / UNO / browser slides / PPTX preview + pipeline / CDN pypdf | ✅ 82 · ⏭️ 4 (review lane, run next row) |
 | pytest review lane (`IRONMATE_RUN_REVIEW=1`) | ✅ 60 |

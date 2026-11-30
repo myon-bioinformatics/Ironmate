@@ -56,7 +56,7 @@ def mosaic(artifact, cell=8, levels=256):
 
 def public_assets():
     """Explicit publication allowlist; no user scenes, globbing, or local images."""
-    from ironlib.studio_bundle import BROWSER_TASK_JS, SLIDES_HTML, RECORDS_JS, STUDIO_JS, STYLE_CSS, TOOLS_HTML
+    from ironlib.studio_bundle import BROWSER_TASK_JS, SLIDES_HTML, STUDIO_JS, STYLE_CSS, TOOLS_HTML
     names = ('brand/mono.svg', 'brand/dark-green.svg',
              'brand/famicom.svg', 'brand/gameboy.svg', 'brand/pixel-3d.svg',
              'brand/manifest.webmanifest', 'brand/apple-touch-icon.png', 'brand/app-192.png',
@@ -70,7 +70,6 @@ def public_assets():
     assets['studio.js'] = STUDIO_JS.encode('utf-8') + b'\n' + catalog_script()
     assets['tools/index.html'] = TOOLS_HTML.encode('utf-8')
     assets['tools/async-task.js'] = BROWSER_TASK_JS.encode('utf-8')
-    assets['tools/records.js'] = RECORDS_JS.encode('utf-8')
     return assets
 
 

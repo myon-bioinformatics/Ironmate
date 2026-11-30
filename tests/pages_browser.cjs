@@ -138,29 +138,9 @@ const out = path.resolve("build/pages-evidence");
     await page.evaluate(() => window.releaseImageDecode());
     assert.deepEqual(await page.locator("#image-list figcaption").allTextContents(), previousImages);
     assert.equal(await page.locator("#digest-html").isEnabled(), true);
-    await page.getByRole("link", {name: "🎵 音楽工房"}).click();
-    await page.waitForFunction(() => document.title === "🎵 音楽工房");
-    assert.equal(await page.textContent("main > h1"), "🎵 音楽工房");
-    await page.locator('a[href="#digest"]').click();
-    await page.waitForFunction(() => document.title === "Ironmate — ブラウザツール");
-    assert.equal(await page.textContent("main > h1"), "画像ツール");
-    await page.fill("#song-lyrics", "Verse draft");
-    await page.fill("#song-parts", "A = I V\nB = IV");
-    await page.fill("#song-order", "B A B");
-    await page.click("#song-arrange");
-    assert.equal(await page.inputValue("#song-progression"), "IV I V IV");
-    assert.deepEqual(await page.locator("#song-sections li").allTextContents(), ["B", "A", "B"]);
-    await page.fill("#song-order", "missing");
-    await page.click("#song-arrange");
-    assert.equal(await page.inputValue("#song-progression"), "");
-    assert.equal(await page.locator("#song-sections li").count(), 0);
-    await page.fill("#song-order", "B A B");
-    await page.reload();
-    assert.equal(await page.inputValue("#song-lyrics"), "Verse draft");
-    assert.equal(await page.inputValue("#song-parts"), "A = I V\nB = IV");
-    assert.equal(await page.inputValue("#song-order"), "B A B");
-    await page.click("#song-arrange");
-    assert.equal(await page.inputValue("#song-progression"), "IV I V IV");
+    assert.equal(await page.locator("#composition a").getAttribute("href"),
+      "https://myon-bioinformatics.github.io/tools/#listen");
+    assert.equal(await page.locator("#song-lyrics").count(), 0);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(
       await page.evaluate(

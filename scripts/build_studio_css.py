@@ -18,7 +18,6 @@ pin and are embedded in studio.js.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -106,37 +105,18 @@ def replace_region(src: str, begin: str, end: str, body: str) -> str:
     return src[:start] + body + src[stop:]
 
 
-def song_tables(ui) -> str:
-    """Compile the editor's Roman chord vocabulary using PSWB's note planner at build time."""
-    keys = {key: ui.pitch_class(key) for key in "CDEFGAB"}
-    chords = {}
-    for degree, root in zip(("I", "II", "III", "IV", "V", "VI", "VII"), ui.scale("C", minor=False), strict=True):
-        for roman, triad in ((degree, ""), (degree.lower(), "m")):
-            for suffix, quality in (("", triad), ("7", triad + "7"), ("dim", "dim"), ("dim7", "dim7")):
-                notes = ui.progression_notes("C", root + quality)
-                chords[roman + suffix] = [event["midi"] for event in ui.studio_audio_plan(" ".join(notes))]
-    return (f"  const keyOffsets = {json.dumps(keys)};\n"
-            f"  const chordNotes = {json.dumps(chords)};")
-
-
 def with_parts(src: str) -> str:
     """Rewrite the PySaiyanWeBoo regions in studio_bundle.py."""
     import pysaiyanweboo
 
-    begin, end = "  /* PSWB song notes */", "  /* End PSWB song notes */"
-    src = replace_region(src, begin, end, f"{begin}\n{song_tables(pysaiyanweboo)}\n{end}")
     html = pysaiyanweboo.pixel_editor_html()
     src = re.sub(r'PIXEL_EDITOR_HTML = r""".*?"""', lambda _: 'PIXEL_EDITOR_HTML = r"""' + html + '"""', src, count=1, flags=re.S)
     begin, end = "/* PSWB pixel-editor.js */", "/* End PSWB pixel-editor.js */"
     editor = classic_script(pysaiyanweboo.js_source("pixel-editor.js"))
     src = replace_region(src, begin, end, f"{begin}\n{editor}{end}")
-    begin, end = "/* PSWB current-item.js */", "/* End PSWB current-item.js */"
-    current_item = classic_script(pysaiyanweboo.js_source("current-item.js"))
-    src = replace_region(src, begin, end, f"{begin}\n{current_item}{end}")
-    for name in ("async-task.js", "records.js"):
-        begin, end = f"/* PSWB {name} */", f"/* End PSWB {name} */"
-        module = pysaiyanweboo.js_source(name).rstrip("\n")
-        src = replace_region(src, begin, end, f"{begin}\n{module}\n{end}")
+    begin, end = "/* PSWB async-task.js */", "/* End PSWB async-task.js */"
+    module = pysaiyanweboo.js_source("async-task.js").rstrip("\n")
+    src = replace_region(src, begin, end, f"{begin}\n{module}\n{end}")
     parts = pswb_parts()
     lines = lambda html: "".join(f"\n        {part!r}" for part in re.split(r"(?<=>)(?=<)", html))
     block = (f"# ⬇️ pysaiyanweboo: {NOTE} writes PSWB_PARTS from the pinned commit (--check fails when it drifts)\n"

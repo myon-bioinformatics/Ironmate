@@ -9,7 +9,7 @@ No installation, external CDN or server processing is needed. Input images and i
 
 <img src="assets/phone-slides.gif" width="240" alt="Phone slides in a 390×844 browser: blank slide, text box, editing later, bigger text, 🔷 😊 (^^) 🕒 placed from candidates, page 2, ⬅️ back to page 1, the slide saved">
 
-One editor for phones and PCs, phone-first. The slide stays pinned at the top while you work, and every control is an emoji (its words are only in the tooltip / screen-reader label). A phone held sideways and a PC window (960 px and wider) put the controls beside the slide, every row on one line. The pinned slide, the page controls and the toolbar are PySaiyanWeBoo's `stage`, `pager` and `toolbar` components (`scripts/build_studio_css.py` writes them from the pinned commit; the toolbar's rows, faces, words and candidates are data in `studio_toolbar()`, and `bindToolbar` opens a candidate row under the row of the button that asked; 📥's file choosers are the toolbar's own, and `IronmateSlideStudio.act(name, value)` runs what a press runs, a File included).
+One editor for phones and PCs, phone-first. The slide stays pinned at the top while you work, and every control is an emoji (its words are only in the tooltip / screen-reader label). A phone held sideways and a PC window (960 px and wider) put the controls beside the slide, every row on one line. The pinned slide, the page controls and the toolbar are PySaiyanWeBoo's `stage`, `pager` and `toolbar` components (the vendored PSWB renderer supplies them; the toolbar's rows, faces, words and candidates are data in `studio_toolbar()`, and `bindToolbar` opens a candidate row under the row of the button that asked; 📥's file choosers are the toolbar's own, and `IronmateSlideStudio.act(name, value)` runs what a press runs, a File included).
 
 | | |
 | --- | --- |
@@ -97,14 +97,14 @@ Reading arbitrary existing PPTX and reproducing themes, PDF rendering, animation
 
 ## Implementation and regeneration
 
-An empty PPTX skeleton is generated from PptxGenJS 4.0.1, pinned by the existing `npm ci`, and `pptxgen_render.mjs`. The generated XML is kept in the `<slide-shell>` region of `STUDIO_JS` inside `ironlib/studio_bundle.py` (the one browser script) with a fixed date for reproducibility. The browser loads no external libraries.
+An empty PPTX skeleton is generated from PptxGenJS 4.0.1, pinned by the existing `npm ci`, and `pptxgen_render.mjs`. The generated XML is kept in `ironlib/slide_shell.json` with a fixed date for reproducibility. The browser loads no external libraries.
 
 ```sh
 npm ci --ignore-scripts
 python -S scripts/build_slide_shell.py
 ```
 
-The Open XML writer in `STUDIO_JS` (`IronmateSlides` in `ironlib/studio_bundle.py`) assembles slide order, native text, shapes and image Open XML onto this skeleton and stores it in a standard ZIP with CRCs. Required parts and relationships are generated explicitly; no arbitrary XML, ZIP paths or external references are accepted from input JSON. The deck itself (its check, the all-slide JSON, the title/body template and the add, duplicate, delete and reorder operations) is PySaiyanWeBoo's `slide-deck.js`, written into `STUDIO_JS` from the pinned commit by `scripts/build_studio_css.py`; the Open XML writer stays here.
+The Open XML writer in `ironlib/studio_model.cjs` assembles slide order, native text, shapes and image Open XML onto this skeleton and stores it in a standard ZIP with CRCs. Required parts and relationships are generated explicitly; no arbitrary XML, ZIP paths or external references are accepted from input JSON. The deck itself (its check, the all-slide JSON, the title/body template and the add, duplicate, delete and reorder operations) is PySaiyanWeBoo's `slide-deck.js`, used by the document model; the Open XML writer stays here.
 Only the generated XML, the one JS and CSS file, and the editor screen are added to `image_studio.py --build-site` and Docker's public allowlist. User output such as PPTX and images is not included in the public build.
 
 ## Verification

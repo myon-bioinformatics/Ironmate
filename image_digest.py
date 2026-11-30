@@ -21,11 +21,13 @@ pixels. Standard library only; from Node, run it through vendor/py_launch.cjs.
 """
 from __future__ import annotations
 
-import argparse, base64, html, json, os, re, stat, sys
+import argparse, html, json, os, re, stat, sys
 from pathlib import Path
 
 from browser_matrix import encode_png, tile as thumbnail
 from photo_grid import decode_png
+from ironlib.vendor_loader import load_vendored
+image_digest_html = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").image_digest_html
 
 __all__ = ['validate', 'page_html', 'summary_markdown', 'build', 'write', 'main']
 
@@ -118,34 +120,7 @@ def _markdown_cell(value):
 
 
 def page_html(data, thumbs, tile):
-    cells = {(c['row'], c['col']): c for c in data['cells']}
-    head = ''.join(f'<th>{html.escape(c)}</th>' for c in data['cols'])
-    body = []
-    for row in data['rows']:
-        tds = [f'<th>{html.escape(row)}</th>']
-        for col in data['cols']:
-            cell = cells.get((row, col))
-            if cell is None:
-                tds.append('<td class="missing">not run</td>')
-                continue
-            img = ''
-            if (row, col) in thumbs:
-                img = (f'<img src="data:image/png;base64,{base64.b64encode(thumbs[row, col]).decode("ascii")}" '
-                       f'width="{tile[0]}" height="{tile[1]}" alt=""><br>')
-            notes = '<br>'.join(html.escape(n) for n in cell['notes'])
-            tds.append(f'<td class="s-{cell["status"]}">{img}{html.escape(cell["status"])}'
-                       + (f'<br><small>{notes}</small>' if notes else '') + '</td>')
-        body.append('<tr>' + ''.join(tds) + '</tr>')
-    meta = ' · '.join(f'{html.escape(k)} {html.escape(v)}' for k, v in data['meta'].items() if k != 'link')
-    link = data['meta'].get('link')
-    link_html = f' · <a href="{html.escape(link, quote=True)}">link</a>' if link else ''
-    return ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{html.escape(data["title"])}</title><style>body{{font:13px system-ui,sans-serif;margin:8px}}'
-            'table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:4px;vertical-align:top;text-align:center}'
-            'td.s-fail,td.s-error{background:#ffebe9}td.missing{color:#666}small{color:#555}</style>'
-            f'<h1>{html.escape(data["title"])}</h1><p>Thumbnails {tile[0]}x{tile[1]} px'
-            + (f' · {meta}' if meta else '') + link_html + '. Thumbnails are for orientation, not pixel review.</p>'
-            f'<table><tr><th></th>{head}</tr>{"".join(body)}</table>\n')
+    return image_digest_html(data, thumbs, tile)
 
 
 def summary_markdown(data, *, marker='<!-- ironmate-image-digest -->'):

@@ -315,6 +315,51 @@
       "destination": "vendor/fleet_check.py",
       "blob_sha": "6360d4ac31eae2409f2187b4901da19b7af41964",
       "sha256": "51068bfa8b738cd8a5749c6bc1aea673fa102ee0587e5f54fd0a405e2f76e065"
+    },
+    {
+      "repository": "myon-bioinformatics/PySaiyanWeBoo",
+      "ref": "main",
+      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "source": "pysaiyanweboo.py",
+      "destination": "vendor/pysaiyanweboo.py",
+      "blob_sha": "9a51249e5b9d745036a86cdcf67f89aa622ac534",
+      "sha256": "cc89758b89d2b456e126802b815b2175806ef8f7380f67fc917daae652fda6db"
+    },
+    {
+      "repository": "myon-bioinformatics/PySaiyanWeBoo",
+      "ref": "main",
+      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "source": "LICENSE",
+      "destination": "vendor/PySaiyanWeBoo-LICENSE",
+      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
+      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
+    },
+    {
+      "repository": "myon-bioinformatics/PySaiyanWeBoo",
+      "ref": "main",
+      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "source": "workbench/studio.js",
+      "destination": "vendor/workbench/studio.js",
+      "blob_sha": "71e207a11ae612ea13c87ecc0e802aaec0da2047",
+      "sha256": "58fc2a13c3f76522695e81eb58b2017787a40a7ee7eb0359014875708f2b424b"
+    },
+    {
+      "repository": "myon-bioinformatics/PySaiyanWeBoo",
+      "ref": "main",
+      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "source": "workbench/style.css",
+      "destination": "vendor/workbench/style.css",
+      "blob_sha": "79369b9edd2cf5536cf763b6dad7f72690ad054a",
+      "sha256": "b69fa25e1210ca02dee4bd9759add92f2ae39baa813fea073daee1c2ef84e8b3"
+    },
+    {
+      "repository": "myon-bioinformatics/PySaiyanWeBoo",
+      "ref": "main",
+      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "source": "workbench/async-task.js",
+      "destination": "vendor/workbench/async-task.js",
+      "blob_sha": "af07c890effb6aaceb048609f99eb424879bb424",
+      "sha256": "f6b386a2a4f35987bc119fba44c59bae5bee428302c97def023b861c26c26cf4"
     }
   ]
 }

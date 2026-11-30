@@ -20,7 +20,10 @@ differently", not a pixel-exact regression gate. Standard library only.
 """
 from __future__ import annotations
 
-import argparse, fnmatch, hashlib, html, json, re, struct, sys, zlib
+from ironlib.vendor_loader import load_vendored
+browser_matrix_html = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").browser_matrix_html
+
+import argparse, fnmatch, hashlib, json, re, struct, sys, zlib
 from pathlib import Path
 
 from image_compare import metrics
@@ -170,32 +173,6 @@ def build(shots, *, tile_w=160, tile_h=320, reference=None, expected_pages=(), e
     return report, (sheet_w, sheet_h, bytes(sheet)), tiles
 
 
-def _index(report):
-    head = ''.join(f'<th scope="col">{html.escape(e)}</th>' for e in report['envs'])
-    cells = {(c['page'], c['env']): c for c in report['cells']}
-    body = []
-    for page in report['pages']:
-        row = [f'<th scope="row">{html.escape(page)}</th>']
-        for env in report['envs']:
-            cell = cells.get((page, env))
-            if cell is None:
-                row.append('<td class="missing">no screenshot</td>')
-                continue
-            diff = cell['difference']
-            note = 'reference' if env == report['reference'] else (
-                'no reference' if diff is None else f"MAE {diff['rgb_mae']:.1f}")
-            row.append(f'<td><img src="tiles/{html.escape(page)}/{html.escape(env)}.png" alt="{html.escape(page)} on '
-                       f'{html.escape(env)}" width="{report["tile"]["width"]}"><br>{note}<br>'
-                       f'{cell["width"]}x{cell["height"]}</td>')
-        body.append('<tr>' + ''.join(row) + '</tr>')
-    return ('<!doctype html><meta charset="utf-8"><title>Browser matrix</title><style>'
-            'body{font:13px system-ui,sans-serif;margin:16px}table{border-collapse:collapse}'
-            'th,td{border:1px solid #ccc;padding:4px;vertical-align:top;text-align:center}'
-            '.missing{background:#eee;color:#666}</style>'
-            f'<p>Reference: {html.escape(report["reference"])}. Differences are tile-level hints.</p>'
-            f'<table><tr><th></th>{head}</tr>{"".join(body)}</table>\n')
-
-
 def write(out, report, sheet, tiles):
     out = Path(out)
     if out.is_symlink():
@@ -212,7 +189,7 @@ def write(out, report, sheet, tiles):
         target.write_bytes(encode_png(*image))
     (out / 'sheet.png').write_bytes(encode_png(*sheet))
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    (out / 'index.html').write_text(_index(report), encoding='utf-8')
+    (out / 'index.html').write_text(browser_matrix_html(report), encoding='utf-8')
 
 
 def main(argv=None):

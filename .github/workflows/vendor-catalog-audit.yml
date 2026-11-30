@@ -24,7 +24,6 @@ jobs:
       contents: write
     with:
       node-version: "26"
-      after: uv run --locked python scripts/build_studio_css.py
       check: |
         npm ci
         mkdir -p build/shared && cp vendor/xprobe.py build/shared/xprobe.py

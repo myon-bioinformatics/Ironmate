@@ -3,11 +3,12 @@
 """Deterministic Studio perturbations; stdlib only, exploratory scores, no quality winner."""
 __all__ = ['perturb', 'evaluate', 'run', 'main']
 
-import argparse, hashlib, html, json, platform, statistics, struct, sys, time, tracemalloc, zlib
+import argparse, hashlib, json, platform, statistics, struct, sys, time, tracemalloc, zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from photo_grid import decode_png
+from vendor.pysaiyanweboo import studio_quality_html
 from ironlib.studio_image_quality import (invert_translation, translate_rgba, compare_rgba, foreground_mask as _mask, reference_energy as _energy, metrics)
 
 
@@ -106,27 +107,6 @@ def evaluate(width, height, reference, candidate, repeats=3):
             'cost':{'foreground_metrics':sc,'alpha_rgba_alignment':ac,'foreground_alignment':fc}}
 
 
-def _dashboard(report, out):
-    rows=report['cases']; metrics_=['IoU','Aligned_IoU','Dice','Energy_Dice','Symmetric_Near_Field']
-    body=['<!doctype html><meta charset="utf-8"><title>Studio quality experiment</title><style>body{font:15px system-ui;margin:24px;color:#173b3b}table{border-collapse:collapse;font-size:12px}td,th{padding:5px;border:1px solid #ccd}img{width:110px;image-rendering:pixelated}svg{border:1px solid #ccd}button{margin:8px}</style><h1>Studio quality / compute observations</h1><p>Exploratory, no perceptual quality winner. Foreground: RGB distance from white >32 after alpha compositing. Alpha mask remains separate. null = undefined. Alignment radius = 2; shifts can clip. CPU timing excludes tracing; memory is traced Python allocations, not RSS. Images link to exact pixels.</p>']
-    # Separate scatter panels, never combine different metrics into one winner score.
-    for metric in ['IoU','Aligned_IoU','RGBA','Symmetric_Near_Field']:
-        xmax=max(c['cost']['foreground_alignment']['cpu_ms_median'] for c in rows)
-        dots=[]
-        for c in rows:
-            v=c['rgba_similarity'] if metric=='RGBA' else c['foreground'][metric]
-            x=45+400*c['cost']['foreground_alignment']['cpu_ms_median']/max(xmax,1e-9); y=225-180*v
-            memory=c['cost']['foreground_alignment']['python_peak_allocated_bytes']
-            dots.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{2+min(memory/300000,5):.2f}" fill="{"#c44867" if c["width"]==128 else "#087d79"}" opacity=".65"><title>{html.escape(c["id"])}: {v:.6f}; {memory} allocated bytes; {c["png_bytes"]} PNG bytes</title></circle>')
-        body.append(f'<h2>{metric}</h2><svg viewBox="0 0 500 270" width="500" role="img" aria-label="{metric} versus foreground alignment CPU"><path d="M45 30V225H460" fill="none" stroke="#456"/><text x="4" y="35">1.0</text><text x="4" y="225">0.0</text>{"".join(dots)}<text x="45" y="252">CPU ms: 0 → {xmax:.2f}; red=128px, teal=64px</text></svg>')
-    body.append('<h2>Scores, cost and exact image pairs</h2><p>Click headers to sort. Size is compressed PNG bytes; raw bytes = width × height × 4. Boundary tolerance is not perceptual similarity.</p><table id="data"><thead><tr>'+''.join(f'<th onclick="sortTable({i})">{h}</th>' for i,h in enumerate(['case','reference','candidate','alpha IoU',*metrics_,'RGBA','dx,dy','clip','CPU ms¹','peak KiB¹','PNG bytes']))+'</tr></thead><tbody>')
-    for c in rows:
-        fg=c['foreground']; values=[c['id'],f'<a href="{c["reference_png"]}"><img src="{c["reference_png"]}" alt="reference"></a>',f'<a href="{c["candidate_png"]}"><img src="{c["candidate_png"]}" alt="candidate"></a>',c['alpha']['IoU'],*[fg[m] for m in metrics_],c['rgba_similarity'],f'{fg["Alignment_dx"]},{fg["Alignment_dy"]}',c['recipe']['clipped_nonfill'],c['cost']['foreground_alignment']['cpu_ms_median'],c['cost']['foreground_alignment']['python_peak_allocated_bytes']/1024,c['png_bytes']]
-        body.append('<tr>'+''.join(f'<td>{v:.6f}</td>' if isinstance(v,float) else f'<td>{v if v is not None else "null"}</td>' for v in values)+'</tr>')
-    body.append('</tbody></table><p>¹ Foreground alignment API group, including mask scoring and proxy RGBA. Not the cost of Aligned IoU alone. All three measured API groups and CPU samples are in results.json.</p><script>function sortTable(n){let b=document.querySelector("tbody"),r=[...b.rows];r.sort((a,c)=>{let x=a.cells[n].textContent,y=c.cells[n].textContent;return x!==""&&y!==""&&Number.isFinite(+x)&&Number.isFinite(+y)?+x-+y:x.localeCompare(y)});r.forEach(x=>b.appendChild(x))}</script>')
-    (out/'dashboard.html').write_text('\n'.join(body),encoding='utf-8')
-
-
 def run(fixtures, out, repeats=3):
     out=Path(out); out.mkdir(parents=True,exist_ok=True); images=out/'images'; images.mkdir(exist_ok=True)
     manifest=json.loads(Path(fixtures).read_text()); cases=[]
@@ -157,7 +137,7 @@ def run(fixtures, out, repeats=3):
             'protocol':{'seeds':[20261018,20261019],'alpha_threshold':0,'foreground_threshold':32,'alignment_radius':2,'cpu_repeats':repeats,'memory':'tracemalloc peak per warmed API call; prebuilt pixels/masks/weights excluded; not RSS','energy':'reference-only integer forward RGB edge differences after white compositing; zero denominator -> null','sizes':'64 and 128 longest-side pixels; second seed 64 only; demo aspect preserved','timing':'process_time_ns median, untraced; one warmup; tracing in separate pass; input/mask construction, IO and PNG encoding excluded from API costs'},
             'source_sha256':{f:hashlib.sha256((root/f).read_bytes()).hexdigest() for f in files},'cases':cases}
     (out/'results.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
-    _dashboard(report,out)
+    (out/'dashboard.html').write_text(studio_quality_html(report), encoding='utf-8')
     return report
 
 

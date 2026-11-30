@@ -56,7 +56,8 @@ def mosaic(artifact, cell=8, levels=256):
 
 def public_assets():
     """Explicit publication allowlist; no user scenes, globbing, or local images."""
-    from ironlib.studio_bundle import BROWSER_TASK_JS, SLIDES_HTML, STUDIO_JS, STYLE_CSS, TOOLS_HTML
+    from vendor.pysaiyanweboo import workbench_pages
+    from scripts.pages_catalog import preset_catalog
     names = ('brand/mono.svg', 'brand/dark-green.svg',
              'brand/famicom.svg', 'brand/gameboy.svg', 'brand/pixel-3d.svg',
              'brand/manifest.webmanifest', 'brand/apple-touch-icon.png', 'brand/app-192.png',
@@ -64,12 +65,11 @@ def public_assets():
              'brand/icon.svg', 'brand/heatmap.svg', 'brand/hero.svg', 'brand/favicon.ico', 'brand/favicon-16.png',
              'brand/favicon-32.png', 'brand/favicon-48.png', 'brand/icon-192.png')
     assets = {name: (ROOT / 'studio' / name).read_bytes() for name in names}
-    assets['index.html'] = SLIDES_HTML.encode('utf-8')   # 📽️ the one editor (slides and pictures, phone-first; ONE-EDITOR #301)
-    assets['style.css'] = STYLE_CSS.encode('utf-8')
-    from scripts.pages_catalog import catalog_script
-    assets['studio.js'] = STUDIO_JS.encode('utf-8') + b'\n' + catalog_script()
-    assets['tools/index.html'] = TOOLS_HTML.encode('utf-8')
-    assets['tools/async-task.js'] = BROWSER_TASK_JS.encode('utf-8')
+    shell = json.loads((ROOT / "ironlib/slide_shell.json").read_text(encoding="utf-8"))
+    assets.update(workbench_pages(shell, preset_catalog()))
+    assets["model.js"] = (ROOT / "ironlib/studio_model.cjs").read_bytes()
+    for name in ("studio.js", "style.css", "tools/async-task.js"):
+        assets[name] = (ROOT / "vendor/workbench" / Path(name).name).read_bytes()
     return assets
 
 
@@ -168,6 +168,7 @@ def raster_svg(svg, *, chrome=None):
     source and dimensions; remote HTTP(S) resources are blocked by `render.cjs png`.
     """
     from xml.etree import ElementTree
+    from vendor.pysaiyanweboo import svg_raster_document
     root = ElementTree.fromstring(svg)
     width, height = int(root.attrib['width']), int(root.attrib['height'])
     if not (1 <= width <= 8192 and 1 <= height <= 8192 and width * height <= 16777216):
@@ -178,7 +179,7 @@ def raster_svg(svg, *, chrome=None):
     with tempfile.TemporaryDirectory(prefix='ironmate-studio-render-') as temp:
         directory = Path(temp)
         html = directory / 'render.html'
-        html.write_bytes(b'<!doctype html><meta charset="utf-8"><style>html,body{margin:0;padding:0;overflow:hidden}svg{display:block}</style>' + svg)
+        html.write_bytes(svg_raster_document(svg))
         command = [node, str(ROOT / 'studio' / 'render.cjs'), 'png', _find_chrome(chrome),
                    str(html), str(directory / 'profile'), str(width), str(height)]
         run = subprocess.run(command, capture_output=True, timeout=40)

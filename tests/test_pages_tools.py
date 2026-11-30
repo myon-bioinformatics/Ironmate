@@ -6,15 +6,33 @@ import pytest
 import grid_tools
 import image_studio
 import pixel_grid
-from scripts.pages_catalog import SIZES, catalog_script
+from scripts.pages_catalog import SIZES
 from tests.test_studio import node as js  # 🟨 STUDIO_JS loader shared with test_studio (T = tools)
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_catalog_matches_python_for_every_preset():
-    script = catalog_script().decode()
-    catalog = js(script + 'console.log(JSON.stringify(buildIronmateCatalog()))')
+    from html.parser import HTMLParser
+
+    class PresetData(HTMLParser):
+        collecting = False
+        payload = ''
+
+        def handle_starttag(self, tag, attrs):
+            self.collecting = tag == 'script' and dict(attrs).get('id') == 'workbench-presets'
+
+        def handle_data(self, data):
+            if self.collecting:
+                self.payload += data
+
+        def handle_endtag(self, tag):
+            self.collecting = False
+
+    parser = PresetData()
+    parser.feed(image_studio.public_assets()['index.html'].decode())
+    rows, catalog = json.loads(parser.payload)
+    catalog['grids'] = {key: [rows[index] for index in grid] for key, grid in catalog['grids'].items()}
     assert len(catalog['grids']) == 100
     for key, rows in catalog['grids'].items():
         mask, effect, size = key.split('/')
@@ -43,7 +61,7 @@ def test_rejects_corrupt_import_and_escapes_filename_markup():
 def test_static_allowlist_excludes_private_scenes_and_generation_inputs(tmp_path):
     target = image_studio.build_site(tmp_path / 'Ironmate')
     assert {p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()} == {
-        'index.html', 'style.css', 'studio.js', '.nojekyll',
+        'index.html', 'style.css', 'studio.js', 'model.js', '.nojekyll',
         'tools/index.html', 'tools/async-task.js',
         'brand/mono.svg', 'brand/dark-green.svg',
         'brand/famicom.svg', 'brand/gameboy.svg', 'brand/pixel-3d.svg',

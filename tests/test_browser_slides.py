@@ -1,4 +1,5 @@
 """PPTX ZIP, relationship, native-object and serialization contracts."""
+import json
 import importlib.util
 import sys
 import posixpath
@@ -130,8 +131,8 @@ def test_deck_roundtrip_does_not_mutate_sources_and_preserves_bold():
 def test_generated_shell_matches_the_existing_locked_js_writer():
     if not (ROOT/'node_modules/pptxgenjs').is_dir():
         pytest.skip('npm ci is needed to regenerate the shell')
-    from scripts.build_slide_shell import shell_region, shell_script
-    assert shell_script()==shell_region()
+    from scripts.build_slide_shell import shell_data
+    assert shell_data() == json.loads((ROOT / 'ironlib/slide_shell.json').read_text())
 
 
 def test_rejects_fonts_outside_office_xml_range():

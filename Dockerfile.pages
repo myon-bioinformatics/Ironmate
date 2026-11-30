@@ -4,7 +4,7 @@
 FROM python:3.15-slim@sha256:94d3426f1def7db4a106a232ac121bfd975393e5dfd40a619b955fae45fe7913 AS build
 WORKDIR /src
 COPY image_studio.py pixel_grid.py ./
-COPY ironlib/__init__.py ironlib/grid_output.py ironlib/studio_model.cjs ironlib/slide_shell.json ironlib/dragowing_heatmap.py ./ironlib/
+COPY ironlib/__init__.py ironlib/vendor_loader.py ironlib/grid_output.py ironlib/studio_model.cjs ironlib/slide_shell.json ironlib/dragowing_heatmap.py ./ironlib/
 COPY vendor/__init__.py vendor/pysaiyanweboo.py ./vendor/
 COPY vendor/workbench/ ./vendor/workbench/
 COPY scripts/pages_catalog.py ./scripts/pages_catalog.py

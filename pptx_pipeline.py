@@ -8,7 +8,7 @@ from pathlib import Path; from zipfile import ZipFile
 
 from ironlib.mermaid_svg import render_mermaid
 from pptx_inspect import inspect
-from ironlib.pptx_ooxml import append_objects, copy_with_replacements, ordered_slide_members, require_package, slide_size
+from ironlib.pptx_ooxml import append_objects, ordered_slide_members, publish_pptx_edit, require_package, slide_size
 from ironlib.pptx_spec import pattern_objects
 
 
@@ -38,27 +38,22 @@ def enrich(source, patterns, *, destination=None, dry_run=False):
         raise ValueError('at least one pattern is required')
     if not dry_run and (destination is None or Path(source).resolve() == Path(destination).resolve() or os.path.lexists(destination)):
         raise ValueError('destination must be a new file distinct from source')
+    changed, report = {}, []
     with ZipFile(source) as original:
         if len(original.namelist()) != len(set(original.namelist())):
             raise ValueError('duplicate ZIP members unsupported')
         members = ordered_slide_members(original)
         width, height = slide_size(original)
         pending = {member: original.read(member) for member in members}
-    changed, report = {}, []
-    for index, spec in enumerate(patterns):
-        objects = pattern_objects(spec, index=index, slide_count=len(members), slide_width=width, slide_height=height)
-        member = members[spec['slide'] - 1]
-        payload, ids = append_objects(pending[member], objects)
-        pending[member] = payload
-        changed[member] = payload
-        report.append(dict(pattern=spec['pattern'], slide=spec['slide'], added_shapes=len(objects), shape_ids=ids))
-    if not dry_run:
-        dst = Path(destination)
-        with tempfile.TemporaryDirectory(prefix='.pptx-enrich-', dir=dst.parent) as staging:
-            staged = Path(staging) / 'complete.pptx'
-            copy_with_replacements(source, staged, changed)
-            require_package(staged)
-            os.link(staged, dst)
+        for index, spec in enumerate(patterns):
+            objects = pattern_objects(spec, index=index, slide_count=len(members), slide_width=width, slide_height=height)
+            member = members[spec['slide'] - 1]
+            payload, ids = append_objects(pending[member], objects)
+            pending[member] = payload
+            changed[member] = payload
+            report.append(dict(pattern=spec['pattern'], slide=spec['slide'], added_shapes=len(objects), shape_ids=ids))
+        if not dry_run:
+            publish_pptx_edit(original, destination, changed)
     return dict(dry_run=dry_run, patterns=report, added_shapes=sum(item['added_shapes'] for item in report))
 
 

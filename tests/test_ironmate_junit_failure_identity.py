@@ -100,7 +100,7 @@ def test_skip(): pass
 def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     import yaml
 
-    jobs = yaml.load((ROOT / '.github/workflows/mcp-tests.yml').read_text(),
+    jobs = yaml.load((ROOT / '.github/workflows/python-tests.yml').read_text(),
                      Loader=yaml.BaseLoader)['jobs']
     steps = jobs['test']['steps']
     suite = next(s for s in steps if s.get('name') == 'Run default pytest suite (exclude heavy tests)')
@@ -149,7 +149,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert collector['with']['artifact-pattern'] == 'junit-*'
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "mcp-tests.yml"])
+@pytest.mark.parametrize("workflow", ["ci.yml", "python-tests.yml"])
 def test_setup_junit_runs_before_tests_and_is_collected(workflow):
     import yaml
 
@@ -160,7 +160,7 @@ def test_setup_junit_runs_before_tests_and_is_collected(workflow):
         ("test", "Verify vendor/pillow_min.py runs standalone under python -S"),
         ("marp-integration", "Run real Markdown to Marp to PPTX integration"),
         ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
-    ] if workflow == "mcp-tests.yml" else [
+    ] if workflow == "python-tests.yml" else [
         ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
     ]
     for job, first_test in lanes:
@@ -213,7 +213,7 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
 def test_workflow_uses_locked_marp_tools():
     import yaml
 
-    config = yaml.load((ROOT / '.github/workflows/mcp-tests.yml').read_text(),
+    config = yaml.load((ROOT / '.github/workflows/python-tests.yml').read_text(),
                        Loader=yaml.BaseLoader)
     jobs = config['jobs']
     assert config['permissions'] == {'contents': 'read'}

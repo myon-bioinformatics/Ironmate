@@ -17,7 +17,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/ci.yml"
-      - ".github/workflows/mcp-tests.yml"
+      - ".github/workflows/python-tests.yml"
   push:
     branches: [main]
     paths:
@@ -35,7 +35,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/ci.yml"
-      - ".github/workflows/mcp-tests.yml"
+      - ".github/workflows/python-tests.yml"
 
 permissions:
   contents: read
@@ -44,7 +44,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # The locked suite, vendor checks and Marp integration run once in mcp-tests.yml.
+  # The locked suite, vendor checks and Marp integration run once in python-tests.yml.
   studio-clipboard:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -75,7 +75,7 @@ jobs:
         timeout-minutes: 5
         run: >-
           npm install --prefix build/clipboard-tools --no-save --ignore-scripts --package-lock=false --no-audit --no-fund "playwright@>=1.64.1"
-      # The sibling MCP workflow populates this archive cache on main only.
+      # The Python tests workflow populates this archive cache on main only.
       # APT still validates downloads against the current signed indexes.
       - name: Restore WebKit apt downloads (written only by main)
         id: apt_restore

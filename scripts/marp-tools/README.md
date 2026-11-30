@@ -1,6 +1,6 @@
 # Locked Marp integration tools
 
-`mcp-tests.yml` owns the locked suite and Marp integration and installs this package
+`python-tests.yml` owns the locked suite and Marp integration and installs this package
 with `npm ci --prefix scripts/marp-tools --ignore-scripts`. `ci.yml` keeps the separate
 latest-compatible clipboard browser matrix. These are test tools, not Ironmate runtime dependencies. The root
 locked Playwright installation remains separate and is never replaced by these tools.

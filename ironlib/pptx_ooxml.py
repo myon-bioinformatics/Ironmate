@@ -1,5 +1,11 @@
 """Tolerant PPTX package helpers. Surgical edits copy every untouched member."""
-from pathlib import PurePosixPath; from xml.etree import ElementTree as ET; from zipfile import ZipFile
+import os
+import tempfile
+from contextlib import contextmanager
+from copy import copy
+from pathlib import Path, PurePosixPath
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 from ironlib.pptx_mapping import ANS, PNS, RNS, _q
 
@@ -43,15 +49,31 @@ def slide_size(package):
     return int(size.get('cx')), int(size.get('cy'))
 
 
+def validated_slide_members(package):
+    """Return the display order after checking members and slide dimensions."""
+    members = ordered_slide_members(package)
+    names = package.namelist()
+    unique_names = set(names)
+    if len(names) != len(unique_names) or any(member not in unique_names for member in members):
+        raise ValueError('invalid slide package members')
+    slide_size(package)
+    return members
+
+
 def require_package(path):
     """Open a PPTX and return its display-order slide count."""
     with ZipFile(path) as package:
-        members = ordered_slide_members(package)
-        names = package.namelist()
-        if len(names) != len(set(names)) or any(member not in names for member in members):
-            raise ValueError('invalid slide package members')
-        slide_size(package)
-    return len(members)
+        return len(validated_slide_members(package))
+
+
+def write_replaced_members(original, destination, replacements):
+    """Write a ZIP from an open source archive, preserving order and metadata."""
+    with ZipFile(destination, 'w') as output:
+        output.comment = original.comment
+        for entry in original.infolist():
+            name = entry.filename
+            payload = replacements[name] if name in replacements else original.read(entry)
+            output.writestr(copy(entry), payload)
 
 
 def copy_with_replacements(source, destination, replacements):
@@ -60,10 +82,24 @@ def copy_with_replacements(source, destination, replacements):
         names = original.namelist()
         if len(names) != len(set(names)):
             raise ValueError('duplicate ZIP members unsupported')
-        with ZipFile(destination, 'w') as output:
-            output.comment = original.comment
-            for entry in original.infolist():
-                output.writestr(entry, replacements.get(entry.filename, original.read(entry.filename)))
+        write_replaced_members(original, destination, replacements)
+
+
+@contextmanager
+def stage_new_pptx(destination):
+    """Publish the staged file only after the caller finishes writing it."""
+    destination = Path(destination)
+    with tempfile.TemporaryDirectory(prefix='.pptx-edit-', dir=destination.parent) as staging:
+        staged = Path(staging) / 'complete.pptx'
+        yield staged
+        os.link(staged, destination)
+
+
+def publish_pptx_edit(original, destination, replacements):
+    """Write and validate an edited package before publishing it exclusively."""
+    with stage_new_pptx(destination) as staged:
+        write_replaced_members(original, staged, replacements)
+        require_package(staged)
 
 
 def shape_ids(payload):

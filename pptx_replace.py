@@ -1,10 +1,11 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
-import io, json, os, tempfile, tomllib
+import io, json, os, tomllib
 from pathlib import Path
 from xml.dom import Node, minidom
 from xml.parsers.expat import ExpatError
 from zipfile import ZipFile
 
+from ironlib.pptx_ooxml import stage_new_pptx, write_replaced_members
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Pt
@@ -142,23 +143,16 @@ def _save_native(source_bytes, destination, replacements):
     if not replacements:
         destination.write(source_bytes)
         return
-    with ZipFile(io.BytesIO(source_bytes)) as incoming, ZipFile(destination, "w") as outgoing:
-        outgoing.comment = incoming.comment
-        for entry in incoming.infolist():
-            data = replacements.get(entry.filename)
-            outgoing.writestr(entry, incoming.read(entry) if data is None else data)
+    with ZipFile(io.BytesIO(source_bytes)) as incoming:
+        write_replaced_members(incoming, destination, replacements)
 
 
 def _publish(destination, save):
     if destination is None:
         raise ValueError("destination is required unless dry-run")
-    dst = Path(destination)
-    # Complete privately, then publish exclusively without replacing other writers.
-    with tempfile.TemporaryDirectory(prefix=".pptx-replace-", dir=dst.parent) as staging_dir:
-        staged = Path(staging_dir) / "complete.pptx"
+    with stage_new_pptx(destination) as staged:
         with staged.open("xb") as output:
             save(output)
-        os.link(staged, dst)
 
 
 def transform(source, rules, *, dry_run=False, destination=None):

@@ -646,7 +646,7 @@ class Presentation:
 
     def _save_loaded(self):
         from ironlib.pptx_mapping import normalized_xml
-        from ironlib.pptx_ooxml import reorder_sld_id_lst, set_sld_sz, slide_size
+        from ironlib.pptx_ooxml import reorder_sld_id_lst, set_sld_sz, slide_size, write_replaced_members
         replacements = {}
         with ZipFile(io.BytesIO(self._source_bytes)) as original:
             width, height = slide_size(original)
@@ -667,10 +667,7 @@ class Presentation:
                 if normalized_xml(payload) != normalized_xml(slide._raw):
                     replacements[slide._member] = payload
             buffer = io.BytesIO()
-            with ZipFile(buffer, 'w') as output:
-                output.comment = original.comment
-                for entry in original.infolist():
-                    output.writestr(entry, replacements.get(entry.filename, original.read(entry.filename)))
+            write_replaced_members(original, buffer, replacements)
         return buffer.getvalue()
 
 

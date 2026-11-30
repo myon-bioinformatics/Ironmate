@@ -100,7 +100,7 @@ def test_skip(): pass
 def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     import yaml
 
-    jobs = yaml.load((ROOT / '.github/workflows/mcp-tests.yml').read_text(),
+    jobs = yaml.load((ROOT / '.github/workflows/python-tests.yml').read_text(),
                      Loader=yaml.BaseLoader)['jobs']
     steps = jobs['test']['steps']
     suite = next(s for s in steps if s.get('name') == 'Run default pytest suite (exclude heavy tests)')
@@ -112,19 +112,40 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     # pytest already collects the vendor and repository-hygiene TestCase
     # classes. A separate unittest command would execute those cases twice.
     assert all('python -m unittest ' not in s.get('run', '') for s in steps)
-    assert suite['run'] == (
-        'uv run --locked python -m pytest -q -m "not heavy and not network" '
-        '--junitxml=build/test-results/pytest-3.15.xml'
-    )
     # Run the actual workflow command; reject wrappers that hide pytest's rc=1.
     executable = tmp_path / 'uv'
+    args_file = tmp_path / 'args'
+    executable.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\nexit "$TEST_STATUS"\n', encoding='utf-8',
+    )
+    executable.chmod(0o755)
+    pytest_args = [
+        'run', '--locked', 'python', '-m', 'pytest', '-q', '-m', 'not heavy and not network',
+        '--junitxml=build/test-results/pytest-3.15.xml',
+    ]
+    common_tests = ['tests/test_tooling.py', 'tests/test_ironmate_junit_failure_identity.py']
+    flow_tests = ['tests/test_flow_integration.py', 'tests/test_studio.py']
+    pptx_tests = [
+        'tests/test_browser_slides.py', 'tests/test_marp_pptx.py', 'tests/test_ooxml.py',
+        'tests/test_pptx_pipeline.py', 'tests/test_pptx_preview.py',
+    ]
+    selections = [
+        ('', '', []),
+        ('true', '["flow"]', []),
+        ('false', '["unknown"]', []),
+        ('false', '["flow"]', common_tests + flow_tests),
+        ('false', '["pptx-inspect"]', common_tests + pptx_tests),
+        ('false', '["flow","pptx-inspect"]', common_tests + flow_tests + pptx_tests),
+    ]
     for rc in (0, 1):
-        executable.write_text(f'#!/bin/sh\nexit {rc}\n', encoding='utf-8')
-        executable.chmod(0o755)
-        env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ['PATH'])
-        result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', suite['run']],
-                                cwd=tmp_path, env=env, timeout=10)
-        assert result.returncode == rc
+        for run_all, selected, expected in selections:
+            env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ['PATH'],
+                       RUN_ALL=run_all, SELECTED_SUITES=selected, ARGS_FILE=str(args_file),
+                       TEST_STATUS=str(rc))
+            result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', suite['run']],
+                                    cwd=tmp_path, env=env, timeout=10)
+            assert result.returncode == rc
+            assert args_file.read_text(encoding='utf-8').splitlines() == pytest_args + expected
     reports = []
     for name in ('Preserve raw suite JUnit', 'Preserve controlled child evidence'):
         upload = next(s for s in steps if s.get('name') == name)
@@ -149,7 +170,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert collector['with']['artifact-pattern'] == 'junit-*'
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "mcp-tests.yml"])
+@pytest.mark.parametrize("workflow", ["ci.yml", "python-tests.yml"])
 def test_setup_junit_runs_before_tests_and_is_collected(workflow):
     import yaml
 
@@ -160,7 +181,7 @@ def test_setup_junit_runs_before_tests_and_is_collected(workflow):
         ("test", "Verify vendor/pillow_min.py runs standalone under python -S"),
         ("marp-integration", "Run real Markdown to Marp to PPTX integration"),
         ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
-    ] if workflow == "mcp-tests.yml" else [
+    ] if workflow == "python-tests.yml" else [
         ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
     ]
     for job, first_test in lanes:
@@ -213,7 +234,7 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
 def test_workflow_uses_locked_marp_tools():
     import yaml
 
-    config = yaml.load((ROOT / '.github/workflows/mcp-tests.yml').read_text(),
+    config = yaml.load((ROOT / '.github/workflows/python-tests.yml').read_text(),
                        Loader=yaml.BaseLoader)
     jobs = config['jobs']
     assert config['permissions'] == {'contents': 'read'}

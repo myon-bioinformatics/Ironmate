@@ -1133,8 +1133,9 @@ def test_output_symlink_is_rejected_before_reading_source(tmp_path, target_exist
         assert not target.exists()
 
 
+@pytest.mark.parametrize("edit", ["replace", "rename"])
 @pytest.mark.parametrize("intruder", ["file", "symlink", "dangling-symlink"])
-def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, intruder):
+def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, intruder, edit):
     src = fixture(tmp_path)
     source_bytes = src.read_bytes()
     destination = tmp_path / "output.pptx"
@@ -1154,9 +1155,12 @@ def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, in
                 pytest.skip(f"symlink creation unavailable: {exc}")
         return real_link(staged, output, *args, **kwargs)
 
-    monkeypatch.setattr(pptx_replace.os, "link", race_before_publish)
+    monkeypatch.setattr(os, "link", race_before_publish)
     with pytest.raises(FileExistsError):
-        transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
+        if edit == "rename":
+            set_slide_name(src, destination, name="Final")
+        else:
+            transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
     assert src.read_bytes() == source_bytes
     assert os.path.lexists(destination)
     if intruder == "file":
@@ -1168,7 +1172,7 @@ def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, in
             assert target.read_bytes() == b"another process"
         else:
             assert not target.exists()
-    assert not list(tmp_path.glob(".pptx-replace-*"))
+    assert not list(tmp_path.glob(".pptx-edit-*"))
 
 
 @pytest.mark.parametrize("concurrent_creation", [False, True])
@@ -1194,7 +1198,7 @@ def test_partial_save_failure_never_publishes_or_deletes_output(
         assert destination.read_bytes() == b"competing writer"
     else:
         assert not os.path.lexists(destination)
-    assert not list(tmp_path.glob(".pptx-replace-*"))
+    assert not list(tmp_path.glob(".pptx-edit-*"))
 
 
 def test_successful_publish_removes_staging_directory(tmp_path):
@@ -1202,7 +1206,7 @@ def test_successful_publish_removes_staging_directory(tmp_path):
     destination = tmp_path / "output.pptx"
     transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
     assert Presentation(destination).slides[0].shapes[0].text == "Final title"
-    assert not list(tmp_path.glob(".pptx-replace-*"))
+    assert not list(tmp_path.glob(".pptx-edit-*"))
 
 
 # ═══ · pptx replace sequential ═══════════════════════════════════════════════════════════════════════════
@@ -1470,9 +1474,12 @@ def test_slide_name_xml_edit_roundtrip(tmp_path):
     prs = Presentation()
     prs.slides.add_slide(prs.slide_layouts[6])
     prs.save(source)
+    with ZipFile(source, "a") as archive:
+        archive.comment = b"preserve the source package comment"
     result = set_slide_name(source, destination, name="UML diagram")
     assert result["member"] == "ppt/slides/slide1.xml"
     with ZipFile(source) as before, ZipFile(destination) as after:
+        assert before.comment == after.comment
         assert before.namelist() == after.namelist()
         for name in before.namelist():
             if name != "ppt/slides/slide1.xml":
@@ -1481,6 +1488,27 @@ def test_slide_name_xml_edit_roundtrip(tmp_path):
         ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
         assert root.find("p:cSld", ns).get("name") == "UML diagram"
     assert len(Presentation(destination).slides) == 1
+
+
+def test_slide_rename_does_not_publish_an_invalid_package(tmp_path):
+    source = tmp_path / "missing-size.pptx"
+    destination = tmp_path / "edited.pptx"
+    valid = fixture(tmp_path)
+    with ZipFile(valid) as original, ZipFile(source, "w") as broken:
+        for member in original.namelist():
+            payload = original.read(member)
+            if member == "ppt/presentation.xml":
+                root = ET.fromstring(payload)
+                size = root.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldSz")
+                root.remove(size)
+                payload = ET.tostring(root)
+            broken.writestr(member, payload)
+    before = source.read_bytes()
+    with pytest.raises(ValueError, match="slide size missing"):
+        set_slide_name(source, destination)
+    assert source.read_bytes() == before
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".pptx-edit-*"))
 
 
 def test_xml_edit_rejects_overwrite(tmp_path):

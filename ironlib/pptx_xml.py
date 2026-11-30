@@ -1,11 +1,15 @@
 """Open XML edits: slide metadata, native text/shapes and multi-slide batches."""
 
-# --- pptx_xml_probe.py ---
-from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
+from os.path import lexists
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
-from ironlib.pptx_ooxml import ordered_slide_members, require_package
+from ironlib.pptx_mapping import ANS, PNS
+from ironlib.pptx_ooxml import publish_pptx_edit, validated_slide_members
 
-P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+A = f"{{{ANS}}}"
+P = f"{{{PNS}}}"
 
 
 def set_slide_name(source, destination, *, slide=1, name="Diagram"):
@@ -15,7 +19,7 @@ def set_slide_name(source, destination, *, slide=1, name="Diagram"):
         raise ValueError("name must be nonempty")
     if type(slide) is not int or slide < 1:
         raise ValueError("slide must be a positive integer")
-    if source.resolve() == destination.resolve() or destination.exists():
+    if source.resolve() == destination.resolve() or lexists(destination):
         raise ValueError("destination must be a new file")
     member = f"ppt/slides/slide{slide}.xml"
     with ZipFile(source) as original:
@@ -30,20 +34,8 @@ def set_slide_name(source, destination, *, slide=1, name="Diagram"):
             raise ValueError("p:cSld missing")
         csld.set("name", name)
         replacement = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-        try:
-            with ZipFile(destination, "x") as changed:
-                for entry in original.infolist():
-                    changed.writestr(entry, replacement if entry.filename == member
-                                     else original.read(entry.filename))
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
-    require_package(destination)
+        publish_pptx_edit(original, destination, {member: replacement})
     return {"source": str(source), "output": str(destination), "member": member, "name": name}
-
-
-
-A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 
 
 def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=None):
@@ -61,7 +53,7 @@ def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=N
     if type(slide) is not int or slide < 1:
         raise ValueError("slide must be positive")
     source, destination = Path(source), Path(destination)
-    if source.resolve() == destination.resolve() or destination.exists():
+    if source.resolve() == destination.resolve() or lexists(destination):
         raise ValueError("destination must be a new file")
     member = f"ppt/slides/slide{slide}.xml"
     with ZipFile(source) as original:
@@ -91,23 +83,8 @@ def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=N
             if rgb is not None:
                 props.find(A + "solidFill")[0].set("val", rgb[1:].upper())
         replacement = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-        try:
-            with ZipFile(destination, "x") as changed:
-                for entry in original.infolist():
-                    changed.writestr(entry, replacement if entry.filename == member
-                                     else original.read(entry.filename))
-            require_package(destination)
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
+        publish_pptx_edit(original, destination, {member: replacement})
     return {"output": str(destination), "member": member, "runs": len(runs)}
-
-
-# --- pptx_xml_shapes.py ---
-from ironlib.pptx_ooxml import require_package
-
-A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 
 
 def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_rgb=None,
@@ -126,12 +103,11 @@ def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or (key in ("width", "height") and value <= 0)):
             raise ValueError("geometry must be integer EMUs with positive size")
     source, destination = Path(source), Path(destination)
-    if source.resolve() == destination.resolve() or destination.exists():
+    if source.resolve() == destination.resolve() or lexists(destination):
         raise ValueError("destination must be new and distinct")
     member = f"ppt/slides/slide{slide}.xml"
     with ZipFile(source) as package:
-        entries = package.infolist()
-        names = [entry.filename for entry in entries]
+        names = package.namelist()
         if len(names) != len(set(names)) or member not in names:
             raise ValueError("invalid or missing slide XML")
         root = ET.fromstring(package.read(member))
@@ -165,44 +141,21 @@ def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_
                 if value is not None:
                     node.set(key, str(value))
         replacement = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-        try:
-            with ZipFile(destination, "x") as changed:
-                for entry in entries:
-                    changed.writestr(entry, replacement if entry.filename == member
-                                     else package.read(entry.filename))
-            require_package(destination)
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
+        publish_pptx_edit(package, destination, {member: replacement})
     return {"output": str(destination), "shape_name": shape_name, "slide": slide}
-
-
-
-# --- pptx_xml_batch.py ---
-
-from ironlib.pptx_ooxml import require_package
-
-A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 
 
 def edit_shape_fills(source, destination, rules):
     """Rules: list of {slide: 1-based display index, shape_name: str, fill_rgb: #RRGGBB}."""
     source, destination = Path(source), Path(destination)
-    if source.resolve() == destination.resolve() or destination.exists():
+    if source.resolve() == destination.resolve() or lexists(destination):
         raise ValueError("destination must be a new, distinct file")
     if not isinstance(rules, list) or not rules:
         raise ValueError("nonempty rules list required")
     parsed = {}
     targets = set()
     with ZipFile(source) as package:
-        entries = package.infolist()
-        names = [entry.filename for entry in entries]
-        parts = ordered_slide_members(package)
-        if len(parts) != require_package(source):
-            raise ValueError("slide count does not match presentation order")
-        if len(names) != len(set(names)) or any(part not in names for part in parts):
-            raise ValueError("invalid slide package members")
+        parts = validated_slide_members(package)
         for rule in rules:
             if not isinstance(rule, dict) or set(rule) != {"slide", "shape_name", "fill_rgb"}:
                 raise ValueError("rule requires slide, shape_name, fill_rgb")
@@ -238,13 +191,5 @@ def edit_shape_fills(source, destination, rules):
             member: ET.tostring(root, encoding="utf-8", xml_declaration=True)
             for member, root in parsed.items()
         }
-        try:
-            with ZipFile(destination, "x") as output:
-                for entry in entries:
-                    output.writestr(entry, replacements.get(entry.filename, package.read(entry.filename)))
-            if require_package(destination) != len(parts):
-                raise ValueError("slide count changed")
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
+        publish_pptx_edit(package, destination, replacements)
     return {"changed_members": sorted(replacements), "changed_slides": sorted({key[0] for key in targets})}

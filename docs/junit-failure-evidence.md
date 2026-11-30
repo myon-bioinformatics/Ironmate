@@ -1,11 +1,19 @@
 # Python failure evidence (#58)
 
-The Python 3.15 non-heavy lane in `mcp-tests.yml` emits
+The Python 3.15 non-heavy lane in `python-tests.yml` emits
 `junit-py3.15/pytest-3.15.xml`. Pytest collects the existing unittest cases in the
 same run after compilation succeeds. A test failure still makes the job fail;
 the suite uses neither `continue-on-error` nor a shell success fallback.
 Uploads and the dependent collector run with `always()`; a missing report
 is an incomplete collection, not a successful empty result.
+
+Pull requests limited to the mapped Flow or PPTX inspection paths run the
+corresponding Python test files, the shared CLI tests and the controlled JUnit
+test. Main pushes and any unmapped or unavailable selection run the full
+Python 3.15 suite. The same selection controls the offline Mermaid and PPTX
+fixture comparisons. The parent comparator runs each applicable command on
+Python 3.15 and 3.12 in separate temporary directories and checks the
+exit status and SHA-256 of stdout.
 
 `tests/test_ironmate_junit_failure_identity.py` runs real isolated child pytest twice,
 with and without JUnit. Each child returns **1**: two parameterized assertion
@@ -24,7 +32,7 @@ The canonical reusable collector is
 `myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main` (🔁 own sources follow main, 2026-11-28).
 The `failure-identity` job passes `commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}`
 so the collector receipt records the workflow run's head commit.
-`mcp-tests.yml` owns the locked suite, Marp/UNO/flow integration and locked
+`python-tests.yml` owns the locked suite, Marp/UNO/flow integration and locked
 Chromium/Firefox/WebKit clipboard checks. Its expected reports include the suite,
 controlled child, Marp and each lane's setup JUnit. `ci.yml` owns only the distinct
 Node/Playwright version-floor clipboard matrix; its collector expects those three

@@ -120,7 +120,7 @@ def test_acquire_and_update_settings_are_bounded_and_fail_closed():
 
 
 def test_workflow_keeps_coverage_budgets_and_setup_failure_visibility():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())
     jobs = workflow["jobs"]
     marp = jobs["marp-integration"]
     assert marp["timeout-minutes"] == 15
@@ -191,10 +191,10 @@ def test_clipboard_workflow_uses_matching_browsers_with_version_floors_and_keeps
     assert restore["if"] == "matrix.browser == 'webkit'"
     assert restore["timeout-minutes"] == 2
     assert restore["uses"].startswith("actions/cache/restore@")
-    mcp_jobs = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())["jobs"]
-    mcp_steps = mcp_jobs["studio-clipboard"]["steps"]
-    producer = next(step for step in mcp_steps if step.get("name") == "Save apt downloads (main only, when they changed)")
-    sibling_restore = next(step for step in mcp_steps if step.get("name") == "Restore apt downloads (written only by main)")
+    locked_jobs = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())["jobs"]
+    locked_steps = locked_jobs["studio-clipboard"]["steps"]
+    producer = next(step for step in locked_steps if step.get("name") == "Save apt downloads (main only, when they changed)")
+    sibling_restore = next(step for step in locked_steps if step.get("name") == "Restore apt downloads (written only by main)")
     assert restore["with"] == sibling_restore["with"]
     assert restore["with"]["path"] == producer["with"]["path"] == "${{ runner.temp }}/apt-archives"
     assert restore["with"]["key"] == producer["with"]["key"]
@@ -292,7 +292,7 @@ def test_cli_rejects_unknown_arguments(capsys):
 
 
 def test_workflow_restores_apt_downloads_everywhere_but_saves_them_only_from_main():
-    jobs = yaml.safe_load((ROOT / ".github/workflows/mcp-tests.yml").read_text())["jobs"]
+    jobs = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())["jobs"]
     for job_id in ("marp-integration", "studio-clipboard"):
         steps = jobs[job_id]["steps"]
         names = [s.get("name") for s in steps]
@@ -784,7 +784,7 @@ class RepositoryHygieneTest(unittest.TestCase):
                 failures.append(f"{path.relative_to(ROOT)}: pip install")
         self.assertEqual(failures, [], "\n".join(failures))
         for relative in (
-            ".github/workflows/mcp-tests.yml",
+            ".github/workflows/python-tests.yml",
             ".github/workflows/pptx-review.yml",
         ):
             text = (ROOT / relative).read_text(encoding="utf-8")
@@ -809,7 +809,7 @@ class RepositoryHygieneTest(unittest.TestCase):
 # ═══ · vendor automation ═════════════════════════════════════════════════════════════════════════════════
 # Regression checks for vendor verification CI wiring.
 
-WORKFLOW = ".github/workflows/mcp-tests.yml"
+WORKFLOW = ".github/workflows/python-tests.yml"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 
 
@@ -872,7 +872,7 @@ def test_canonical_vendor_evidence_membership_is_derived_from_lock():
 
 
 def test_parent_vendor_sync_checkout_resolves_parent_main_at_runtime():
-    # mcp-tests resolves parent main to one SHA first, so the whole run uses one parent commit.
+    # The Python tests workflow resolves parent main to one SHA first, so the whole run uses one parent commit.
     text = (ROOT / WORKFLOW).read_text(encoding="utf-8")
     steps = _workflow()["jobs"]["test"]["steps"]
     resolve = next(i for i, s in enumerate(steps) if s.get("id") == "parent-vendor-tools")
@@ -924,7 +924,7 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path):
         dest = tmp_path / entry["destination"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / entry["destination"], dest)
-    tools = ROOT / ".vendor-sync-tools"  # the parent checkout mcp-tests.yml makes
+    tools = ROOT / ".vendor-sync-tools"  # the parent checkout python-tests.yml makes
     if not (tools / "vendor_stage.py").is_file():
         pytest.skip("parent vendor tools checkout not present")
     steps = _workflow()["jobs"]["test"]["steps"]

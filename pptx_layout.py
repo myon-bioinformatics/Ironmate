@@ -1,8 +1,9 @@
 """Reproduce row, column and grid spacing of existing native PPTX objects."""
-import json, math, os, tempfile, tomllib
+import json, math, os, tomllib
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
 
-from ironlib.pptx_ooxml import ordered_slide_members, require_package, slide_size
+from ironlib.pptx_mapping import RNS
+from ironlib.pptx_ooxml import ordered_slide_members, publish_pptx_edit, slide_size
 
 P = '{http://schemas.openxmlformats.org/presentationml/2006/main}'
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
@@ -86,22 +87,14 @@ def arrange(source, rules, *, destination=None, dry_run=False):
                     off.set('x', str(left))
                     off.set('y', str(top))
         if not dry_run:
-            dst = Path(destination)
-            with tempfile.TemporaryDirectory(prefix='.pptx-layout-', dir=dst.parent) as staging:
-                staged = Path(staging) / 'complete.pptx'
-                with ZipFile(staged, 'w') as output:
-                    output.comment = original.comment
-                    for entry in original.infolist():
-                        if entry.filename in roots:
-                            ET.register_namespace('p', P[1:-1])
-                            ET.register_namespace('a', A[1:-1])
-                            ET.register_namespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships')
-                            payload = ET.tostring(roots[entry.filename], xml_declaration=True, encoding='UTF-8')
-                        else:
-                            payload = original.read(entry.filename)
-                        output.writestr(entry, payload)
-                require_package(staged)
-                os.link(staged, dst)
+            ET.register_namespace('p', P[1:-1])
+            ET.register_namespace('a', A[1:-1])
+            ET.register_namespace('r', RNS)
+            replacements = {
+                member: ET.tostring(root, xml_declaration=True, encoding='UTF-8')
+                for member, root in roots.items()
+            }
+            publish_pptx_edit(original, destination, replacements)
     return dict(dry_run=dry_run, change_count=len(changes), changes=changes)
 
 

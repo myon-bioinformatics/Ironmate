@@ -2,7 +2,7 @@
 
 - Slide Studio: https://myon-bioinformatics.github.io/tools/#slide-studio
 - Image Studio (including pixel art): https://myon-bioinformatics.github.io/tools/#image-studio
-- Composition Studio: https://myon-bioinformatics.github.io/tools/#composition
+- 🎵 音楽工房: https://myon-bioinformatics.github.io/tools/#composition
 - Image grid and songwriting notes: https://myon-bioinformatics.github.io/tools/#browser-tools
 - Portfolio: https://myon-bioinformatics.github.io/#projects
 

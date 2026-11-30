@@ -1868,6 +1868,17 @@ if (typeof document !== "undefined" && (document.getElementById("pixel-editor") 
     });
     return;
   }
+  const heading = document.querySelector("main > h1");
+  const toolsHeading = heading.textContent;
+  const toolsTitle = document.title;
+  const musicTitle = $("composition").querySelector("h2").textContent;
+  function updateTitle() {
+    const music = location.hash.split("?")[0] === "#composition";
+    document.title = music ? musicTitle : toolsTitle;
+    heading.textContent = music ? musicTitle : toolsHeading;
+  }
+  window.addEventListener("hashchange", updateTitle);
+  updateTitle();
   const songSections = $("song-sections");
   function updateArrangement() {
     setCurrentItem(songSections, null);
@@ -3395,7 +3406,7 @@ TOOLS_HTML = r"""<!doctype html>
       </p>
       <div class="jump">
         <a href="#digest">画像一覧</a
-        ><a href="#composition">🎵 作曲</a><a href="#features">CLI対応表</a>
+        ><a href="#composition">🎵 音楽工房</a><a href="#features">CLI対応表</a>
       </div>
       <p id="message" role="status" aria-live="polite"></p>
       <section id="digest">
@@ -3429,7 +3440,7 @@ TOOLS_HTML = r"""<!doctype html>
         <div id="image-list" class="image-list"></div>
       </section>
       <section id="composition" data-ui-records>
-        <h2>🎵 Composition Studio</h2>
+        <h2>🎵 音楽工房</h2>
 
         <label>歌詞<textarea id="song-lyrics" data-ui-draft="ironmate-song-lyrics" rows="4"></textarea></label>
         <label>パート別コード進行（パート名 = ローマ数字）<textarea id="song-parts" data-ui-draft="ironmate-song-parts" rows="3">Aメロ = I V vi IV

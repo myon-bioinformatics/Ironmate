@@ -19,6 +19,7 @@ from functools import lru_cache; from http.server import BaseHTTPRequestHandler,
 ROOT = Path(__file__).resolve().parent
 SCHEMA = 'ironmate-image-studio/1'
 
+from ironlib.vendor_loader import load_vendored
 from ironlib.dragowing_heatmap import heatmap_scene
 
 
@@ -56,7 +57,7 @@ def mosaic(artifact, cell=8, levels=256):
 
 def public_assets():
     """Explicit publication allowlist; no user scenes, globbing, or local images."""
-    from vendor.pysaiyanweboo import workbench_pages
+    workbench_pages = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").workbench_pages
     from scripts.pages_catalog import preset_catalog
     names = ('brand/mono.svg', 'brand/dark-green.svg',
              'brand/famicom.svg', 'brand/gameboy.svg', 'brand/pixel-3d.svg',
@@ -168,7 +169,7 @@ def raster_svg(svg, *, chrome=None):
     source and dimensions; remote HTTP(S) resources are blocked by `render.cjs png`.
     """
     from xml.etree import ElementTree
-    from vendor.pysaiyanweboo import svg_raster_document
+    svg_raster_document = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").svg_raster_document
     root = ElementTree.fromstring(svg)
     width, height = int(root.attrib['width']), int(root.attrib['height'])
     if not (1 <= width <= 8192 and 1 <= height <= 8192 and width * height <= 16777216):

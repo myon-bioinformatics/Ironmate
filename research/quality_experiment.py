@@ -8,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from photo_grid import decode_png
-from vendor.pysaiyanweboo import studio_quality_html
+from ironlib.vendor_loader import load_vendored
+studio_quality_html = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").studio_quality_html
 from ironlib.studio_image_quality import (invert_translation, translate_rgba, compare_rgba, foreground_mask as _mask, reference_energy as _energy, metrics)
 
 

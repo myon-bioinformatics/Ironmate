@@ -26,7 +26,8 @@ from pathlib import Path
 
 from browser_matrix import encode_png, tile as thumbnail
 from photo_grid import decode_png
-from vendor.pysaiyanweboo import image_digest_html
+from ironlib.vendor_loader import load_vendored
+image_digest_html = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").image_digest_html
 
 __all__ = ['validate', 'page_html', 'summary_markdown', 'build', 'write', 'main']
 

@@ -23,7 +23,8 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import pytest
-from vendor import pysaiyanweboo
+from ironlib.vendor_loader import load_vendored
+pysaiyanweboo = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py")
 
 ROOT = Path(__file__).resolve().parents[1]
 import browser_matrix as bm
@@ -161,7 +162,7 @@ def test_rejects_invalid_or_unsafe_heatmaps(source):
 
 
 def test_quantized_colors_match_across_python_and_js_for_negative_constant_and_clipped_values():
-    from vendor.pysaiyanweboo import studio_heat_color
+    studio_heat_color = pysaiyanweboo.studio_heat_color
 
     cases = [[value, -3, 7, levels] for value in (-4, -3, -2.5, 0, 1.123456789, 7, 8)
              for levels in (0, 2, 3, 8, 256)] + [[1, 1, 1, 0], [None, 0, 1, 0]]
@@ -1009,7 +1010,7 @@ def test_studio_stylesheets_match_the_generator():
 
 
 def test_studio_pages_opt_into_the_components_and_palette():
-    from vendor.pysaiyanweboo import WORKBENCH_TOOLS_HTML as TOOLS_HTML
+    TOOLS_HTML = pysaiyanweboo.WORKBENCH_TOOLS_HTML
     assert '<body class="ui-elements" data-ui-theme="green" data-page="tools">' in TOOLS_HTML and 'href="../style.css"' in TOOLS_HTML
     import image_studio
     editor = image_studio.public_assets()['index.html'].decode('utf-8')               # 📽️ the one editor, at the root
@@ -1034,7 +1035,7 @@ def test_build_site_contains_only_public_client_assets_and_relative_paths(tmp_pa
     for name in brand_files:
         assert (target/'brand'/name).is_file()
         assert (target/'brand'/name).read_bytes() == (ROOT/'studio/brand'/name).read_bytes()
-    from vendor.pysaiyanweboo import js_source
+    js_source = pysaiyanweboo.js_source
     assert (target/'tools/async-task.js').read_text(encoding='utf-8') == js_source("async-task.js")
     for page in ('index.html', 'tools/index.html'):
         html = (target/page).read_text()
@@ -1056,7 +1057,7 @@ def test_the_editor_carries_no_header_and_declares_its_rows():
     header (studio_rows, written by PySaiyanWeBoo's chrome_rows_script and read back by its chrome_rows_of: 💻 ⇄ 📱), which hides the
     page's own 💻 at the end of its file row. There is no other studio to link to (ONE-EDITOR #301)."""
     import image_studio
-    from vendor import pysaiyanweboo as b
+    b = pysaiyanweboo
     html = image_studio.public_assets()['index.html'].decode('utf-8')
     assert '<header' not in html and 'data-ui-chrome' not in html and html.count('id="ui-chrome-rows"') == 1
     declared = pysaiyanweboo.chrome_rows_of(html)
@@ -1073,7 +1074,7 @@ def test_one_studio_toolbar_table_gives_each_act_one_face_and_one_meaning():
     """🧰 studio_toolbar() is the editor's toolbar from one table: no face stands for two acts, every word is short enough to replace its
     face, and the rows are make / ↩️ / change / order / pages / file / detail, at most 6 a row (a phone's 390 px). It has every layer act
     Image Studio had (ONE-EDITOR, #301)."""
-    from vendor import pysaiyanweboo as b
+    b = pysaiyanweboo
     faces = {}
     groups, _inside, _after = b.workbench_toolbar()
     assert [g for g, _ in groups] == ['create', 'adjust', 'update', 'order', 'pages', 'file', 'detail']
@@ -1094,7 +1095,7 @@ def test_slides_page_is_emoji_only_and_every_control_is_bound():
     aria-label/title), PySaiyanWeBoo's 🧭 pager turns pages, and the one browser script handles every data-act."""
     import re
     from html.parser import HTMLParser
-    from vendor import pysaiyanweboo as b
+    b = pysaiyanweboo
     assets = image_studio.public_assets()
     html = assets['index.html'].decode('utf-8')
     assert 'id="workbench-presets"' in html
@@ -1486,7 +1487,7 @@ def _page_ui(page):
 
 def test_studio_html_contains_unique_controls_used_by_initialization():
     import image_studio
-    from vendor.pysaiyanweboo import WORKBENCH_TOOLS_HTML as TOOLS_HTML
+    TOOLS_HTML = pysaiyanweboo.WORKBENCH_TOOLS_HTML
     assets = image_studio.public_assets()
     for page, html in (("tools", TOOLS_HTML), ("slides", assets["index.html"].decode("utf-8"))):
         pages = _Controls()

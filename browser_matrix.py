@@ -20,7 +20,8 @@ differently", not a pixel-exact regression gate. Standard library only.
 """
 from __future__ import annotations
 
-from vendor.pysaiyanweboo import browser_matrix_html
+from ironlib.vendor_loader import load_vendored
+browser_matrix_html = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").browser_matrix_html
 
 import argparse, fnmatch, hashlib, json, re, struct, sys, zlib
 from pathlib import Path

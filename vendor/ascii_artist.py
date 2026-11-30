@@ -1,5 +1,5 @@
 # ascii_artist.py
-# metadata: __all__=42 | base_sha=7c21bacfac7b60327b77f9b31a87869ef7838a7e | updated_at=2026-09-23T05:39:43Z
+# metadata: __all__=43 | base_sha=7c21bacfac7b60327b77f9b31a87869ef7838a7e | updated_at=2026-09-23T05:39:43Z
 """ASCII art generation, conversion, layout and text-based diagrams in one standard-library file."""
 
 __all__ = [
@@ -7,6 +7,7 @@ __all__ = [
     "generate_triangle",
     "generate_diamond",
     "generate_box",
+    "box_html",
     "get_template",
     "list_templates",
     "banner",
@@ -1090,6 +1091,16 @@ def generate_box(
     if shadow:
         return _box_shadow(box, ascii_style=style == "ascii")
     return box
+
+
+def box_html(text: str) -> str:
+    """Return a standalone rounded HTML box that wraps within its container."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    style = ("display:inline-block;box-sizing:border-box;max-inline-size:100%;"
+             "padding:.25em .65em;border:1px solid currentColor;border-radius:.6em;"
+             "white-space:pre-wrap;overflow-wrap:anywhere")
+    return f'<div class="ascii-artist-box" style="{style}">{html.escape(text)}</div>'
 
 
 _TABLE_JUNCTIONS = {

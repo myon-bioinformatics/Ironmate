@@ -7,6 +7,14 @@ the suite uses neither `continue-on-error` nor a shell success fallback.
 Uploads and the dependent collector run with `always()`; a missing report
 is an incomplete collection, not a successful empty result.
 
+Pull requests limited to the mapped Flow or PPTX inspection paths run the
+corresponding Python test files, the shared CLI tests and the controlled JUnit
+test. Main pushes and any unmapped or unavailable selection run the full
+Python 3.15 suite. The same selection controls the offline Mermaid and PPTX
+fixture comparisons. The parent comparator runs each applicable command on
+Python 3.15 and 3.12 in separate temporary directories and checks the
+exit status and SHA-256 of stdout.
+
 `tests/test_ironmate_junit_failure_identity.py` runs real isolated child pytest twice,
 with and without JUnit. Each child returns **1**: two parameterized assertion
 failures, one setup error, one pass and one skip. The outer regression succeeds

@@ -10,6 +10,8 @@ on:
       - "scripts/**"
       - "research/**"
       - "studio/**"
+      - "examples/flow.json"
+      - "docs/evidence/pr97-layout/source.pptx"
       - "tests/**"
       - "pytest.ini"
       - "package.json"
@@ -28,6 +30,8 @@ on:
       - "scripts/**"
       - "research/**"
       - "studio/**"
+      - "examples/flow.json"
+      - "docs/evidence/pr97-layout/source.pptx"
       - "tests/**"
       - "pytest.ini"
       - "package.json"
@@ -53,6 +57,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Select affected Python suites
+        id: changes
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/classify-changes@main
+        with:
+          suite_paths: >-
+            {"flow":["flow_export.py","flow_workspace.py","examples/flow.json"],
+             "pptx-inspect":["pptx_inspect.py","docs/evidence/pr97-layout/source.pptx"]}
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         id: setup_uv
         with:
@@ -121,6 +133,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           SETUP_OUTCOMES: |
+            Select affected Python suites=${{ steps.changes.outcome }}
             setup-uv=${{ steps.setup_uv.outcome }}
             setup-node=${{ steps.setup_node.outcome }}
             Install the locked Python environment=${{ steps.python_env.outcome }}
@@ -147,9 +160,28 @@ jobs:
       # repository hygiene cases; do not run them twice on Python 3.15.
       - name: Run default pytest suite (exclude heavy tests)
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
         env:
           FAILURE_EVIDENCE_DIR: build/controlled-failure
-        run: uv run --locked python -m pytest -q -m "not heavy and not network" --junitxml=build/test-results/pytest-3.15.xml
+          RUN_ALL: ${{ steps.changes.outputs.run_all }}
+          SELECTED_SUITES: ${{ steps.changes.outputs.selected_suites }}
+        run: |
+          tests=()
+          # Keep the controlled JUnit evidence in both the full and the focused suite.
+          case "$RUN_ALL:$SELECTED_SUITES" in
+            'false:["flow"]'|'false:["pptx-inspect"]'|'false:["flow","pptx-inspect"]')
+              tests=(tests/test_tooling.py tests/test_ironmate_junit_failure_identity.py)
+              if [[ "$SELECTED_SUITES" == *'"flow"'* ]]; then
+                tests+=(tests/test_flow_integration.py tests/test_studio.py)
+              fi
+              if [[ "$SELECTED_SUITES" == *'"pptx-inspect"'* ]]; then
+                tests+=(tests/test_browser_slides.py tests/test_marp_pptx.py tests/test_ooxml.py
+                        tests/test_pptx_pipeline.py tests/test_pptx_preview.py)
+              fi
+              ;;
+          esac
+          uv run --locked python -m pytest -q -m "not heavy and not network" \
+            --junitxml=build/test-results/pytest-3.15.xml "${tests[@]}"
       - name: Preserve raw suite JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -168,17 +200,22 @@ jobs:
           retention-days: 14
       - name: Compare standard-library CLI outputs on Python 3.15 and 3.12
         shell: bash
+        env:
+          RUN_ALL: ${{ steps.changes.outputs.run_all }}
+          SELECTED_SUITES: ${{ steps.changes.outputs.selected_suites }}
         run: |
-          write_outputs() {
-            local version=$1
-            shift
-            "$@" -S flow_export.py examples/flow.json --format mermaid > "$RUNNER_TEMP/flow-$version.md"
-            "$@" -S pptx_inspect.py docs/evidence/pr97-layout/source.pptx > "$RUNNER_TEMP/pptx-$version.json"
+          uv python install 3.12
+          candidate=$(uv python find --managed-python 3.12)
+          compare() {
+            python -B -S .vendor-sync-tools/tools/compare_python_results.py "$1" \
+              --reference "$(command -v python)" --candidate "$candidate"
           }
-          write_outputs 3.15 python
-          write_outputs 3.12 uv run --no-project --python 3.12 python
-          diff -u "$RUNNER_TEMP/flow-3.15.md" "$RUNNER_TEMP/flow-3.12.md"
-          diff -u "$RUNNER_TEMP/pptx-3.15.json" "$RUNNER_TEMP/pptx-3.12.json"
+          if [[ "$RUN_ALL:$SELECTED_SUITES" != 'false:["pptx-inspect"]' ]]; then
+            compare '{"script":"flow_export.py","args":["examples/flow.json","--format","mermaid"]}'
+          fi
+          if [[ "$RUN_ALL:$SELECTED_SUITES" != 'false:["flow"]' ]]; then
+            compare '{"script":"pptx_inspect.py","args":["docs/evidence/pr97-layout/source.pptx"]}'
+          fi
       - name: Stage canonical vendor evidence
         if: always()
         run: >-

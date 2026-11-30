@@ -18,6 +18,7 @@ pin and are embedded in studio.js.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -105,10 +106,25 @@ def replace_region(src: str, begin: str, end: str, body: str) -> str:
     return src[:start] + body + src[stop:]
 
 
+def song_tables(ui) -> str:
+    """Compile the editor's Roman chord vocabulary using PSWB's note planner at build time."""
+    keys = {key: ui.pitch_class(key) for key in "CDEFGAB"}
+    chords = {}
+    for degree, root in zip(("I", "II", "III", "IV", "V", "VI", "VII"), ui.scale("C", minor=False), strict=True):
+        for roman, triad in ((degree, ""), (degree.lower(), "m")):
+            for suffix, quality in (("", triad), ("7", triad + "7"), ("dim", "dim"), ("dim7", "dim7")):
+                notes = ui.progression_notes("C", root + quality)
+                chords[roman + suffix] = [event["midi"] for event in ui.studio_audio_plan(" ".join(notes))]
+    return (f"  const keyOffsets = {json.dumps(keys)};\n"
+            f"  const chordNotes = {json.dumps(chords)};")
+
+
 def with_parts(src: str) -> str:
     """Rewrite the PySaiyanWeBoo regions in studio_bundle.py."""
     import pysaiyanweboo
 
+    begin, end = "  /* PSWB song notes */", "  /* End PSWB song notes */"
+    src = replace_region(src, begin, end, f"{begin}\n{song_tables(pysaiyanweboo)}\n{end}")
     html = pysaiyanweboo.pixel_editor_html()
     src = re.sub(r'PIXEL_EDITOR_HTML = r""".*?"""', lambda _: 'PIXEL_EDITOR_HTML = r"""' + html + '"""', src, count=1, flags=re.S)
     begin, end = "/* PSWB pixel-editor.js */", "/* End PSWB pixel-editor.js */"

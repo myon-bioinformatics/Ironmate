@@ -1505,6 +1505,10 @@ const IronmateSlides = (function (root) {
 })(globalThis);
 
 const IronmateComposition = (() => {
+  /* PSWB song notes */
+  const keyOffsets = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11};
+  const chordNotes = {"I": [60, 64, 67], "I7": [60, 64, 67, 70], "Idim": [60, 63, 66], "Idim7": [60, 63, 66, 69], "i": [60, 63, 67], "i7": [60, 63, 67, 70], "idim": [60, 63, 66], "idim7": [60, 63, 66, 69], "II": [62, 66, 69], "II7": [62, 66, 69, 72], "IIdim": [62, 65, 68], "IIdim7": [62, 65, 68, 71], "ii": [62, 65, 69], "ii7": [62, 65, 69, 72], "iidim": [62, 65, 68], "iidim7": [62, 65, 68, 71], "III": [64, 68, 71], "III7": [64, 68, 71, 74], "IIIdim": [64, 67, 70], "IIIdim7": [64, 67, 70, 73], "iii": [64, 67, 71], "iii7": [64, 67, 71, 74], "iiidim": [64, 67, 70], "iiidim7": [64, 67, 70, 73], "IV": [65, 69, 72], "IV7": [65, 69, 72, 75], "IVdim": [65, 68, 71], "IVdim7": [65, 68, 71, 74], "iv": [65, 68, 72], "iv7": [65, 68, 72, 75], "ivdim": [65, 68, 71], "ivdim7": [65, 68, 71, 74], "V": [67, 71, 74], "V7": [67, 71, 74, 77], "Vdim": [67, 70, 73], "Vdim7": [67, 70, 73, 76], "v": [67, 70, 74], "v7": [67, 70, 74, 77], "vdim": [67, 70, 73], "vdim7": [67, 70, 73, 76], "VI": [69, 73, 76], "VI7": [69, 73, 76, 79], "VIdim": [69, 72, 75], "VIdim7": [69, 72, 75, 78], "vi": [69, 72, 76], "vi7": [69, 72, 76, 79], "vidim": [69, 72, 75], "vidim7": [69, 72, 75, 78], "VII": [71, 75, 78], "VII7": [71, 75, 78, 81], "VIIdim": [71, 74, 77], "VIIdim7": [71, 74, 77, 80], "vii": [71, 74, 78], "vii7": [71, 74, 78, 81], "viidim": [71, 74, 77], "viidim7": [71, 74, 77, 80]};
+  /* End PSWB song notes */
   function arrangeSong(partsText, orderText) {
     const parts = new Map();
     for (const line of partsText.split("\n").filter(line => line.trim())) {
@@ -1525,28 +1529,19 @@ const IronmateComposition = (() => {
     return arrangement;
   }
   function planSong(parts, key, bpm) {
-    const tonic = {C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11}[key];
+    const tonic = keyOffsets[key];
     if (!Number.isInteger(tonic) || !Number.isInteger(bpm) || bpm < 30 || bpm > 300)
       throw Error("キーまたはBPMを確認してください。");
-    const scale = [0, 2, 4, 5, 7, 9, 11];
-    const degrees = ["I", "II", "III", "IV", "V", "VI", "VII"];
     const intervalSeconds = 30 / bpm;
     const notes = [];
     const starts = [];
     for (const {chords} of parts) {
       starts.push(notes.length * intervalSeconds);
       for (const chord of chords) {
-        const match = /^([IViv]+)(dim|°)?(7)?$/.exec(chord);
-        const roman = match?.[1];
-        const degree = degrees.indexOf(roman?.toUpperCase());
-        if (degree < 0 || (roman !== roman.toUpperCase() && roman !== roman.toLowerCase()))
-          throw Error("未対応のコード: " + chord);
-        const diminished = Boolean(match[2]);
-        const intervals = [0, diminished || roman === roman.toLowerCase() ? 3 : 4, diminished ? 6 : 7];
-        if (match[3]) intervals.push(diminished ? 9 : 10);
-        for (const semitones of intervals) {
-          const midi = 60 + tonic + scale[degree] + semitones;
-          const hz = 440 * 2 ** ((midi - 69) / 12);
+        const token = chord.replace("°", "dim");
+        if (!Object.hasOwn(chordNotes, token)) throw Error("未対応のコード: " + chord);
+        for (const pitch of chordNotes[token]) {
+          const hz = 440 * 2 ** ((pitch + tonic - 69) / 12);
           notes.push({hz, start: notes.length * intervalSeconds, duration: intervalSeconds * 0.85});
         }
       }

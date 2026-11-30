@@ -319,16 +319,16 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "b93fc9772904bb7e6239de45cc76f4adf4e7c724",
+      "commit": "15f6de9dc1f547cf80f93202db0ff3e827a6d5e5",
       "source": "pysaiyanweboo.py",
       "destination": "vendor/pysaiyanweboo.py",
-      "blob_sha": "e07a4f74a65c91983b7d449a5f99750312bc26b0",
-      "sha256": "84e8573d713c10b219761ab22492664bea09268e4e11e79acfe2784ff7b9e851"
+      "blob_sha": "4680a7ee672b3e24167ff476de4aec8b457e91f2",
+      "sha256": "97712e5fbd960445d346c8531d2737122a073adc7c7ac408ba1908cb30005134"
     },
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "b93fc9772904bb7e6239de45cc76f4adf4e7c724",
+      "commit": "15f6de9dc1f547cf80f93202db0ff3e827a6d5e5",
       "source": "LICENSE",
       "destination": "vendor/PySaiyanWeBoo-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -337,7 +337,7 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "b93fc9772904bb7e6239de45cc76f4adf4e7c724",
+      "commit": "15f6de9dc1f547cf80f93202db0ff3e827a6d5e5",
       "source": "workbench/studio.js",
       "destination": "vendor/workbench/studio.js",
       "blob_sha": "71e207a11ae612ea13c87ecc0e802aaec0da2047",
@@ -346,16 +346,16 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "b93fc9772904bb7e6239de45cc76f4adf4e7c724",
+      "commit": "15f6de9dc1f547cf80f93202db0ff3e827a6d5e5",
       "source": "workbench/style.css",
       "destination": "vendor/workbench/style.css",
-      "blob_sha": "00882456ad3243db6462126c3cfce56cb42b076c",
-      "sha256": "1d41a13ff5af44a94dc94017a0ced4c13d77bd9a00086309abd829a59651eb33"
+      "blob_sha": "79369b9edd2cf5536cf763b6dad7f72690ad054a",
+      "sha256": "b69fa25e1210ca02dee4bd9759add92f2ae39baa813fea073daee1c2ef84e8b3"
     },
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "b93fc9772904bb7e6239de45cc76f4adf4e7c724",
+      "commit": "15f6de9dc1f547cf80f93202db0ff3e827a6d5e5",
       "source": "workbench/async-task.js",
       "destination": "vendor/workbench/async-task.js",
       "blob_sha": "af07c890effb6aaceb048609f99eb424879bb424",

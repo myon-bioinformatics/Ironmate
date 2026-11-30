@@ -172,4 +172,4 @@ body:where([data-page~="slides"]){margin:0;background:var(--ui-bg)}
 #slides-grid .ui-stage,#slides-grid button{width:100%;max-width:100%;margin:0;position:relative;top:auto}
 #slides-grid .ui-stage{outline:2px solid var(--ui-accent)}
 #slides-grid button{padding:0;display:block}
-@media(min-width:960px){#slides-grid:not([hidden]){width:calc(100vw - 376px);max-height:100dvh;overflow:auto}}
+@media not all and (max-width:960px){#slides-grid:not([hidden]){width:calc(100vw - 376px);max-height:100dvh;overflow:auto}}

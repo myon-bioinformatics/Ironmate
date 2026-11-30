@@ -20545,15 +20545,12 @@ export function bindChrome(root=document){return[...root.querySelectorAll('[data
      box.value=await saveText({'📜':values,scope},Number(kinds.value));tell('📜 '+Object.keys(values).length);return}
     const text=box.value;let got=null;
     for(const n of/[\u4e00-\u9fff]/.test(text)?[4096]:[64,128,4096]){try{got=await saveState(text,n);break}catch{}}
-    if(got&&typeof got==='object'&&Object.hasOwn(got,'📜')){
-     const values=got['📜'];
-     if(got.scope!==scope||!values||typeof values!=='object'||Array.isArray(values))throw new Error('spell scope or shape');
-     const entries=Object.entries(values);
-     if(entries.some(([key,value])=>!allowed.has(key)||typeof value!=='string'))throw new Error('unregistered spell data');
-     if(restore(entries))location.reload();return;
-    }
-    const taken=[];document.dispatchEvent(new CustomEvent('ui-spell',{detail:{text,take:p=>taken.push(Promise.resolve(p))}}));
-    await Promise.any(taken);tell('🔮 ✅');
+    if(!got||typeof got!=='object'||!Object.hasOwn(got,'📜'))throw new Error('not a spell of this site');   // 📜 the one way, nothing passed on
+    const values=got['📜'];
+    if(got.scope!==scope||!values||typeof values!=='object'||Array.isArray(values))throw new Error('spell scope or shape');
+    const entries=Object.entries(values);
+    if(entries.some(([key,value])=>!allowed.has(key)||typeof value!=='string'))throw new Error('unregistered spell data');
+    if(restore(entries))location.reload();
    }catch{tell('⚠️ '+chromeWord(lang,'spell-wrong'))}finally{busy=false}})}
  // 🧰 What the rows stand in for hides once this runs (data-replaces). A view of a screen (a panel, a framed app) brings its own rows:
  // in ⚙️ and ⋯ while it shows, its keys go to it, and what they replace hides there. The screen says which (ui-chrome-view: {name, root}).
@@ -23147,95 +23144,6 @@ export function pngChunk(type,body){
 """
 
 
-def pixel_editor_html() -> str:
-    """Markup for one dot-art editor, bound by js/pixel-editor.js with a caller-supplied preset catalog."""
-    return r"""      <section id="pixels">
-        <div class="section-heading">
-          <h2>ドット絵</h2>
-        </div>
-        <div class="workspace">
-          <div class="controls">
-            <label>形<select id="mask"></select></label>
-            <div class="pair">
-              <label>元サイズ<select id="size"></select></label
-              ><label>加工<select id="effect"></select></label>
-            </div>
-            <label>配色ID<select id="palette"></select></label
-            ><button id="generate" class="primary">プリセットから生成</button>
-            <p class="hint">
-              形・サイズ・加工・配色を選んで生成します。
-            </p>
-            <label class="file"
-              >グリッドJSONを開く<input
-                id="grid-file"
-                type="file"
-                accept=".json,application/json"
-            /></label>
-            <div class="pair">
-              <label
-                >幅<input
-                  id="width"
-                  type="number"
-                  min="1"
-                  max="256"
-                  value="32" /></label
-              ><label
-                >高さ<input
-                  id="height"
-                  type="number"
-                  min="1"
-                  max="256"
-                  value="32"
-              /></label>
-            </div>
-            <button id="resize">最近傍でサイズ変更</button>
-            <p class="hint">
-              縮小では細部が失われます。配色変更は5役割のグリッドのみ。
-            </p>
-            <button id="recolor">選択した配色IDを適用</button>
-            <div class="pair">
-              <label>描く色番号<select id="ink"></select></label
-              ><label
-                >出力倍率<select id="scale">
-                  <option>1</option>
-                  <option>2</option>
-                  <option selected>8</option>
-                  <option>16</option>
-                </select></label
-              >
-            </div>
-            <button id="undo-grid">ひとつ戻す</button>
-          </div>
-          <div class="preview">
-            <canvas
-              id="grid"
-              width="32"
-              height="32"
-              aria-label="ドット絵。クリックすると選択した色番号で描画"
-              tabindex="0"
-            ></canvas>
-            <p id="grid-info"></p>
-            <div class="exports">
-              <button id="grid-json">JSON保存</button
-              ><button id="grid-svg">SVG</button
-              ><button id="grid-png">PNG</button
-              ><button id="grid-base64">Base64</button>
-            </div>
-            <label
-              >PNG data URI<textarea
-                id="base64-output"
-                rows="3"
-                readonly
-              ></textarea>
-            </label>
-            <p class="hint">
-              JSONは色番号を、PNGは色表と寸法を保持します。
-            </p>
-          </div>
-        </div>
-      </section>"""
-
-
 _JS["pixel-editor.js"] = r"""export function bindPixelEditor({ root, catalog, gridTools: C, save, pngPayload, status }) {
   const $ = id => root.querySelector("#" + id);
   let grid, previous = null;
@@ -25694,7 +25602,7 @@ _WORKBENCH_CSS = """#pixel-editor .workspace{display:block;padding:0}
 #slides-grid .ui-stage,#slides-grid button{width:100%;max-width:100%;margin:0;position:relative;top:auto}
 #slides-grid .ui-stage{outline:2px solid var(--ui-accent)}
 #slides-grid button{padding:0;display:block}
-@media(min-width:960px){#slides-grid:not([hidden]){width:calc(100vw - 376px);max-height:100dvh;overflow:auto}}"""
+@media not all and (max-width:960px){#slides-grid:not([hidden]){width:calc(100vw - 376px);max-height:100dvh;overflow:auto}}"""
 
 WORKBENCH_TEXT = {"size": 32, "scale": (0.5, 0.75, 1, 1.25, 1.5, 2, 2.5)}
 def workbench_rows() -> dict:
@@ -25804,7 +25712,91 @@ def workbench_toolbar() -> tuple[list, dict[str, str], dict[str, str]]:
 def workbench_slides_html(parts) -> str:
     pixel_panel = r"""        <details id="pixel-editor">
               <summary>▦ ドット絵</summary>
-    """ + pixel_editor_html() + r"""
+          <section id="pixels">
+        <div class="section-heading">
+          <h2>ドット絵</h2>
+        </div>
+        <div class="workspace">
+          <div class="controls">
+            <label>形<select id="mask"></select></label>
+            <div class="pair">
+              <label>元サイズ<select id="size"></select></label
+              ><label>加工<select id="effect"></select></label>
+            </div>
+            <label>配色ID<select id="palette"></select></label
+            ><button id="generate" class="primary">プリセットから生成</button>
+            <p class="hint">
+              形・サイズ・加工・配色を選んで生成します。
+            </p>
+            <label class="file"
+              >グリッドJSONを開く<input
+                id="grid-file"
+                type="file"
+                accept=".json,application/json"
+            /></label>
+            <div class="pair">
+              <label
+                >幅<input
+                  id="width"
+                  type="number"
+                  min="1"
+                  max="256"
+                  value="32" /></label
+              ><label
+                >高さ<input
+                  id="height"
+                  type="number"
+                  min="1"
+                  max="256"
+                  value="32"
+              /></label>
+            </div>
+            <button id="resize">最近傍でサイズ変更</button>
+            <p class="hint">
+              縮小では細部が失われます。配色変更は5役割のグリッドのみ。
+            </p>
+            <button id="recolor">選択した配色IDを適用</button>
+            <div class="pair">
+              <label>描く色番号<select id="ink"></select></label
+              ><label
+                >出力倍率<select id="scale">
+                  <option>1</option>
+                  <option>2</option>
+                  <option selected>8</option>
+                  <option>16</option>
+                </select></label
+              >
+            </div>
+            <button id="undo-grid">ひとつ戻す</button>
+          </div>
+          <div class="preview">
+            <canvas
+              id="grid"
+              width="32"
+              height="32"
+              aria-label="ドット絵。クリックすると選択した色番号で描画"
+              tabindex="0"
+            ></canvas>
+            <p id="grid-info"></p>
+            <div class="exports">
+              <button id="grid-json">JSON保存</button
+              ><button id="grid-svg">SVG</button
+              ><button id="grid-png">PNG</button
+              ><button id="grid-base64">Base64</button>
+            </div>
+            <label
+              >PNG data URI<textarea
+                id="base64-output"
+                rows="3"
+                readonly
+              ></textarea>
+            </label>
+            <p class="hint">
+              JSONは色番号を、PNGは色表と寸法を保持します。
+            </p>
+          </div>
+        </div>
+      </section>
               <button id="place-grid">画像にレイヤーとして追加</button>
               <p id="pixel-status" role="status"></p>
             </details>"""

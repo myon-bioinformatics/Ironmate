@@ -35,6 +35,14 @@ not a guarantee of faithfully reproducing edited PPTX in HTML.
 
 [Usage and verification scope](docs/image-studio.md) / [Real-browser screens and verification evidence](docs/evidence/image-studio/report.md).
 
+## Python support
+
+The project declares Python 3.11 or newer. Implementation and the main pytest suite
+follow the newest Python 3.x (3.15 today), which is also recommended. The
+[Python tests workflow](.github/workflows/python-tests.yml) checks selected
+standard-library CLI outputs on Python 3.12 by SHA-256 comparison with 3.15;
+this is not a full-suite result for older versions.
+
 ## Create slides in the browser
 
 [Open Slide Studio](https://myon-bioinformatics.github.io/tools/#slide-studio). One editor for phones and PCs: the slide stays pinned on top (beside the controls in a PC window), every control is an emoji, and ⬅️ ➡️ turn the pages. Place text, shapes, arrows, emoji, clocks and pictures, and save multiple slides to PPTX. Text and ordinary shapes are output in a form editable in PowerPoint. [Usage and scope](docs/slide-studio.md).

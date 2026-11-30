@@ -2988,6 +2988,18 @@ def guide_site(page: Any, site: Any, *, repository: str | None = None, features:
             modules = feature_modules((repository or root.resolve().name).rpartition("/")[2], root)
         for module in modules if modules != [Path("-")] else []:
             spec = add_features(spec, module)
+    guide = next((b for b in spec["blocks"] if b.get("type") == "tabs" and b.get("id") == "guide"), None)
+    if guide:
+        tabs = guide["tabs"]
+        labels = {tab["label"] for tab in tabs}
+        workflow = Path(root) / ".github/workflows/ci.yml"
+        if repository and workflow.is_file() and "🔬 検証ガイド" not in labels and len(tabs) < _TABS_MAX:
+            tabs.append({"label": "🔬 検証ガイド", "blocks": [{"type": "links", "items": [
+                {"label": "CI の検証結果", "href": f"https://github.com/{repository}/actions/workflows/ci.yml"}]}]})
+        if (site / "demos/browser.gif").is_file() and "🎞 GIF デモ" not in labels and len(tabs) < _TABS_MAX:
+            tabs.append({"label": "🎞 GIF デモ", "blocks": [{"type": "image", "src": "./demos/browser.gif", "alt": "ブラウザの操作例"}]})
+        order = {"🧩 機能一覧": 0, "📚 機能全一覧": 0, "🔬 検証ガイド": 1, "🎞 GIF デモ": 2}
+        tabs.sort(key=lambda tab: order.get(tab["label"], 3))
     if '"run": true' in json.dumps(spec):
         spec = run_steps(spec, cwd=root, log=log)
     site.mkdir(parents=True, exist_ok=True)
@@ -20352,8 +20364,9 @@ _CSS["door.css"] = ("@layer components{.ui-door label{display:block;margin:8px 0
                     ".ui-door-extras{display:flex;align-items:center;gap:8px;margin:0;padding:0 8px;font-size:.75rem;white-space:nowrap}"
                     ".ui-door-extras a{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;font-size:1.25rem;"
                     "text-decoration:none}"
-                    # 📱 a narrow window: the pull-down takes 📦's room (the name it shows is what the row is for), and a longer name ends in …
-                    ".ui-door-foot select{text-overflow:ellipsis}@media(max-width:600px){.ui-door-foot .ui-door-size{display:none}}}")
+                    ".ui-door-foot select{text-overflow:ellipsis}"
+                    "@media(max-width:600px){.ui-door-extras:has(a):has(.ui-door-size){position:relative;padding-bottom:1em;min-inline-size:10ch}"
+                    ".ui-door-extras:has(a) .ui-door-size{position:absolute;bottom:0;inset-inline-end:0;inline-size:max-content;min-inline-size:100%;text-align:center;line-height:1}}}")
 
 # 🧰 chrome_html(): the sheet (plain rules: a page's own label{…} or details{…} must not reshape the chrome) and the module.
 # Every rule waits for .ui-chrome (:where adds no specificity): the sheet is in bundled_css(), and a world's own ui-world-* rules

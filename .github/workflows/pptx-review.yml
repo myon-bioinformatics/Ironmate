@@ -73,7 +73,10 @@ jobs:
       - name: Install pinned Marp CLI
         run: npm install --prefix build/preview-tools --no-save --ignore-scripts @marp-team/marp-cli@4.5.1
       - name: Install matching Chromium
-        run: uv run --locked --only-group test --only-group preview python -m playwright install --with-deps --only-shell chromium
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/setup-chromium@main
+        with:
+          cli: uv run --locked --only-group test --only-group preview python -m playwright
+          cache: "true"
       - name: Test actual Marp HTML PDF PNG and final PPTX inspection
         env:
           IRONMATE_RUN_REVIEW: "1"

@@ -99,8 +99,7 @@ def main():
                     icons=[dict(src='app-192.png', sizes='192x192', type='image/png', purpose='any'),
                            dict(src='app-512.png', sizes='512x512', type='image/png', purpose='any'),
                            dict(src='app-maskable-512.png', sizes='512x512', type='image/png', purpose='maskable')],
-                    shortcuts=[dict(name='画像を作る', url='../'),
-                               dict(name='スライドを作る', url='../slides/'),
+                    shortcuts=[dict(name='スライド・画像を作る', url='../'),   # 📽️ the one editor (ONE-EDITOR #301)
                                dict(name='ドット絵・画像一覧', url='../tools/')])
     (target / 'manifest.webmanifest').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
     offset = 6 + 16 * len(payloads)

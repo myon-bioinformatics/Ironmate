@@ -45,7 +45,7 @@ Public files are specified by an explicit allowlist in `image_studio.py`, and th
 
 ## Adding to the home screen
 
-Use the browser's "Add to Home Screen". The Android manifest specifies the app name, icons, start URL, scope and shortcuts to the three tools. For iPhone, `apple-touch-icon` is specified for full screen. The favicon is ②; the home-screen icon is ⑥.
+Use the browser's "Add to Home Screen". The Android manifest specifies the app name, icons, start URL, scope and shortcuts to the editor (slides and pictures) and the tools page. For iPhone, `apple-touch-icon` is specified for full screen. The favicon is ②; the home-screen icon is ⑥.
 
 Tests verify that all foreground pixels of the maskable icon fit within the central 80% circle and that it has no transparent pixels. Adding on a real device is unverified, and the manifest declaration does not provide offline operation.
 

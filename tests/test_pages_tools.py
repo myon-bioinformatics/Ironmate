@@ -50,8 +50,7 @@ def test_static_allowlist_excludes_private_scenes_and_generation_inputs(tmp_path
         'brand/manifest.webmanifest', 'brand/apple-touch-icon.png', 'brand/app-192.png',
         'brand/app-512.png', 'brand/app-maskable-512.png',
         'brand/icon.svg', 'brand/heatmap.svg', 'brand/hero.svg', 'brand/favicon.ico', 'brand/favicon-16.png',
-        'brand/favicon-32.png', 'brand/favicon-48.png', 'brand/icon-192.png',
-        'slides/index.html'}   # 📽️ the one editor is index.html; 🌉 slides/ the same, for the portfolio's card until P7b
+        'brand/favicon-32.png', 'brand/favicon-48.png', 'brand/icon-192.png'}   # 📽️ the one editor is index.html (no slides/ copy)
     assert not list(target.rglob('*.py')) and not list(target.rglob('*.json'))
     assert 'data-page="slides"' in (target / 'index.html').read_text() and 'data-act="slide-studio"' not in (target / 'index.html').read_text()
     assert 'connect-src \'none\'' in (target / 'tools/index.html').read_text()
@@ -72,11 +71,10 @@ def test_home_screen_manifest_stays_within_pages_subpath():
     assert urljoin(base, manifest['scope']) == 'https://example.test/Ironmate/'
     for icon in manifest['icons']:
         assert 'brand/' + icon['src'] in assets
-    assert {urljoin(base, item['url']) for item in manifest['shortcuts']} == {
-        'https://example.test/Ironmate/', 'https://example.test/Ironmate/tools/'}
+    assert {urljoin(base, item['url']) for item in manifest['shortcuts']} == {'https://example.test/Ironmate/tools/'}   # 🏠 = start_url
     assert 'brand/index.html' not in assets                       # the logos are the Tools page's (#brand)
     assert b'id="brand"' in assets['tools/index.html']
-    for path, prefix in (('index.html', 'brand/'), ('slides/index.html', '../brand/'), ('tools/index.html', '../brand/')):
+    for path, prefix in (('index.html', 'brand/'), ('tools/index.html', '../brand/')):
         page = assets[path].decode()
         assert f'href="{prefix}manifest.webmanifest"' in page
         assert f'href="{prefix}apple-touch-icon.png"' in page

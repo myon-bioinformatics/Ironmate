@@ -1118,7 +1118,7 @@ def test_slides_page_is_emoji_only_and_every_control_is_bound():
     assert '"style.css"' in html and '"studio.js"' in html and 'src="/' not in html and 'href="/' not in html
     # 🚪 one entrance: the old addresses (Image Studio, the phone page, the PC studio, the slides/ copy) are gone (ONE-EDITOR P7b)
     assert not {'slides/index.html', 'slides/phone/index.html', 'slides/pc/index.html'} & set(assets)
-    assert 'href="../">スライド編集' in assets['tools/index.html'].decode('utf-8') and '../slides/' not in b.TOOLS_HTML
+    assert '../slides/' not in b.TOOLS_HTML and b.TOOLS_HTML.count('href="../"') == 1   # 🏠 only the logo leads back to the editor
     assert 'data-act="studio"' not in html and 'data-act="image-studio"' not in html
     assert 'data-mode="slides"' not in b.STUDIO_JS and 'studio slides' not in b.STUDIO_JS + b.SLIDES_HTML   # no PC slide code left
 

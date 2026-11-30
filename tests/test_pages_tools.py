@@ -71,8 +71,7 @@ def test_home_screen_manifest_stays_within_pages_subpath():
     assert urljoin(base, manifest['scope']) == 'https://example.test/Ironmate/'
     for icon in manifest['icons']:
         assert 'brand/' + icon['src'] in assets
-    assert {urljoin(base, item['url']) for item in manifest['shortcuts']} == {
-        'https://example.test/Ironmate/', 'https://example.test/Ironmate/tools/'}
+    assert {urljoin(base, item['url']) for item in manifest['shortcuts']} == {'https://example.test/Ironmate/tools/'}   # 🏠 = start_url
     assert 'brand/index.html' not in assets                       # the logos are the Tools page's (#brand)
     assert b'id="brand"' in assets['tools/index.html']
     for path, prefix in (('index.html', 'brand/'), ('tools/index.html', '../brand/')):

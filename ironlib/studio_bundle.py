@@ -3383,8 +3383,7 @@ TOOLS_HTML = r"""<!doctype html>
     <header>
       <a class="brand" href="../"><img src="../brand/heatmap.svg" width="48" height="48" alt="I’m — 🔰がアポストロフィのIronmateロゴ" /> IRONMATE</a>
       <nav aria-label="サイト">
-        <a href="#brand">ロゴ素材</a><a href="../">Image Studio ↗</a
-        ><a href="https://myon-bioinformatics.github.io/#projects"
+        <a href="#brand">ロゴ素材</a><a href="https://myon-bioinformatics.github.io/#projects"
           >🏠 ポートフォリオ ↗</a
         ><a href="https://github.com/myon-bioinformatics/Ironmate">🐙 GitHub リポジトリ ↗</a>
       </nav>
@@ -3451,11 +3450,11 @@ TOOLS_HTML = r"""<!doctype html>
         <div class="table-wrap"><table>
           <thead><tr><th>操作</th><th>ブラウザ</th><th>CLI</th></tr></thead>
           <tbody>
-            <tr><td>画像・レイヤー編集</td><td><a href="../">画像編集</a></td><td>image_studio.py / studio_ingress.py</td></tr>
+            <tr><td>画像・レイヤー編集</td><td>画像編集</td><td>image_studio.py / studio_ingress.py</td></tr>
             <tr><td>ドット絵</td><td>Image Studio のグリッド編集</td><td>pixel_grid.py / grid_tools.py</td></tr>
             <tr><td>画像一覧・比較</td><td><a href="#digest">一覧作成</a></td><td>image_digest.py / browser_matrix.py</td></tr>
             <tr><td>Base64容量</td><td><a href="https://myon-bioinformatics.github.io/CaChereCyCle/#capacity">CCCCで計算</a></td><td>ironlib/size_estimate.py</td></tr>
-            <tr><td>PPTX</td><td><a href="../">スライド編集</a></td><td>pptx_pipeline.py / pptx_replace.py / ironlib/pptx_preview.py</td></tr>
+            <tr><td>PPTX</td><td>スライド編集</td><td>pptx_pipeline.py / pptx_replace.py / ironlib/pptx_preview.py</td></tr>
           </tbody>
         </table></div>
       </details>

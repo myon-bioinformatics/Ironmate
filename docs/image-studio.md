@@ -61,20 +61,10 @@ image (a phone's photo through 📥 カメラ) is decoded once and shrunk, never
 or whose bytes are not PNG / JPEG / WebP or disagree with its declared type, is refused before decoding.
 Embedded PNGs in existing scenes are also limited to 12,000,000 characters per image and 20,000,000 in total, so a 32 MiB input is not necessarily storable.
 
-Reproduction (test-only Playwright 1.58.2, no added runtime dependencies):
-
-```sh
-npm ci --ignore-scripts   # Playwright is a locked devDependency of the root package.json
-npx playwright install --with-deps chromium firefox webkit
-node tests/studio_clipboard.cjs
-```
-
-On the static build's `/Ironmate/` subpath, it checks the real-browser UI, PNG/JPEG/WebP decoding, RGBA, input byte/pixel boundaries and cancellation.
-Coexisting formats, permission denial and lack of support are reproduced with test doubles at the Clipboard API boundary.
-On Chromium it additionally writes ordinary text and a PNG together to a real `ClipboardItem` and reads them via the button.
-Passing this test is not a claim about OS clipboard integration on Firefox/WebKit, real Android/iOS devices or real cameras.
-CI runs the three engines independently and saves versions, checks and screenshots to `studio-clipboard-*` artifacts.
-This reading logic stays in Ironmate (`StudioCore`) and will not move to PySaiyanWeBoo until real use in two or more places is confirmed.
+The [Portfolio Pages workflow](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/blob/main/.github/workflows/pages.yml)
+checks clipboard import in Chromium, Firefox and WebKit against the hosted slide editor.
+It covers real image decoding, RGBA, input limits and cancellation using Clipboard API test doubles.
+Chromium additionally checks a native `ClipboardItem` containing text and PNG. The image validation contract belongs to Ironmate.
 
 ## Clock, arrow, emoticon and monochrome stamps
 
@@ -191,9 +181,9 @@ Node API; the browser no longer reads or writes it (⏪ ↩️ ↪️ ⏩ and th
 
 ```sh
 uv run pytest -q tests/test_studio.py
-# the editor in a real browser (a served build at IRONMATE_PAGES_URL), and the clipboard matrix (builds and serves its own)
+# the editor in a real browser (a served build at IRONMATE_PAGES_URL)
 IRONMATE_PAGES_URL=http://127.0.0.1:8080/Ironmate/ node tests/slides_browser.cjs
-node tests/studio_clipboard.cjs
+
 ```
 
 Regression tests cover Python/JS color conversion, mosaics with alpha, leftover edges, value preservation, SVG escaping,

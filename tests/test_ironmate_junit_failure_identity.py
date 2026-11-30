@@ -155,7 +155,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
         reports.append(upload['with']['name'] + '/' +
                        ('junit.xml' if path.endswith('/') else Path(path).name))
     collector = jobs['failure-identity']
-    assert collector['needs'] == ['test', 'marp-integration', 'studio-clipboard']
+    assert collector['needs'] == ['test', 'marp-integration']
     assert collector['if'] == '${{ !cancelled() }}'
     assert collector['uses'].endswith('@main')  # 🔁 own reusable workflows follow main
     marp_steps = jobs['marp-integration']['steps']
@@ -170,19 +170,15 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert collector['with']['artifact-pattern'] == 'junit-*'
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "python-tests.yml"])
-def test_setup_junit_runs_before_tests_and_is_collected(workflow):
+def test_setup_junit_runs_before_tests_and_is_collected():
     import yaml
 
-    jobs = yaml.load((ROOT / ".github" / "workflows" / workflow).read_text(),
+    jobs = yaml.load((ROOT / ".github" / "workflows" / "python-tests.yml").read_text(),
                      Loader=yaml.BaseLoader)["jobs"]
     expected = []
     lanes = [
         ("test", "Verify vendor/pillow_min.py runs standalone under python -S"),
         ("marp-integration", "Run real Markdown to Marp to PPTX integration"),
-        ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
-    ] if workflow == "python-tests.yml" else [
-        ("studio-clipboard", "Verify clipboard ingress in the static Pages build"),
     ]
     for job, first_test in lanes:
         steps = jobs[job]["steps"]
@@ -197,17 +193,11 @@ def test_setup_junit_runs_before_tests_and_is_collected(workflow):
                 for line in record["env"]["SETUP_OUTCOMES"].splitlines()] == tracked
         artifact = upload["with"]["name"]
         filename = Path(upload["with"]["path"]).name
-        if job == "studio-clipboard":
-            expected.extend(artifact.replace("${{ matrix.browser }}", browser) + "/" + filename
-                            for browser in jobs[job]["strategy"]["matrix"]["browser"])
-        else:
-            expected.append(artifact + "/" + filename)
+        expected.append(artifact + "/" + filename)
     collector = jobs["failure-identity"]
     assert collector["needs"] == [job for job, _ in lanes]
     reports = json.loads(collector["with"]["expected-reports"])
     assert reports[-len(expected):] == expected
-    if workflow == "ci.yml":
-        assert reports == expected  # This run no longer produces suite or Marp reports.
 
 
 def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):

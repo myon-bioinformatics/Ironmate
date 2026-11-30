@@ -159,75 +159,6 @@ def test_workflow_keeps_coverage_budgets_and_setup_failure_visibility():
                and "tests/test_uno_roundtrip.py" in s.get("run", "") for s in marp_steps)
     assert any(s.get("env", {}).get("IRONMATE_FLOW_REQUIRE_CJK") == "1" for s in marp_steps)
 
-def test_clipboard_workflow_uses_matching_browsers_with_version_floors_and_keeps_coverage():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    clipboard = workflow["jobs"]["studio-clipboard"]
-    assert clipboard["timeout-minutes"] == 25
-    assert not clipboard.get("continue-on-error", False)
-    assert clipboard["strategy"]["matrix"]["browser"] == ["chromium", "firefox", "webkit"]
-    assert clipboard["strategy"]["fail-fast"] is False
-    assert "container" not in clipboard
-    steps = clipboard["steps"]
-    names = [step.get("name") for step in steps]
-    assert all(not step.get("continue-on-error", False) for step in steps)
-    node_index = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/setup-node@"))
-    assert steps[node_index]["with"]["node-version"] == ">=26"
-    install_index = names.index("Install isolated test-only Playwright")
-    restore_index = names.index("Restore WebKit apt downloads (written only by main)")
-    apt_index = names.index("Bound apt dependency setup")
-    deps_index = names.index("Install clipboard browser OS dependencies")
-    browser_index = names.index("Install browser matching the resolved Playwright package")
-    verify_index = names.index("Verify clipboard ingress in the static Pages build")
-    upload_index = names.index("Preserve clipboard browser evidence")
-    assert node_index < install_index < restore_index < apt_index < deps_index < browser_index < verify_index < upload_index
-    install, restore, apt, deps, browser, verify, upload = (steps[i] for i in (
-        install_index, restore_index, apt_index, deps_index, browser_index, verify_index, upload_index,
-    ))
-    assert install["timeout-minutes"] == 5
-    assert shlex.split(install["run"]) == [
-        "npm", "install", "--prefix", "build/clipboard-tools", "--no-save",
-        "--ignore-scripts", "--package-lock=false", "--no-audit", "--no-fund", "playwright@>=1.64.1",
-    ]
-    assert restore["if"] == "matrix.browser == 'webkit'"
-    assert restore["timeout-minutes"] == 2
-    assert restore["uses"].startswith("actions/cache/restore@")
-    locked_jobs = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())["jobs"]
-    locked_steps = locked_jobs["studio-clipboard"]["steps"]
-    producer = next(step for step in locked_steps if step.get("name") == "Save apt downloads (main only, when they changed)")
-    sibling_restore = next(step for step in locked_steps if step.get("name") == "Restore apt downloads (written only by main)")
-    assert restore["with"] == sibling_restore["with"]
-    assert restore["with"]["path"] == producer["with"]["path"] == "${{ runner.temp }}/apt-archives"
-    assert restore["with"]["key"] == producer["with"]["key"]
-    assert all(not step.get("uses", "").startswith(("actions/cache@", "actions/cache/save@")) for step in steps)
-    assert apt["timeout-minutes"] == 2
-    assert apt["env"]["CLIPBOARD_BROWSER"] == "${{ matrix.browser }}"
-    assert '[ "$CLIPBOARD_BROWSER" = webkit ]' in apt["run"]
-    assert '--archives "$RUNNER_TEMP/apt-archives"' in apt["run"]
-    assert "sudo python3 -S scripts/configure_ci_apt.py" in apt["run"]
-    assert "sudo apt-config dump" in apt["run"]
-    cli = "node build/clipboard-tools/node_modules/playwright/cli.js"
-    assert deps["timeout-minutes"] == 15
-    assert deps["run"] == f"{cli} install-deps ${{{{ matrix.browser }}}}"
-    assert browser["timeout-minutes"] == 5
-    assert f"{cli} install ${{{{ matrix.browser }}}}" in browser["run"]
-    assert browser["env"]["PLAYWRIGHT_BROWSERS_PATH"] == verify["env"]["PLAYWRIGHT_BROWSERS_PATH"] == (
-        "${{ runner.temp }}/ironmate-playwright-browsers"
-    )
-    assert all("if" not in step for step in (install, apt, deps, browser, verify))
-    assert verify["env"]["IRONMATE_BROWSERS"] == "${{ matrix.browser }}"
-    assert verify["env"]["IRONMATE_PLAYWRIGHT_MODULE"] == (
-        "${{ github.workspace }}/build/clipboard-tools/node_modules/playwright"
-    )
-    assert "node tests/studio_clipboard.cjs" in verify["run"]
-    assert upload["if"] == "always()" and upload["uses"].startswith("actions/upload-artifact@")
-    assert upload["with"] == {
-        "name": "studio-clipboard-${{ matrix.browser }}",
-        "path": "build/studio-clipboard/",
-        "if-no-files-found": "warn",
-        "retention-days": 14,
-    }
-
-
 def run_list_reader(path):
     """Run the workflow's list reader under bash's -eo pipefail, with echo instead of apt-get."""
     return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", READ_LIST.format(path)],
@@ -293,7 +224,7 @@ def test_cli_rejects_unknown_arguments(capsys):
 
 def test_workflow_restores_apt_downloads_everywhere_but_saves_them_only_from_main():
     jobs = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())["jobs"]
-    for job_id in ("marp-integration", "studio-clipboard"):
+    for job_id in ("marp-integration",):
         steps = jobs[job_id]["steps"]
         names = [s.get("name") for s in steps]
         restore = steps[names.index("Restore apt downloads (written only by main)")]
@@ -810,7 +741,6 @@ class RepositoryHygieneTest(unittest.TestCase):
 # Regression checks for vendor verification CI wiring.
 
 WORKFLOW = ".github/workflows/python-tests.yml"
-CI_WORKFLOW = ".github/workflows/ci.yml"
 
 
 def _workflow(workflow=WORKFLOW):
@@ -887,20 +817,6 @@ def test_parent_vendor_sync_checkout_resolves_parent_main_at_runtime():
     assert "steps.parent-vendor-tools.outputs.sha" in text
     assert "974da5eb9593df652b132e4b0f1a679f67422566" not in text
     assert "14ef53c8316015d1350e62ff9cce3301103e65a7" not in text
-
-
-def test_workflows_keep_locked_and_latest_coverage_without_duplicate_suites():
-    latest, locked = _workflow(CI_WORKFLOW), _workflow()
-    assert set(latest["jobs"]) == {"studio-clipboard", "failure-identity"}
-    assert set(locked["jobs"]) == {"test", "marp-integration", "studio-clipboard", "failure-identity"}
-    for event in ("pull_request", "push"):
-        paths = set(latest["on"][event]["paths"])
-        assert paths == set(locked["on"][event]["paths"])
-        assert {"ironlib/**", "pytest.ini", CI_WORKFLOW, WORKFLOW} <= paths
-    for workflow in (latest, locked):
-        assert workflow["on"]["push"]["branches"] == ["main"]
-        assert workflow["permissions"] == {"contents": "read"}
-        assert workflow["jobs"]["studio-clipboard"]["strategy"]["matrix"]["browser"] == ["chromium", "firefox", "webkit"]
 
 
 def test_vendor_catalog_audit_resolves_parent_main_at_runtime():

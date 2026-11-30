@@ -1,6 +1,6 @@
 # The editor: slides and pictures in the browser, saved as PPTX, PNG or JSON
 
-https://myon-bioinformatics.github.io/tools/slide-studio/
+https://myon-bioinformatics.github.io/tools/#slide-studio
 
 Text, shapes, arrows, emoji, clocks, pictures, dot art and heatmaps on several pages, saved as a PowerPoint file that stays editable, or a page as PNG / SVG / Base64. It is Ironmate's one editor (ONE-EDITOR, #301): Image Studio has joined it, so a page is also a picture of any size up to 4096 per side.
 No installation, external CDN or server processing is needed. Input images and in-progress JSON are not sent anywhere.

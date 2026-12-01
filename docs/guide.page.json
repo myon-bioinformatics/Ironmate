@@ -23,6 +23,42 @@
           "blocks": [
             {
               "type": "section",
+              "title": "📥 取得",
+              "blocks": [
+                {
+                  "type": "output",
+                  "text": "git clone https://github.com/myon-bioinformatics/Ironmate.git\ncd Ironmate"
+                }
+              ]
+            },
+            {
+              "type": "section",
+              "title": "▶️ 実行",
+              "blocks": [
+                {
+                  "type": "card",
+                  "title": "Studio を起動",
+                  "text": "ブラウザで直接開く方法とは別に、ローカルの編集サーバーも使える。",
+                  "blocks": [
+                    {
+                      "type": "output",
+                      "text": "python -S image_studio.py"
+                    },
+                    {
+                      "type": "links",
+                      "items": [
+                        {
+                          "label": "詳しい使い方",
+                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/image-studio.md"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "section",
               "title": "ブラウザ向け",
               "blocks": [
                 {
@@ -358,32 +394,6 @@
                     {
                       "type": "output",
                       "text": "python -S -m grid_tools make circle --palette C02 --size 32 --scale 4 --to png -o circle.png\npython -S -m grid_tools load circle.png --to json -o circle.json"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "type": "section",
-              "title": "ローカルで開く",
-              "blocks": [
-                {
-                  "type": "card",
-                  "title": "Studio を起動",
-                  "text": "ブラウザで直接開く方法とは別に、ローカルの編集サーバーも使える。",
-                  "blocks": [
-                    {
-                      "type": "output",
-                      "text": "python -S image_studio.py"
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/image-studio.md"
-                        }
-                      ]
                     }
                   ]
                 }

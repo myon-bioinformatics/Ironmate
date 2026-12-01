@@ -319,16 +319,16 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
       "source": "pysaiyanweboo.py",
       "destination": "vendor/pysaiyanweboo.py",
-      "blob_sha": "9a51249e5b9d745036a86cdcf67f89aa622ac534",
-      "sha256": "cc89758b89d2b456e126802b815b2175806ef8f7380f67fc917daae652fda6db"
+      "blob_sha": "d2fe0b7db0f5dda52e8a7f1b80869dd7a130b5a6",
+      "sha256": "f3884a04503f55bee2cf5f61779643c4e01152a51f3da6ac77b411779f8e66bc"
     },
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
       "source": "LICENSE",
       "destination": "vendor/PySaiyanWeBoo-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -337,7 +337,7 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
       "source": "workbench/studio.js",
       "destination": "vendor/workbench/studio.js",
       "blob_sha": "71e207a11ae612ea13c87ecc0e802aaec0da2047",
@@ -346,7 +346,7 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
       "source": "workbench/style.css",
       "destination": "vendor/workbench/style.css",
       "blob_sha": "79369b9edd2cf5536cf763b6dad7f72690ad054a",
@@ -355,11 +355,11 @@
     {
       "repository": "myon-bioinformatics/PySaiyanWeBoo",
       "ref": "main",
-      "commit": "be6578c648d66c69261a7508973efb2537cf76a5",
+      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
       "source": "workbench/async-task.js",
       "destination": "vendor/workbench/async-task.js",
-      "blob_sha": "af07c890effb6aaceb048609f99eb424879bb424",
-      "sha256": "f6b386a2a4f35987bc119fba44c59bae5bee428302c97def023b861c26c26cf4"
+      "blob_sha": "d3d5cae8b6d20c4525b6416684a6b96412596489",
+      "sha256": "8ec45edc960f4e8e47d6cc919117e299f6c12b4f73d6530aba9e63e09d0fc7bb"
     }
   ]
 }

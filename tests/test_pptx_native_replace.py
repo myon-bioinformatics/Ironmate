@@ -1,6 +1,6 @@
 """Structural fixtures for exact native PPTX edits, independent of rendering."""
 from xml.dom import minidom
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pytest
 
@@ -43,6 +43,8 @@ def deck(tmp_path):
     source = tmp_path / "source.pptx"
     with ZipFile(initial) as old, ZipFile(source, "w") as new:
         xml = minidom.parseString(old.read(MEMBER))
+        xml.documentElement.appendChild(xml.createComment("native slide metadata"))
+        xml.documentElement.appendChild(xml.createProcessingInstruction("editor", "mode='native'"))
         native = first(xml, P, "cxnSp")
         line = first(native, A, "ln")
         marker = xml.createElementNS(A, "a:headEnd")
@@ -123,3 +125,41 @@ def test_native_rules_cli_uses_toml_and_dry_run(deck, tmp_path, capsys):
     main([str(deck), "--rules", str(rules), "--output", str(output)])
     assert json.loads(capsys.readouterr().out)["change_count"] == 1
     assert Presentation(output).slides[0].shapes[0].text_frame.vertical_anchor == MSO_ANCHOR.TOP
+
+
+def test_invalid_comment_rejected_before_publication(deck, tmp_path):
+    damaged = tmp_path / "invalid.pptx"
+    with ZipFile(deck) as source, ZipFile(damaged, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == MEMBER:
+                data = data.replace(b"<!--native slide metadata-->", b"<!--invalid--comment-->")
+            target.writestr(entry, data)
+    output = tmp_path / "output.pptx"
+    rule = dict(operation="text_frame_top", slide=1, shape_name="Target box")
+    with pytest.raises(ValueError, match="invalid native slide XML"):
+        transform(damaged, [rule], destination=output)
+    assert not output.exists()
+
+
+def test_native_edit_obeys_zip_member_compression_check(deck, tmp_path):
+    with ZipFile(deck) as package:
+        info = package.getinfo(MEMBER)
+    damaged = tmp_path / "mismatch.pptx"
+    data = bytearray(deck.read_bytes())
+    offset = info.header_offset + 8
+    method = ZIP_STORED if info.compress_type == ZIP_DEFLATED else ZIP_DEFLATED
+    data[offset:offset + 2] = method.to_bytes(2, "little")
+    damaged.write_bytes(data)
+    output = tmp_path / "output.pptx"
+    rules = [dict(operation="text_frame_top", slide=1, shape_name="Target box")]
+    with ZipFile(damaged) as package:
+        try:
+            package.read(MEMBER)
+        except BadZipFile:
+            with pytest.raises(BadZipFile):
+                transform(damaged, rules, destination=output)
+            assert not output.exists()
+        else:
+            assert transform(damaged, rules, destination=output)["change_count"] == 1
+            assert Presentation(output).slides[0].shapes[0].text_frame.vertical_anchor == MSO_ANCHOR.TOP

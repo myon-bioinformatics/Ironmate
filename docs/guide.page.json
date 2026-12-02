@@ -38,7 +38,7 @@
                 {
                   "type": "card",
                   "title": "📊 CSV → XLSX",
-                  "text": "CSV をシートごとに 1 つの Excel ブックへまとめます。",
+                  "text": "CSV をシートごとに 1 つの Excel ブックへまとめます。 練習用の sales.csv に見出しと架空の売上を1行入れ、空の作業フォルダで試します。book.xlsx ができたら Sales シートを開き、見出しと金額を元の1行と照合してください。",
                   "blocks": [
                     {
                       "type": "output",

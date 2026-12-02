@@ -3,7 +3,8 @@ name: HTML PDF preview review
 on:
   pull_request:
     paths:
-      - pptx_pipeline.py
+      - ironmate.py
+      - ironlib/pptx_pipeline.py
       - ironlib/pptx_preview.py
       - tests/test_pptx_pipeline.py
       - tests/test_pptx_preview.py
@@ -13,7 +14,7 @@ on:
       - ironlib/pptx_spec.py
       - ironlib/pptx_ooxml.py
       - ironlib/pptx_render.py
-      - pptx/**
+      - ironlib/pptx/**
       - package.json
       - package-lock.json
       - scripts/pptxgen_render.mjs
@@ -22,7 +23,8 @@ on:
   push:
     branches: [main]
     paths:
-      - pptx_pipeline.py
+      - ironmate.py
+      - ironlib/pptx_pipeline.py
       - ironlib/pptx_preview.py
       - tests/test_pptx_pipeline.py
       - tests/test_pptx_preview.py
@@ -32,7 +34,7 @@ on:
       - ironlib/pptx_spec.py
       - ironlib/pptx_ooxml.py
       - ironlib/pptx_render.py
-      - pptx/**
+      - ironlib/pptx/**
       - package.json
       - package-lock.json
       - scripts/pptxgen_render.mjs

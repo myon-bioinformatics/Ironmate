@@ -3,8 +3,8 @@
 CSV files become `.xlsx` workbooks. Ironmate detects the CSV encoding, then a small writer in `ironlib/xlsx_ooxml.py` (Python standard library only) writes the package and Ironmate sets the cell styles in the workbook XML. openpyxl and pandas are not used.
 
 ```sh
-python xlsx_csv.py -o book.xlsx --border --autofilter 売上=costs.csv メモ=notes.csv
-python xlsx_csv.py --spec book.json -o book.xlsx
+python ironmate.py xlsx -o book.xlsx --border --autofilter 売上=costs.csv メモ=notes.csv
+python ironmate.py xlsx --spec book.json -o book.xlsx
 ```
 
 Writing a workbook needs Python only: no Node.js and no npm package. Node.js 26 and `npm ci` are needed for the slide package (`pptxgenjs@4.0.1`) and for the xlsx tests, which compare the writer with `exceljs@4.4.0`. ExcelJS is a dev dependency that serves as the independent oracle and never writes a workbook for you; `npm ci --omit=dev` leaves it out. Ironmate does not install them. They are not in `vendor.lock.json`.

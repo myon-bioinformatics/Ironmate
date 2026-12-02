@@ -46,8 +46,8 @@ part. Each placement retains its own size, position and opacity. This applies
 across slides as well as within one slide.
 
 Python consumers can inspect the generated PPTX directly with
-`pptx_inspect.inspect(deck_bytes)`. A program that writes raw PPTX to stdout can
-pipe it to `python -S pptx_inspect.py -` and read the slide report as JSON.
+`ironlib.pptx_inspect.inspect(deck_bytes)`. A program that writes raw PPTX to stdout can
+pipe it to `python -S ironmate.py inspect -` and read the slide report as JSON.
 
 ## 🖥️ The PC studio, retired
 

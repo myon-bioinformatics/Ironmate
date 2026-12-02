@@ -7,13 +7,14 @@ Ironmate keeps the Office formats: PPTX, XLSX and the slide model. The image, pi
 ## Document operations
 
 ```sh
-python -S pptx_inspect.py --help
-python -S pptx_replace.py --help
-python -S pptx_pipeline.py --help
-python -S xlsx_csv.py --help
+python -S ironmate.py inspect --help
+python -S ironmate.py replace --help
+python -S ironmate.py pipeline --help
+python -S ironmate.py layout --help
+python -S ironmate.py xlsx --help
 ```
 
-PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.
+Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.
 
 ## Reproducibility and tests
 
@@ -21,7 +22,7 @@ The parent repository owns the apt setup (`vendor/nano_apt.py`) and the vendor-l
 
 ```sh
 uv run --locked python -m pytest -q -m "not heavy and not network"
-python -S ironmate_tests.py list
+python -S ironmate.py tests list
 ```
 
 The [usage guide](docs/guide.page.json) is published through the parent shared Pages workflow with `guide_brand: Ironmate`. No compatibility layers or migration of discarded editor/pixel formats are supplied.

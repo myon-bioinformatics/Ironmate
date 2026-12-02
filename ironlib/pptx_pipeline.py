@@ -2,25 +2,19 @@
 
 No promise of Mermaid rendering unless a configured Marp renderer supports it.
 """
-import importlib.util
 import csv, json, os, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path; from zipfile import ZipFile
 
+if __package__ in (None, ""):
+    _root = str(Path(__file__).resolve().parents[1])
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
+
 from ironlib.mermaid_svg import render_mermaid
-from pptx_inspect import inspect
+from ironlib.pptx_inspect import inspect
 from ironlib.pptx_ooxml import append_objects, ordered_slide_members, publish_pptx_edit, require_package, slide_size
 from ironlib.pptx_spec import pattern_objects
-
-
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[0] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
-
+from ironlib.vendor_loader import load_vendored
 
 markdown_table_to_rows = load_vendored("ironmate_markdown", "vendor/markdown.py").markdown_table_to_rows
 _cli_args = load_vendored("ironmate_cli_args", "vendor/cli_args.py")
@@ -173,7 +167,7 @@ def review(*, source=None, text=None, directory, marp='marp', mmdc=None,
     if executable is None:
         raise RuntimeError('Marp CLI not installed')
     if sha is None:
-        sha = subprocess.run(['git', '-C', str(Path(__file__).resolve().parent), 'rev-parse', 'HEAD'],
+        sha = subprocess.run(['git', '-C', str(Path(__file__).resolve().parents[1]), 'rev-parse', 'HEAD'],
                              capture_output=True, text=True, check=True, timeout=10).stdout.strip()
     if len(sha) != 40 or any(c not in '0123456789abcdef' for c in sha):
         raise ValueError('review SHA must be a full lowercase Git SHA')

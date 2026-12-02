@@ -4,6 +4,11 @@ import sys
 from io import BytesIO
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
 
+if __package__ in (None, ""):
+    _root = str(Path(__file__).resolve().parents[1])
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
+
 from ironlib.pptx_ooxml import ordered_slide_members
 
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"

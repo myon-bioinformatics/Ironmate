@@ -8,22 +8,17 @@ Entries that name a need (a browser) are run directly with the printed argv.
 """
 from __future__ import annotations
 
-import importlib.util
+import json
 from pathlib import Path
-import json, sys
+import sys
+
+if __package__ in (None, ""):
+    _root = str(Path(__file__).resolve().parents[1])
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
 
 from ironlib.ironmate_cli import ToolParser, guard
-
-
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[0] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
-
+from ironlib.vendor_loader import load_vendored
 
 pytest_command = load_vendored("ironmate_cli_args", "vendor/cli_args.py").pytest_command
 

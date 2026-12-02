@@ -1,6 +1,11 @@
 """Reproduce row, column and grid spacing of existing native PPTX objects."""
-import json, math, os, tomllib
+import json, math, os, sys, tomllib
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
+
+if __package__ in (None, ""):
+    _root = str(Path(__file__).resolve().parents[1])
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
 
 from ironlib.pptx_mapping import RNS
 from ironlib.pptx_ooxml import ordered_slide_members, publish_pptx_edit, slide_size

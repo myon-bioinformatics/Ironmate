@@ -1,14 +1,19 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
-import io, json, os, tomllib
+import io, json, os, sys, tomllib
 from pathlib import Path
 from xml.dom import Node, minidom
 from xml.parsers.expat import ExpatError
 from zipfile import ZipFile
 
+if __package__ in (None, ""):
+    _root = str(Path(__file__).resolve().parents[1])
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
+
 from ironlib.pptx_ooxml import stage_new_pptx, write_replaced_members
-from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.util import Pt
+from ironlib.pptx import Presentation
+from ironlib.pptx.dml.color import RGBColor
+from ironlib.pptx.util import Pt
 
 
 def _rgb(value):
@@ -208,8 +213,8 @@ def transform(source, rules, *, dry_run=False, destination=None):
                 fill = slide.background.fill
                 if fill.type is None:
                     raise ValueError("inherited slide background is unsupported")
-                from pptx.enum.dml import MSO_FILL_TYPE
-                from pptx.dml.color import MSO_COLOR_TYPE
+                from ironlib.pptx.enum.dml import MSO_FILL_TYPE
+                from ironlib.pptx.dml.color import MSO_COLOR_TYPE
                 if fill.type != MSO_FILL_TYPE.SOLID or fill.fore_color.type != MSO_COLOR_TYPE.RGB:
                     raise ValueError("only explicit solid RGB slide backgrounds are supported")
                 if fill.fore_color.rgb != color:
@@ -239,7 +244,7 @@ def transform(source, rules, *, dry_run=False, destination=None):
                                 changes.append({"rule": index, "slide": number, "shape": shape_index, "paragraph": paragraph_index, "run": run_index, "count": 1})
                                 run.font.bold = rule["value"]
                         elif operation == "text_color":
-                            from pptx.dml.color import MSO_COLOR_TYPE
+                            from ironlib.pptx.dml.color import MSO_COLOR_TYPE
                             if run.font.color.type != MSO_COLOR_TYPE.RGB:
                                 raise ValueError("text_color requires explicit RGB run colors")
                             if run.font.color.rgb != color:

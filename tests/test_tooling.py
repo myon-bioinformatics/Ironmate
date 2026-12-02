@@ -126,9 +126,13 @@ def run(argv, *, stdin=None, timeout=30):
 
 def test_help_exits_zero_and_names_json():
     commands = [
-        [PY, '-S', 'pptx_pipeline.py', '--help'],
-        [PY, '-S', 'pptx_inspect.py', '--help'],
-        [PY, '-S', 'ironmate_tests.py', '--help'],
+        [PY, '-S', 'ironmate.py', '--help'],
+        [PY, '-S', 'ironmate.py', 'pipeline', '--help'],
+        [PY, '-S', 'ironmate.py', 'inspect', '--help'],
+        [PY, '-S', 'ironmate.py', 'tests', '--help'],
+        [PY, '-S', 'ironlib/pptx_pipeline.py', '--help'],
+        [PY, '-S', 'ironlib/pptx_inspect.py', '--help'],
+        [PY, '-S', 'ironlib/ironmate_tests.py', '--help'],
     ]
     for argv in commands:
         completed = run(argv)
@@ -141,12 +145,14 @@ def test_help_exits_zero_and_names_json():
 def test_fixable_failures_exit_2_without_a_traceback():
     missing = ROOT / 'no-such-ironmate.pptx'
     cases = [
-        ([PY, '-S', 'pptx_inspect.py', str(missing)], b'pptx_inspect.py:'),
-        ([PY, '-S', 'pptx_inspect.py', '--json', str(missing)], b'"ok": false'),
-        ([PY, '-S', 'pptx_replace.py', str(missing)], b'pptx_replace.py:'),
-        ([PY, '-S', 'xlsx_csv.py', '-o', 'out.xlsx', 'missing.csv'], b'xlsx_csv.py:'),
-        ([PY, '-S', 'pptx_pipeline.py'], b'provide exactly one'),
-        ([PY, '-S', 'pptx_pipeline.py', '--json'], b'"exit": 2'),
+        ([PY, '-S', 'ironmate.py'], b'ironmate.py:'),
+        ([PY, '-S', 'ironmate.py', '--json'], b'"ok": false'),
+        ([PY, '-S', 'ironmate.py', 'inspect', str(missing)], b'pptx_inspect.py:'),
+        ([PY, '-S', 'ironmate.py', 'inspect', '--json', str(missing)], b'"ok": false'),
+        ([PY, '-S', 'ironmate.py', 'replace', str(missing)], b'pptx_replace.py:'),
+        ([PY, '-S', 'ironmate.py', 'xlsx', '-o', 'out.xlsx', 'missing.csv'], b'xlsx_csv.py:'),
+        ([PY, '-S', 'ironmate.py', 'pipeline'], b'provide exactly one'),
+        ([PY, '-S', 'ironmate.py', 'pipeline', '--json'], b'"exit": 2'),
     ]
     for argv, needle in cases:
         completed = run(argv)
@@ -157,7 +163,7 @@ def test_fixable_failures_exit_2_without_a_traceback():
 
 
 def test_test_catalog_lists_pytest_and_the_browser_lane():
-    listed = run([PY, '-S', 'ironmate_tests.py', 'list'])
+    listed = run([PY, '-S', 'ironmate.py', 'tests', 'list'])
     assert listed.returncode == 0, listed.stderr
     catalog = json.loads(listed.stdout)
     assert catalog['ok'] is True
@@ -165,10 +171,10 @@ def test_test_catalog_lists_pytest_and_the_browser_lane():
     assert 'not heavy and not network' in catalog['python']['pytest']
     assert catalog['python']['locked'][:4] == ['uv', 'run', '--locked', 'python']
     assert [(entry['id'], entry['needs']) for entry in catalog['node']] == [('slides-browser', ['browser'])]
-    text = run([PY, '-S', 'ironmate_tests.py', 'list', '--text'])
+    text = run([PY, '-S', 'ironmate.py', 'tests', 'list', '--text'])
     assert text.returncode == 0 and b'pytest' in text.stdout
     assert b'node tests/slides_browser.cjs  # needs browser' in text.stdout
-    retired = run([PY, '-S', 'ironmate_tests.py', 'run', 'slides-browser'])   # no fast Node test is left to run
+    retired = run([PY, '-S', 'ironmate.py', 'tests', 'run', 'slides-browser'])   # no fast Node test is left to run
     assert retired.returncode == 2 and b'Traceback' not in retired.stderr
 
 

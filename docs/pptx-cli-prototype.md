@@ -18,8 +18,8 @@ slide = 1
 ```
 
 ```sh
-python pptx_replace.py input.pptx --rules rules.toml --dry-run
-python pptx_replace.py input.pptx --rules rules.toml --output updated.pptx
+python ironmate.py replace input.pptx --rules rules.toml --dry-run
+python ironmate.py replace input.pptx --rules rules.toml --output updated.pptx
 ```
 
 Rules run in declaration order (sequential/cascading). A rule's optional `slide` is a 1-based slide number. No shape filter yet. Text replacement operates **within each run**, retaining run formatting; text spanning runs is not matched. Color updates require explicit RGB runs; theme and inherited colors fail explicitly. Slide backgrounds require explicit solid RGB fill, not inherited/theme fills. Shapes in groups, tables, notes, masters and relationships are not intentionally modified. No guarantee is made for unsupported constructs; test on disposable fixture files before production use.
@@ -138,7 +138,7 @@ Stage 2 is intentionally deferred until the PPTX-only structural preservation ch
 
 ```sh
 python tests/fixture_pptx.py tests/fixtures/mini_readme.md -o sample.pptx
-python pptx_replace.py sample.pptx --text-color '#2244AA' -o colored.pptx
+python ironmate.py replace sample.pptx --text-color '#2244AA' -o colored.pptx
 ```
 
 The new integration test generates a fixture, checks Markdown→shape text/role mapping, applies a color change, reopens the PPTX, checks text and RGB values, compares unrelated ZIP package members and inspects slide XML. Tests produce JUnit through the existing CI pytest command.
@@ -155,16 +155,16 @@ At head `eac914f56ded500b574c4195e1523ba358296e62`, [CI run 37939923108](https:/
 
 ## Test-only fixture boundary
 
-The ad-hoc Markdown→PPTX generator has been removed from the repository root and retained **only** as `tests/fixture_pptx.py` for deterministic regression fixtures. It is not a supported production conversion CLI. Future Markdown input should use existing `vendor/markdown.py` where its API fits, or a separately validated optional Marp adapter. The production entry point remains `pptx_replace.py`; do not restore a parallel `markdown_pptx.py` runtime without a concrete need.
+The ad-hoc Markdown→PPTX generator has been removed from the repository root and retained **only** as `tests/fixture_pptx.py` for deterministic regression fixtures. It is not a supported production conversion CLI. Future Markdown input should use existing `vendor/markdown.py` where its API fits, or a separately validated optional Marp adapter. The production entry point remains `ironmate.py replace` (`ironlib/pptx_replace.py`); do not restore a parallel `markdown_pptx.py` runtime without a concrete need.
 
 
 ## Independent Marp conversion proof (optional, before orchestration)
 
-The simple Markdown fixture `tests/fixtures/mini_readme.md` is the first Marp input. `pptx_pipeline.py` calls an **already installed** Marp CLI and validates that the produced PPTX can be reopened; it does not install Node, npm or a browser automatically.
+The simple Markdown fixture `tests/fixtures/mini_readme.md` is the first Marp input. `ironlib/pptx_pipeline.py` (`ironmate.py pipeline`) calls an **already installed** Marp CLI and validates that the produced PPTX can be reopened; it does not install Node, npm or a browser automatically.
 
 ```sh
 marp --version
-python pptx_pipeline.py tests/fixtures/mini_readme.md -o marp-sample.pptx
+python ironmate.py pipeline tests/fixtures/mini_readme.md -o marp-sample.pptx
 ```
 
 Run the gated real conversion test only in an explicitly provisioned environment:
@@ -199,7 +199,7 @@ Use existing browser-test-kit/web-ui/Playwright/Stagehand facilities where they 
 
 Use TOML for an auditable **capability/pattern registry**, not as a substitute for the Open XML DOM or test results. Classify operations and detected conditions as `editable`, `unsupported`, or `unknown`. Default to `unknown`; only `editable` entries backed by executable test evidence may be offered for automated mutation. Unsupported entries should explain why and may name a safe alternative (e.g., regenerate a rasterized Marp slide from Markdown rather than changing nonexistent text runs). Unknown cases must never silently be treated as editable.
 
-The initial registry is `tests/fixtures/openxml/editability_patterns.toml` with contract tests. It is **descriptive test data only**, not yet wired into `pptx_replace.py`. Future work: produce stable Open XML feature observations; map observations to rules, validate coverage/precedence and evidence against JUnit; store representative successful, unsupported and unknown fixtures; and make the CLI emit explicit decisions before writing. Avoid claiming all image-based or theme-based cases have been exhaustively measured.
+The initial registry is `tests/fixtures/openxml/editability_patterns.toml` with contract tests. It is **descriptive test data only**, not yet wired into `ironlib/pptx_replace.py`. Future work: produce stable Open XML feature observations; map observations to rules, validate coverage/precedence and evidence against JUnit; store representative successful, unsupported and unknown fixtures; and make the CLI emit explicit decisions before writing. Avoid claiming all image-based or theme-based cases have been exhaustively measured.
 
 
 ## Format-neutral observations and optional rule storage
@@ -223,7 +223,7 @@ When an escape/newline/regex failure occurs, first search related test fixtures 
 The prototype now accepts ordered `text_color`, `font_size` (1–400 points), and `bold` (boolean) operations, including through the inline CLI:
 
 ```sh
-python pptx_replace.py input.pptx --text-color '#112233' --font-size 24 --bold false -o output.pptx
+python ironmate.py replace input.pptx --text-color '#112233' --font-size 24 --bold false -o output.pptx
 ```
 
 These operations target explicit text runs. The Open XML regression checks `a:rPr/@sz` in hundredths of a point, `a:rPr/@b` as 0/1, and `a:srgbClr/@val` for RGB. **Do not** blindly replace XML text across a PPTX ZIP: theme inheritance, shared style references, relationships, run boundaries, and unsupported constructs can change semantics. Use python-pptx for the supported operations and Open XML as independently checked evidence. Consider targeted XML mutation only when a verified capability rule proves it safe; preserve unrelated package members and reject unknown cases.
@@ -287,12 +287,12 @@ Keep source hashes and a mapping to generated PPTX artifacts. Native PPTX edge a
 
 ## AI-friendly Markdown input modes
 
-The unified `pptx_pipeline.py` CLI accepts a file path, `--text` for short inline Markdown, or `-` for UTF-8 standard input. These converge on the same pinned Marp conversion function, using a temporary `.md` file for inline/stdin inputs. No separate Markdown parser or permanent input file is required. Empty inline/stdin content fails explicitly. Examples:
+The unified `ironlib/pptx_pipeline.py` CLI (`ironmate.py pipeline`) accepts a file path, `--text` for short inline Markdown, or `-` for UTF-8 standard input. These converge on the same pinned Marp conversion function, using a temporary `.md` file for inline/stdin inputs. No separate Markdown parser or permanent input file is required. Empty inline/stdin content fails explicitly. Examples:
 
 ```sh
-python pptx_pipeline.py slides.md -o slides.pptx
-python pptx_pipeline.py --text '# Title' -o slides.pptx
-printf '# Title\n' | python pptx_pipeline.py - -o slides.pptx
+python ironmate.py pipeline slides.md -o slides.pptx
+python ironmate.py pipeline --text '# Title' -o slides.pptx
+printf '# Title\n' | python ironmate.py pipeline - -o slides.pptx
 ```
 
 Shell quoting is the caller's responsibility; prefer stdin/heredoc for multiline content and code fences. The generated PPTX remains a distinct output and the conversion still requires an installed Marp CLI. This is **not yet** the complete Markdown→Marp→PPTX→XML one-line verification orchestrator.
@@ -300,21 +300,21 @@ Shell quoting is the caller's responsibility; prefer stdin/heredoc for multiline
 
 ## Single-command pipeline and editability observation
 
-`pptx_pipeline.py` now accepts Markdown file, `--text`, or `-` stdin, invokes the optional pinned Marp converter, then reads the produced PPTX and emits a JSON Open XML editability observation. Example: `python pptx_pipeline.py --text '# Hello' -o hello.pptx`. This is a **conversion + inspection** one-command workflow, not yet automatic style editing. `pptx_inspect.py` classifies native text-only slides as `editable`, image-only/no-native-text slides as `unsupported` for direct text-run editing, and mixed native text plus pictures as `unknown` at slide level. It does not certify web rendering or all content on a slide.
+`ironlib/pptx_pipeline.py` (`ironmate.py pipeline`) now accepts Markdown file, `--text`, or `-` stdin, invokes the optional pinned Marp converter, then reads the produced PPTX and emits a JSON Open XML editability observation. Example: `python ironmate.py pipeline --text '# Hello' -o hello.pptx`. This is a **conversion + inspection** one-command workflow, not yet automatic style editing. `ironlib/pptx_inspect.py` (`ironmate.py inspect`) classifies native text-only slides as `editable`, image-only/no-native-text slides as `unsupported` for direct text-run editing, and mixed native text plus pictures as `unknown` at slide level. It does not certify web rendering or all content on a slide.
 
 Mermaid source is passed through unchanged and is covered by a source-preservation test; actual Mermaid diagram rendering by the pinned Marp CLI remains a separate integration gate, not yet proven. Retain the original source for regeneration rather than claiming PPTX→Mermaid reversibility.
 
 
 ## Real Mermaid rendering evidence gate
 
-The pinned Marp CLI 4.2.3 may render `mermaid` fences as source code, not diagrams. The opt-in CI integration now produces a minimal flowchart in Markdown, exports HTML and PPTX, records whether a diagram was actually detected, and runs `pptx_inspect.py` on the PPTX. Its observation is saved as `marp-mermaid-observation.json`; a successful conversion **does not** count as successful Mermaid rendering. Mermaid rendering support may require a separately pinned Marp Core v5 plugin (`beautiful-mermaid`) or a pre-rendered SVG, both of which remain follow-ups rather than implicit dependencies. Inspect the generated HTML visually before promoting a `rendered` claim; SVG presence alone is a provisional signal. No LibreOffice is used.
+The pinned Marp CLI 4.2.3 may render `mermaid` fences as source code, not diagrams. The opt-in CI integration now produces a minimal flowchart in Markdown, exports HTML and PPTX, records whether a diagram was actually detected, and runs `ironlib/pptx_inspect.py` on the PPTX. Its observation is saved as `marp-mermaid-observation.json`; a successful conversion **does not** count as successful Mermaid rendering. Mermaid rendering support may require a separately pinned Marp Core v5 plugin (`beautiful-mermaid`) or a pre-rendered SVG, both of which remain follow-ups rather than implicit dependencies. Inspect the generated HTML visually before promoting a `rendered` claim; SVG presence alone is a provisional signal. No LibreOffice is used.
 
 
 ## SVG-first Mermaid and updated dependencies (October 2026)
 
 Two deliberate diagram lanes: (1) fenced Mermaid source is preserved and **optionally** pre-rendered to SVG using pinned `@mermaid-js/mermaid-cli@12.0.0`, then referenced as a local image for Marp `@marp-team/marp-cli@4.5.1`; (2) simple editable boxes/lines/arrowheads are native `python-pptx` objects, with Open XML verification. The verified current `python-pptx` release is `1.0.2` (no newer PyPI release found). Do not promise editability of SVG graphics inside a normal Marp PPTX.
 
-Opt in using `python pptx_pipeline.py --text '# Diagram ...' --mmdc node_modules/.bin/mmdc -o output.pptx` or pass a file/stdin. The `--mmdc` mode temporarily writes `.mmd` and `.svg` files, retains the original Markdown in memory, and enables Marp `--allow-local-files` solely for this explicitly requested path. **Security:** `--allow-local-files` grants the renderer access to other local paths referenced by Markdown; only use this mode with trusted source. Normal Marp conversion leaves it disabled. The real integration test uses a fixed, trusted diagram and no LibreOffice.
+Opt in using `python ironmate.py pipeline --text '# Diagram ...' --mmdc node_modules/.bin/mmdc -o output.pptx` or pass a file/stdin. The `--mmdc` mode temporarily writes `.mmd` and `.svg` files, retains the original Markdown in memory, and enables Marp `--allow-local-files` solely for this explicitly requested path. **Security:** `--allow-local-files` grants the renderer access to other local paths referenced by Markdown; only use this mode with trusted source. Normal Marp conversion leaves it disabled. The real integration test uses a fixed, trusted diagram and no LibreOffice.
 
 The initial supported fence is a plain triple-backtick `mermaid` block. More elaborate Markdown fence variants are intentionally not silently rewritten. Prefer narrow documented support over a new full Markdown parser; `vendor/markdown.py` remains an optional source-extraction helper. Upgrade dependency versions only after pinned integration tests pass, and inspect npm's transitive dependencies/security audit separately. The CI lane installs these CLIs from `scripts/marp-tools/package-lock.json` (`npm ci --prefix scripts/marp-tools --ignore-scripts`), so the transitive versions are fixed there too.
 
@@ -331,7 +331,7 @@ The opt-in integration renders both a Mermaid flowchart and Mermaid `classDiagra
 
 ## Direct Markdown input and theme recolor matrix
 
-An opt-in real integration test passes multiline Markdown **directly** to `pptx_pipeline.run(text=...)`, pre-renders either a Mermaid flowchart or a UML `classDiagram` to SVG, then generates PPTX and Marp/Chromium PNG previews for light (white background/black text) and dark (navy background/white text) variants. It preserves per-variant PNG evidence and media hashes and requires the two rendered PNGs to differ. This validates regeneration after Markdown style changes, **not** in-place recoloring of SVG internals or PowerPoint Web display equivalence. Native editable run/shape recoloring remains a separate python-pptx/Open XML test lane.
+An opt-in real integration test passes multiline Markdown **directly** to `ironlib.pptx_pipeline.run(text=...)`, pre-renders either a Mermaid flowchart or a UML `classDiagram` to SVG, then generates PPTX and Marp/Chromium PNG previews for light (white background/black text) and dark (navy background/white text) variants. It preserves per-variant PNG evidence and media hashes and requires the two rendered PNGs to differ. This validates regeneration after Markdown style changes, **not** in-place recoloring of SVG internals or PowerPoint Web display equivalence. Native editable run/shape recoloring remains a separate python-pptx/Open XML test lane.
 
 
 ## PowerPoint Web before/after review boundary
@@ -351,7 +351,7 @@ The former `pptx_xml_probe.py`, `pptx_xml_shapes.py` and `pptx_xml_batch.py` mod
 
 ## Fixture ownership cleanup
 
-The web-review PPTX fixture generator now lives alongside its regression test in `tests/test_pptx_web_review_fixture.py`; the standalone root `pptx_web_review_fixture.py` was removed. CI still generates before/after artifacts by invoking the test-owned helper. The standalone `marp_pptx.py` entry point has now been retired. `pptx_pipeline.py` owns Markdown input, Marp conversion and PPTX inspection using `vendor/cli_args.py` for argument definitions; `ironlib/mermaid_svg.py` remains an optional SVG preprocessing helper. The former CLI is deliberately not supported as a compatibility alias.
+The web-review PPTX fixture generator now lives alongside its regression test in `tests/test_pptx_web_review_fixture.py`; the standalone root `pptx_web_review_fixture.py` was removed. CI still generates before/after artifacts by invoking the test-owned helper. The standalone `marp_pptx.py` entry point has now been retired. `ironlib/pptx_pipeline.py` owns Markdown input, Marp conversion and PPTX inspection using `vendor/cli_args.py` for argument definitions; `ironlib/mermaid_svg.py` remains an optional SVG preprocessing helper. The former CLI is deliberately not supported as a compatibility alias.
 
 
 ## Parent vendor catalog inventory (pending enrollment)
@@ -365,32 +365,32 @@ Native shapes are no longer created with python-pptx. A new package is a PptxGen
 
 ## Current Markdown/Marp CLI (PR #85)
 
-`pptx_pipeline.py` is the supported Markdown-to-PPTX command. The legacy `marp_pptx.py` standalone CLI is removed; callers should migrate to the unified command instead of expecting an alias. `vendor.cli_args.Argument` and `make_parser` define its arguments. The generated PPTX is inspected and the JSON result contains both `conversion` and `inspection` fields. An installed pinned Marp CLI is required for conversion; optional Mermaid pre-rendering additionally needs `mmdc` and allows local files for trusted input only.
+`ironlib/pptx_pipeline.py` (`ironmate.py pipeline`) is the supported Markdown-to-PPTX command. The legacy `marp_pptx.py` standalone CLI is removed; callers should migrate to the unified command instead of expecting an alias. `vendor.cli_args.Argument` and `make_parser` define its arguments. The generated PPTX is inspected and the JSON result contains both `conversion` and `inspection` fields. An installed pinned Marp CLI is required for conversion; optional Mermaid pre-rendering additionally needs `mmdc` and allows local files for trusted input only.
 
 ```sh
-python pptx_pipeline.py slides.md -o slides.pptx
-python pptx_pipeline.py --text '# Title' -o slides.pptx
-printf '# Title\n' | python pptx_pipeline.py - -o slides.pptx
-python pptx_pipeline.py diagrams.md --mmdc node_modules/.bin/mmdc -o diagrams.pptx
+python ironmate.py pipeline slides.md -o slides.pptx
+python ironmate.py pipeline --text '# Title' -o slides.pptx
+printf '# Title\n' | python ironmate.py pipeline - -o slides.pptx
+python ironmate.py pipeline diagrams.md --mmdc node_modules/.bin/mmdc -o diagrams.pptx
 ```
 
-Input modes and actual Marp conversion are covered by tests. `pptx_replace.py` remains an independent CLI for editing existing PPTX documents. Historical prototype milestones above describe their state at the time and should not override this current CLI contract.
+Input modes and actual Marp conversion are covered by tests. `ironmate.py replace` (`ironlib/pptx_replace.py`) remains an independent CLI for editing existing PPTX documents. Historical prototype milestones above describe their state at the time and should not override this current CLI contract.
 
 
 # Markdown / CSV tables and simple PPTX diagrams (#80)
 
 Creation follows **Markdown → Marp → Ironmate OOXML shapes → PPTX inspection**. The shape XML is the mapping in [pptx-ooxml-mapping.md](pptx-ooxml-mapping.md), not python-pptx. Arrows are a line plus a triangle.
-`pptx_pipeline.py` owns conversion and native editing in one file. No separate
+`ironlib/pptx_pipeline.py` owns conversion and native editing in one file. No separate
 enrichment runtime module or added dependency. Use the existing vendored
 `markdown.py` table parser rather than implementing another Markdown parser.
 
 ## Direct input: no TOML required
 
 ```sh
-python pptx_pipeline.py slides.md --table comparison.csv -o result.pptx
-python pptx_pipeline.py slides.md --table comparison.md -o result.pptx
-python pptx_pipeline.py slides.md --table comparison.md --table-pattern cards --table-columns 3 -o result.pptx
-python pptx_pipeline.py slides.md --table comparison.csv --table-pattern flow -o result.pptx
+python ironmate.py pipeline slides.md --table comparison.csv -o result.pptx
+python ironmate.py pipeline slides.md --table comparison.md -o result.pptx
+python ironmate.py pipeline slides.md --table comparison.md --table-pattern cards --table-columns 3 -o result.pptx
+python ironmate.py pipeline slides.md --table comparison.csv --table-pattern flow -o result.pptx
 ```
 
 `slides.md` defines the Marp base slides, including free space for the objects.
@@ -430,7 +430,7 @@ Optional `gap` defaults to 0.2 inches, `font_size` to 14 points, and `accent` to
 black. Native tables accept `rows` or `csv` (not both). Optional `header_fill`,
 `header_text`, `row_fills` and `border_color` change colors; otherwise the
 monochrome defaults apply. Non-table patterns accept `items` with `title` and
-`body`. The Python API `pptx_pipeline.enrich()` supports already existing PPTX;
+`body`. The Python API `ironlib.pptx_pipeline.enrich()` supports already existing PPTX;
 `table_pattern()` adapts CSV/Markdown data for that API.
 
 ## Preservation and validation
@@ -457,7 +457,7 @@ Actual Marp rendering and final PowerPoint Web display remain unverified.
 uv run pytest -q tests/test_pptx_pipeline.py tests/test_ooxml.py
 ```
 
-Existing-shape spacing from merged PR #97 is available through `pptx_layout.py`,
+Existing-shape spacing from merged PR #97 is available through `ironmate.py layout` (`ironlib/pptx_layout.py`),
 documented below. Enrichment and spacing remain separate explicit operations;
 moving one box does not move its separate title/body objects or reroute arrows.
 
@@ -549,7 +549,7 @@ Output,Report,Grid
 
 ## Object spacing and simple layout patterns (#80)
 
-`pptx_layout.py` reproduces **row**, **column**, and **grid** arrangements
+`ironlib/pptx_layout.py` (`ironmate.py layout`) reproduces **row**, **column**, and **grid** arrangements
 using existing editable native shapes. No new dependency is required: lxml is
 already a python-pptx dependency. This is a geometry prototype, not screenshot
 recognition or automatic visual enrichment. It does not copy reference text.
@@ -567,8 +567,8 @@ gap_y = 0.3
 ```
 
 ```sh
-python pptx_layout.py input.pptx --rules layout.toml --dry-run
-python pptx_layout.py input.pptx --rules layout.toml --output arranged.pptx
+python ironmate.py layout input.pptx --rules layout.toml --dry-run
+python ironmate.py layout input.pptx --rules layout.toml --output arranged.pptx
 ```
 
 Selection order determines placement. Cells use the maximum selected width and
@@ -622,9 +622,9 @@ Generate the final PPTX, inspect its structure, and independently preview the
 Markdown source as HTML/PDF/PNG in one invocation:
 
 ```sh
-python pptx_pipeline.py slides.md --review build/review-new
-python pptx_pipeline.py slides.md --table comparison.csv --review build/review-table
-python pptx_pipeline.py --text '# Example' --review build/review-inline
+python ironmate.py pipeline slides.md --review build/review-new
+python ironmate.py pipeline slides.md --table comparison.csv --review build/review-table
+python ironmate.py pipeline --text '# Example' --review build/review-inline
 ```
 
 `--review DIR` replaces `-o`; supplying both or neither is an error. It uses the
@@ -648,7 +648,7 @@ The new directory contains:
 
 **The PDF and screenshots preview the Markdown/Marp source. They do not render
 the final edited PPTX.** Native tables/cards/regions/flow added through
-`--table`/`--enrich`, and later `pptx_layout.py` changes, are not reflected in this
+`--table`/`--enrich`, and later `ironlib/pptx_layout.py` changes, are not reflected in this
 preview. The report always sets `is_final_pptx_render=false` and
 `native_pptx_edits_reflected=false`. Final PPTX structure is inspected separately;
 PowerPoint/Web rendering fidelity is not claimed. A real integration test proves

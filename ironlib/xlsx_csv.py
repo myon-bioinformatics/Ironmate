@@ -4,8 +4,13 @@ Usage:
   python xlsx_csv.py -o book.xlsx --border --autofilter 売上=costs.csv メモ=notes.csv
   python xlsx_csv.py --spec book.json -o book.xlsx
 """
-import json, os
+import json, os, sys
 from pathlib import Path
+
+if __package__ in (None, ""):
+    _root = str(Path(__file__).resolve().parents[1])
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
 
 from ironlib.xlsx_render import write_workbook
 from ironlib.xlsx_spec import sheet_from_csv, workbook_from_sheets, workbook_from_spec

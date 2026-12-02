@@ -1,1 +1,1 @@
-"""Library modules behind the Ironmate command-line tools at the repository root."""
+"""Library modules behind the Ironmate CLI (`ironmate.py`) and Office document tools."""

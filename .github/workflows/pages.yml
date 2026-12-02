@@ -1,56 +1,21 @@
 name: Pages
 
-# 🧭 The tools (the editor, which Image Studio and Slide Studio became, and the browser tools) are published by the portfolio on one
-# screen: /tools/#slide-studio and /tools/#browser-tools
-# (scripts/project_pages.py --record-tools runs image_studio.py --build-site). Here `build` keeps testing them in a
-# real browser, and `guide` publishes docs/guide.page.json with the parent's reusable workflow.
+# Ironmate publishes only the usage guide; app/UI assets live with their owner.
 
 on:
   push:
     branches: [main]
     paths:
-      [
-        "docs/guide.page.json",
-        "docs/evidence/browser.gif",
-        "docs/assets/phone-slides.gif",
-        "studio/**",
-        "ironlib/studio_model.cjs",
-        "ironlib/slide_shell.json",
-        "vendor/pysaiyanweboo.py",
-        "vendor/workbench/**",
-        "image_studio.py",
-        "pixel_grid.py",
-        "ironlib/grid_output.py",
-        "scripts/pages_catalog.py",
-        "scripts/build_slide_shell.py",
-        "Dockerfile.pages",
-        "tests/test_pages_tools.py",
-        "tests/slides_browser.cjs",
-        "tests/test_browser_slides.py",
-        ".github/workflows/pages.yml",
-      ]
+      - "docs/guide.page.json"
+      - "docs/evidence/browser.gif"
+      - "docs/assets/phone-slides.gif"
+      - ".github/workflows/pages.yml"
   pull_request:
     paths:
-      [
-        "docs/guide.page.json",
-        "docs/evidence/browser.gif",
-        "docs/assets/phone-slides.gif",
-        "studio/**",
-        "ironlib/studio_model.cjs",
-        "ironlib/slide_shell.json",
-        "vendor/pysaiyanweboo.py",
-        "vendor/workbench/**",
-        "image_studio.py",
-        "pixel_grid.py",
-        "ironlib/grid_output.py",
-        "scripts/pages_catalog.py",
-        "scripts/build_slide_shell.py",
-        "Dockerfile.pages",
-        "tests/test_pages_tools.py",
-        "tests/slides_browser.cjs",
-        "tests/test_browser_slides.py",
-        ".github/workflows/pages.yml",
-      ]
+      - "docs/guide.page.json"
+      - "docs/evidence/browser.gif"
+      - "docs/assets/phone-slides.gif"
+      - ".github/workflows/pages.yml"
   schedule:
     - cron: "59 18 * * 1"   # 🔁 weekly: the guide follows PySaiyanWeBoo@main and the code its 🧩 機能一覧 reads
 
@@ -58,62 +23,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: studio-pages-${{ github.ref }}
+  group: ironmate-guide-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "latest"
-          python-version: "3.15"
-          activate-environment: true
-          enable-cache: true
-          # Pull requests restore the cache and never write it; only main saves it.
-          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          prune-cache: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26"
-      - name: Check the dependency-free client and build only public assets
-        run: |
-          node --check ironlib/studio_model.cjs
-          node --check vendor/workbench/studio.js
-          docker build --target artifact --output type=local,dest=build/studio-site -f Dockerfile.pages .
-      - name: Start the same static site in Docker
-        run: |
-          docker build --target runtime -t ironmate-pages:test -f Dockerfile.pages .
-          docker run --detach --rm --name ironmate-pages --publish 127.0.0.1:8080:8080 ironmate-pages:test
-          curl --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/Ironmate/ --output /tmp/editor.html
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/Ironmate/tools/)" = 404
-      - name: Install locked Node test dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install Chromium
-        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/setup-chromium@main
-        with:
-          cli: node node_modules/playwright/cli.js
-          profile: full
-          cache: "true"
-      - name: Verify slide editor in real Chromium
-        run: |
-          IRONMATE_PAGES_URL=http://127.0.0.1:8080/Ironmate/ node tests/slides_browser.cjs
-      - name: Preserve browser evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pages-browser-evidence
-          path: build/pages-evidence
-          if-no-files-found: warn
-      - name: Stop the preview container
-        if: always()
-        # http.server as PID 1 ignores SIGTERM, so the default 10 s grace period was all wait (15 s step).
-        run: docker stop --time 1 ironmate-pages || true
   guide:
     permissions:
       contents: read

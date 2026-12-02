@@ -132,10 +132,8 @@ def test_help_exits_zero_and_names_json():
     if shutil.which('node') is None:
         pytest.skip('node not installed')
     commands = [
-        [PY, '-S', 'pixel_grid.py', '--help'],
         [PY, '-S', 'photo_grid.py', '--help'],
         [PY, '-m', 'grid_tools', '--help'],
-        [PY, '-m', 'grid_tools', 'make', '--help'],
         [PY, '-S', 'pptx_pipeline.py', '--help'],
         [PY, '-S', 'pptx_inspect.py', '--help'],
         [PY, '-S', 'ironmate_image.py', '--help'],
@@ -161,8 +159,6 @@ def test_fixable_failures_exit_2_without_a_traceback():
         ([PY, '-S', 'xlsx_csv.py', '-o', 'out.xlsx', 'missing.csv'], b'xlsx_csv.py:'),
         ([PY, '-S', 'pptx_pipeline.py'], b'provide exactly one'),
         ([PY, '-S', 'pptx_pipeline.py', '--json'], b'"exit": 2'),
-        ([PY, '-S', 'pixel_grid.py', '--json', '--format', 'png'], b'--json'),
-        ([PY, '-m', 'grid_tools', 'make', 'cloud', '--json', '--to', 'png'], b'--json'),
         ([PY, '-S', 'studio_ingress.py', 'decode', str(missing)], b'studio_ingress.py:'),
     ]
     for argv, needle in cases:
@@ -173,25 +169,23 @@ def test_fixable_failures_exit_2_without_a_traceback():
         assert b'hint:' in completed.stderr or b'"hint"' in completed.stderr
 
 
-def test_pixel_and_grid_json_are_real_grids():
-    made = run([PY, '-S', 'pixel_grid.py', '--mask', 'cloud', '--size', '16', '--json'])
-    assert made.returncode == 0, made.stderr
-    grid = json.loads(made.stdout)
-    assert grid['schema'] == 'ironmate-pixel-grid/1' and grid['width'] == 16
-    via_module = run([PY, '-m', 'grid_tools', 'make', 'circle', '--json', '--size', '16'])
-    assert via_module.returncode == 0, via_module.stderr
-    assert json.loads(via_module.stdout)['mask'] == 'circle'
-    after = run([PY, '-m', 'grid_tools', '--json', 'make', 'rock', '--size', '16'])
-    assert after.returncode == 0, after.stderr
-    assert json.loads(after.stdout)['mask'] == 'rock'
+def test_legacy_generator_and_brand_removed():
+    import grid_tools
+    assert 'make' not in grid_tools.__all__
+    assert not (ROOT / 'pixel_grid.py').exists()
+    assert not (ROOT / 'scripts/pages_catalog.py').exists()
+    assert not (ROOT / 'studio/brand').exists()
 
 
 def test_ironmate_image_and_ingress_round_trip(tmp_path):
     if shutil.which('node') is None:
         pytest.skip('node not installed')
-    png = tmp_path / 'cloud.png'
-    made = run([PY, '-S', 'pixel_grid.py', '--mask', 'cloud', '--size', '16', '--format', 'png', '-o', str(png)])
-    assert made.returncode == 0, made.stderr
+    from ironlib.grid_output import to_png
+    png = tmp_path / 'input.png'
+    art_input = {'schema': 'ironmate-pixel-grid/1', 'width': 16, 'height': 16,
+                 'colors': ['#00000000', '#FF0000FF'],
+                 'pixels': [[(x + y) % 2 for x in range(16)] for y in range(16)]}
+    png.write_bytes(to_png(art_input))
     loaded = run([PY, '-S', 'ironmate_image.py', 'load', str(png)])
     assert loaded.returncode == 0, loaded.stderr
     art = json.loads(loaded.stdout)

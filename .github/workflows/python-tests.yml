@@ -242,7 +242,7 @@ jobs:
         run: |
           npm ci
           npm ci --prefix scripts/marp-tools --ignore-scripts --no-audit --no-fund
-      # The parent nano_apt vendor copy owns apt planning, bounded retries and signed-index checks.
+      # CCCC's canonical nano_apt copy owns apt planning, bounded retries and signed-index checks.
       # Cache is restored for PRs; only main publishes changed archives.
       - name: Restore apt downloads (written only by main)
         id: apt_restore
@@ -252,7 +252,7 @@ jobs:
           path: ${{ runner.temp }}/apt-archives
           key: apt-ubuntu2604-nano-marp-${{ github.run_id }}
           restore-keys: apt-ubuntu2604-nano-marp-
-      - name: Install CI fonts and UNO via parent nano_apt
+      - name: Install CI fonts and UNO via CCCC nano_apt
         id: apt_install
         timeout-minutes: 8
         shell: bash
@@ -287,7 +287,7 @@ jobs:
             Install the locked Python environment=${{ steps.python_env.outcome }}
             Install pinned Node packages and the locked Marp CLI tools=${{ steps.marp_tools.outcome }}
             Restore apt downloads (written only by main)=${{ steps.apt_restore.outcome }}
-            Install CI fonts and UNO via parent nano_apt=${{ steps.apt_install.outcome }}
+            Install CI fonts and UNO via CCCC nano_apt=${{ steps.apt_install.outcome }}
             Save apt downloads (main only, when changed)=${{ steps.apt_save.outcome }}
             Locate browser=${{ steps.locate_browser.outcome }}
         run: python3 -S scripts/ci_setup_junit.py marp build/test-results/setup.xml

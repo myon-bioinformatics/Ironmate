@@ -38,16 +38,24 @@ run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
 
 # ═══ · shared nano_apt adoption ════════════════════════════════════════════════════════════════════════
-# The parent owns apt behavior and its independent offline tests. The child checks its locked copy and CI wiring.
+# CCCC owns apt behavior and offline tests; parent governs vendor topology and pins.
 
-def test_parent_nano_apt_lock_identity_and_no_legacy_setup():
+def test_cccc_nano_apt_lock_identity_and_no_legacy_setup():
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     entry, = [item for item in lock["files"] if item["destination"] == "vendor/nano_apt.py"]
     source = (ROOT / entry["destination"]).read_bytes()
-    assert entry["repository"] == "myon-bioinformatics/myon-bioinformatics"
-    assert entry["source"] == "tools/nano_apt.py"
+    assert entry["repository"] == "myon-bioinformatics/CaChereCyCle"
+    assert entry["source"] == "ci/nano_apt.py"
     assert hashlib.sha256(source).hexdigest() == entry["sha256"]
     assert len(entry["commit"]) == len(entry["blob_sha"]) == 40
+    assert entry["ref"] == "main"
+    assert entry["blob_sha"] == "0952b3046db52e262a5d26dbed3e471b4a357934"
+    license, = [item for item in lock["files"]
+                if item["destination"] == "vendor/CaChereCyCle-LICENSE"]
+    assert license["repository"] == entry["repository"]
+    assert license["commit"] == entry["commit"]
+    assert license["source"] == "LICENSE"
+    assert hashlib.sha256((ROOT / license["destination"]).read_bytes()).hexdigest() == license["sha256"]
     assert not (ROOT / "scripts/configure_ci_apt.py").exists()
 
 
@@ -59,9 +67,9 @@ def test_shared_apt_workflow_and_fail_closed_lists():
     steps = job["steps"]
     names = [step.get("name") for step in steps]
     restore = steps[names.index("Restore apt downloads (written only by main)")]
-    install = steps[names.index("Install CI fonts and UNO via parent nano_apt")]
+    install = steps[names.index("Install CI fonts and UNO via CCCC nano_apt")]
     save = steps[names.index("Save apt downloads (main only, when changed)")]
-    assert names.index("Restore apt downloads (written only by main)") < names.index("Install CI fonts and UNO via parent nano_apt")
+    assert names.index("Restore apt downloads (written only by main)") < names.index("Install CI fonts and UNO via CCCC nano_apt")
     assert restore["with"]["path"] == save["with"]["path"]
     assert restore["with"]["key"] == save["with"]["key"]
     assert restore["with"]["key"].startswith("apt-ubuntu2604-nano-marp-")

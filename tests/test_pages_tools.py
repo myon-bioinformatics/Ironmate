@@ -62,7 +62,6 @@ def test_static_allowlist_excludes_private_scenes_and_generation_inputs(tmp_path
     target = image_studio.build_site(tmp_path / 'Ironmate')
     assert {p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()} == {
         'index.html', 'style.css', 'studio.js', 'model.js', '.nojekyll',
-        'tools/index.html', 'tools/async-task.js',
         'brand/mono.svg', 'brand/dark-green.svg',
         'brand/famicom.svg', 'brand/gameboy.svg', 'brand/pixel-3d.svg',
         'brand/manifest.webmanifest', 'brand/apple-touch-icon.png', 'brand/app-192.png',
@@ -71,8 +70,7 @@ def test_static_allowlist_excludes_private_scenes_and_generation_inputs(tmp_path
         'brand/favicon-32.png', 'brand/favicon-48.png', 'brand/icon-192.png'}   # 📽️ the one editor is index.html (no slides/ copy)
     assert not list(target.rglob('*.py')) and not list(target.rglob('*.json'))
     assert 'data-page="slides"' in (target / 'index.html').read_text() and 'data-act="slide-studio"' not in (target / 'index.html').read_text()
-    assert 'connect-src \'none\'' in (target / 'tools/index.html').read_text()
-    assert 'href="https://myon-bioinformatics.github.io/#projects"' in (target / 'tools/index.html').read_text()
+    assert not (target / 'tools').exists()
     link = tmp_path / 'link'
     link.symlink_to(tmp_path / 'missing')
     with pytest.raises(FileExistsError):
@@ -89,10 +87,9 @@ def test_home_screen_manifest_stays_within_pages_subpath():
     assert urljoin(base, manifest['scope']) == 'https://example.test/Ironmate/'
     for icon in manifest['icons']:
         assert 'brand/' + icon['src'] in assets
-    assert {urljoin(base, item['url']) for item in manifest['shortcuts']} == {'https://example.test/Ironmate/tools/'}   # 🏠 = start_url
+    assert 'shortcuts' not in manifest and 'tools/index.html' not in assets
     assert 'brand/index.html' not in assets                       # the logos are the Tools page's (#brand)
-    assert b'id="brand"' in assets['tools/index.html']
-    for path, prefix in (('index.html', 'brand/'), ('tools/index.html', '../brand/')):
+    for path, prefix in (('index.html', 'brand/'),):
         page = assets[path].decode()
         assert f'href="{prefix}manifest.webmanifest"' in page
         assert f'href="{prefix}apple-touch-icon.png"' in page

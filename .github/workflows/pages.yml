@@ -24,7 +24,6 @@ on:
         "scripts/pages_catalog.py",
         "scripts/build_slide_shell.py",
         "Dockerfile.pages",
-        "tests/pages_browser.cjs",
         "tests/test_pages_tools.py",
         "tests/slides_browser.cjs",
         "tests/test_browser_slides.py",
@@ -47,7 +46,6 @@ on:
         "scripts/pages_catalog.py",
         "scripts/build_slide_shell.py",
         "Dockerfile.pages",
-        "tests/pages_browser.cjs",
         "tests/test_pages_tools.py",
         "tests/slides_browser.cjs",
         "tests/test_browser_slides.py",
@@ -92,7 +90,8 @@ jobs:
         run: |
           docker build --target runtime -t ironmate-pages:test -f Dockerfile.pages .
           docker run --detach --rm --name ironmate-pages --publish 127.0.0.1:8080:8080 ironmate-pages:test
-          curl --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/Ironmate/tools/ --output /tmp/tools.html
+          curl --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/Ironmate/ --output /tmp/editor.html
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/Ironmate/tools/)" = 404
       - name: Install locked Node test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Chromium
@@ -101,9 +100,8 @@ jobs:
           cli: node node_modules/playwright/cli.js
           profile: full
           cache: "true"
-      - name: Verify browser operations and Python grid round-trip
+      - name: Verify slide editor in real Chromium
         run: |
-          IRONMATE_PAGES_URL=http://127.0.0.1:8080/Ironmate/ node tests/pages_browser.cjs
           IRONMATE_PAGES_URL=http://127.0.0.1:8080/Ironmate/ node tests/slides_browser.cjs
       - name: Preserve browser evidence
         if: always()

@@ -393,7 +393,7 @@ def test_parse_shelf_facade(art_png):
 
 def test_build_site_contains_only_public_client_assets_and_relative_paths(tmp_path):
     target=s.build_site(tmp_path/'Ironmate')
-    assert {p.name for p in target.iterdir()}=={'index.html','model.js','studio.js','style.css','.nojekyll','tools','brand'}   # no slides/ copy
+    assert {p.name for p in target.iterdir()}=={'index.html','model.js','studio.js','style.css','.nojekyll','brand'}   # no slides/ copy
     brand_files = {
         'mono.svg', 'dark-green.svg', 'famicom.svg',
         'gameboy.svg', 'pixel-3d.svg', 'manifest.webmanifest', 'apple-touch-icon.png',
@@ -406,8 +406,7 @@ def test_build_site_contains_only_public_client_assets_and_relative_paths(tmp_pa
         assert (target/'brand'/name).is_file()
         assert (target/'brand'/name).read_bytes() == (ROOT/'studio/brand'/name).read_bytes()
     js_source = pysaiyanweboo.js_source
-    assert (target/'tools/async-task.js').read_text(encoding='utf-8') == js_source("async-task.js")
-    for page in ('index.html', 'tools/index.html'):
+    for page in ('index.html',):
         html = (target/page).read_text()
         assert 'src="/' not in html and 'href="/' not in html
     text=(target/'index.html').read_text()

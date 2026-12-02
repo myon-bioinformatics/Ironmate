@@ -67,9 +67,9 @@ def public_assets():
              'brand/favicon-32.png', 'brand/favicon-48.png', 'brand/icon-192.png')
     assets = {name: (ROOT / 'studio' / name).read_bytes() for name in names}
     shell = json.loads((ROOT / "ironlib/slide_shell.json").read_text(encoding="utf-8"))
-    assets.update(workbench_pages(shell, preset_catalog()))
+    assets["index.html"] = workbench_pages(shell, preset_catalog())["index.html"]
     assets["model.js"] = (ROOT / "ironlib/studio_model.cjs").read_bytes()
-    for name in ("studio.js", "style.css", "tools/async-task.js"):
+    for name in ("studio.js", "style.css"):
         assets[name] = (ROOT / "vendor/workbench" / Path(name).name).read_bytes()
     return assets
 
@@ -204,7 +204,7 @@ class StudioHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         assets = cached_public_assets()
         route = self.path.split('?', 1)[0]
-        filename = {'/': 'index.html', '/tools/': 'tools/index.html'}.get(route, route.lstrip('/'))
+        filename = {'/': 'index.html'}.get(route, route.lstrip('/'))
         if filename not in assets:
             self.send_error(404)
             return

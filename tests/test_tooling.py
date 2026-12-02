@@ -92,6 +92,14 @@ def test_guide_brand_comes_from_cccc_not_local_inkscape():
     assert "studio/brand/icon-192.png=icon.png" not in workflow
 
 
+def test_vendor_audit_only_runs_on_prs():
+    path = ROOT / ".github/workflows/vendor-catalog-audit.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert set(workflow["jobs"]) == {"audit"}
+    assert "follow-main" not in path.read_text(encoding="utf-8")
+    assert workflow["jobs"]["audit"]["runs-on"] == "ubuntu-24.04"
+
+
 # ═══ · cjs declarations ══════════════════════════════════════════════════════════════════════════════════
 # 🧩 Node calls Python through vendor/py_launch.cjs, so no repository *.cjs is a Node API:
 # each one is a CLI script that runs on load, exports nothing and has no .d.cts.
@@ -681,7 +689,7 @@ def test_catalog_is_complete_and_explicit():
     catalog = json.loads((ROOT / "vendor-catalog.json").read_text(encoding="utf-8"))
     assert catalog["schema"] == "vendor-catalog/1"
     tools = catalog["tools"]
-    assert len(tools) == 30
+    assert len(tools) == 31
     assert len({(item["repository"], item.get("source")) for item in tools}) == len(tools)
     assert any(item["repository"] == "myon-bioinformatics/cli_args" for item in tools)
     assert any(item.get("default_enrollment", {}).get("enrollment") == "skipped" for item in tools)

@@ -31,7 +31,7 @@ not a guarantee of faithfully reproducing edited PPTX in HTML.
 
 `python -S image_studio.py` opens the local editor (one page for slides and pictures; Image Studio joined it, ONE-EDITOR #301). Layer text, shapes, emoji, clocks and pictures, draw dot art, set a page's size and background, change heatmap color steps and mosaic granularity, and output PPTX, PNG, SVG, Base64 and re-editable JSON. CLI rendering of a scene is also supported.
 
-[Open Image Studio in the browser](https://myon-bioinformatics.github.io/tools/#image-studio) / [Open the pixel art and image list](https://myon-bioinformatics.github.io/tools/#browser-tools) / [Docker startup and Pages version scope](docs/browser-tools.md)
+[Open Image Studio in the browser](https://myon-bioinformatics.github.io/tools/#image-studio) / [Open the 🎵 music studio](https://myon-bioinformatics.github.io/tools/#listen) / [Docker startup and Pages version scope](docs/browser-tools.md)
 
 [Usage and verification scope](docs/image-studio.md) / [Real-browser screens and verification evidence](docs/evidence/image-studio/report.md).
 

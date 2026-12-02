@@ -2,8 +2,7 @@
 
 - Slide Studio: https://myon-bioinformatics.github.io/tools/#slide-studio
 - Image Studio (including pixel art): https://myon-bioinformatics.github.io/tools/#image-studio
-- 🎵 音楽工房: https://myon-bioinformatics.github.io/tools/#composition
-- Image grid: https://myon-bioinformatics.github.io/tools/#browser-tools
+- 🎵 音楽スタジオ (the portfolio's music studio; it took the place of the tools page there): https://myon-bioinformatics.github.io/tools/#listen
 - Portfolio: https://myon-bioinformatics.github.io/#projects
 
 No extra JavaScript packages or external CDNs are used. Only HTML/CSS/JavaScript and public presets generated from the Python version are served. Images and JSON are processed in the browser and not uploaded.
@@ -29,7 +28,7 @@ python -S image_studio.py --build-site build/studio-site
 # the output must be a new or empty directory
 ```
 
-`pages.yml` generates the static files with Docker and verifies `/Ironmate/` in the container with a real browser. The portfolio publishes the same files at `/tools/#image-studio`, `/tools/#browser-tools` and `/tools/#slide-studio` (it runs `image_studio.py --build-site` at deploy time), and this repository's Pages publishes only the usage guide (`docs/guide.page.json`). Docker and Python do not run in the published environment.
+`pages.yml` generates the static files with Docker and verifies `/Ironmate/` in the container with a real browser. The portfolio publishes the editor from the same build at `/tools/#slide-studio` (it runs `image_studio.py --build-site` at deploy time; the build's `tools/` page is not placed there), and this repository's Pages publishes only the usage guide (`docs/guide.page.json`). Docker and Python do not run in the published environment.
 
 ## Coverage
 

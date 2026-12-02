@@ -1,10 +1,10 @@
 """Show how to run Ironmate tests.
 
-JSON is the default so a non-human caller can take the argv list and run it.
-Entries that name a need (a browser) are run directly with the printed argv.
+JSON is the default so an automated caller can run only real, maintained test commands.
+Node-based PPTX model tests run *inside* pytest; a deleted browser runner is not advertised.
 
-    python -S ironmate_tests.py list
-    python -S ironmate_tests.py list --text
+    python -S ironmate.py tests list
+    python -S ironmate.py tests list --text
 """
 from __future__ import annotations
 
@@ -23,11 +23,6 @@ from ironlib.vendor_loader import load_vendored
 pytest_command = load_vendored("ironmate_cli_args", "vendor/cli_args.py").pytest_command
 
 PYTHON_MARK = 'not heavy and not network'
-NODE = (
-    {'id': 'slides-browser', 'argv': ['node', 'tests/slides_browser.cjs'], 'needs': ['browser']},
-)
-
-
 def python_pytest_argv():
     """Current interpreter plus the default fast pytest selection."""
     return list(pytest_command((), quiet=True, extra=('-m', PYTHON_MARK)).argv)
@@ -42,7 +37,6 @@ def catalog():
     return {
         'ok': True,
         'python': {'pytest': python_pytest_argv(), 'locked': locked_pytest_argv()},
-        'node': list(NODE),
     }
 
 
@@ -61,9 +55,6 @@ def main(argv=None):
         if args.text:
             print(' '.join(data['python']['pytest']))
             print(' '.join(data['python']['locked']))
-            for entry in data['node']:
-                needs = f"  # needs {', '.join(entry['needs'])}" if entry['needs'] else ''
-                print(' '.join(entry['argv']) + needs)
         else:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         return 0

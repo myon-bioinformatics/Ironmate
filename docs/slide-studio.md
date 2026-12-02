@@ -1,4 +1,13 @@
-# The editor: slides and pictures in the browser, saved as PPTX, PNG or JSON
+# Historical Slide Studio contract: browser UI moved to PSWB
+
+> **Ownership update (2026-12-02):** The live browser editor belongs to
+> [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo)
+> and the [Portfolio tools](https://myon-bioinformatics.github.io/tools/).
+> This is historical design and rendering evidence, **not** an Ironmate browser
+> app or a set of runnable old UI commands. Ironmate retains the Office OOXML
+> CLI and its Node-based PPTX model regressions (`ironlib/studio_model.cjs`,
+> `tests/test_browser_slides.py` and `tests/test_studio.py`). The shared
+> browser UI should not be reimplemented here.
 
 https://myon-bioinformatics.github.io/tools/#slide-studio
 
@@ -37,7 +46,7 @@ One editor for phones and PCs, phone-first. The slide stays pinned at the top wh
 | 🖱️ | Drop a file on the slide: a picture comes in as 📥 画像, a `.json` as 📥 JSON (of several files, the first) |
 | 💻 ⇄ 📱 | 💻 To textual: short words in place of the emoji, as on a PC; 📱 To iconic: the emoji again (the default). The same page, no reload; remembered in this browser. On the site the switch is under ⋯ in the header. The rows are groups (make, ↩️, change, order, pages, file, detail), at most six buttons each so none wraps on a phone, with a light dashed line between them |
 
-The GIF is the frames `tests/slides_browser.cjs` saves (`build/pages-evidence/phone-*.png`, 390×844; `phone-frames.json` lists them) at 1.4 s each.
+The GIF is **archived demonstration evidence**, originally produced by a retired `tests/slides_browser.cjs` script. It is not a runnable test command in current Ironmate. New browser-editor tests belong to PySaiyanWeBoo and Portfolio.
 
 The deck is also kept in the browser's local storage, so a reload or a killed tab comes back where it was. Nothing is sent anywhere. If the local storage is full (large pictures), the status shows ⚠️ 💾; save with 📤 → JSON.
 
@@ -105,7 +114,7 @@ python -S scripts/build_slide_shell.py
 ```
 
 The Open XML writer in `ironlib/studio_model.cjs` assembles slide order, native text, shapes and image Open XML onto this skeleton and stores it in a standard ZIP with CRCs. Required parts and relationships are generated explicitly; no arbitrary XML, ZIP paths or external references are accepted from input JSON. The deck itself (its check, the all-slide JSON, the title/body template and the add, duplicate, delete and reorder operations) is PySaiyanWeBoo's `slide-deck.js`, used by the document model; the Open XML writer stays here.
-The Portfolio publishes the editor: its `scripts/publish_slide_studio.py` takes `ironlib/slide_shell.json` and `ironlib/studio_model.cjs` from this repository and the page, `studio.js` and `style.css` from PySaiyanWeBoo. User output such as PPTX and images is not included in the public build.
+Current browser-editor assembly is owned by Portfolio and PySaiyanWeBoo. Treat historical `scripts/publish_slide_studio.py` integration details as evidence of the older implementation, **not** a contract to recreate it within Ironmate. The `ironlib` OOXML writer is still exercised by Ironmate's Python/Node regressions. User output files are not committed to the published site.
 
 ## Verification
 
@@ -117,6 +126,6 @@ The Portfolio publishes the editor: its `scripts/publish_slide_studio.py` takes 
 - Generated files were read with the test-only third-party library python-pptx and converted to PDF with LibreOffice for visual checks. Hands-on use in the Microsoft PowerPoint app has not been done.
 
 ```sh
-uv run pytest -q tests/test_browser_slides.py tests/test_pages_tools.py tests/test_studio.py
-node tests/slides_browser.cjs
+uv run --locked python -m pytest -q tests/test_browser_slides.py tests/test_studio.py
+python -S ironmate.py tests list
 ```

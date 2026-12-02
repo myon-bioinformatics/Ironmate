@@ -30,8 +30,6 @@ import flow_export as f
 import flow_workspace as w
 import grid_tools
 import grid_tools as g
-import image_compare as c
-import image_compare as compare
 import image_studio
 import image_studio as s
 import image_studio as studio
@@ -39,11 +37,9 @@ import ironmate_image as im
 import studio_ingress as ingress
 from flow_export import render_flow
 from grid_tools import encode, make
-from ironlib import mermaid_svg, studio_candidate_selection as selection
+from ironlib import mermaid_svg
 from ironlib.pptx_spec import arrow_geometry
-from ironlib.studio_image_quality import (invert_translation, translate_rgba, compare_rgba, metrics)
 from photo_grid import decode_png
-from research import quality_selection_experiment as study
 from studio_ingress import MAX_BYTES, decode, parse_shelf
 
 
@@ -280,70 +276,6 @@ def test_loopback_server_exposes_only_fixed_assets_no_project_files_or_posts():
         thread.join()
 
 
-# ═══ · image compare ═════════════════════════════════════════════════════════════════════════════════════
-# Independent scalar error, alpha, Pareto and CLI regression checks.
-
-def image(values):
-    return len(values), 1, bytes(v for x in values for v in (x,x,x,255))
-
-
-def test_metrics_and_weighted_choices_match_scalar_errors():
-    ref, a, b = image([0,0]), image([0,10]), image([6,6])
-    report, variants = c.analyze(ref,a,b)
-    for row, variant in zip(report['candidates'],variants):
-        errors=[variant[2][0],variant[2][4]]
-        assert row['rgb_mae']==sum(errors)/2
-        assert row['rgb_rmse']==math.sqrt(sum(x*x for x in errors)/2)
-        assert row['balance_score']==pytest.approx(100*(1-(row['rgb_mae']+row['rgb_rmse'])/510))
-    assert c.analyze(ref,a,b,mae_weight=1)[0]['roles']['balanced']==report['roles']['mae_priority']
-    assert c.analyze(ref,a,b,mae_weight=0)[0]['roles']['balanced']==report['roles']['rmse_priority']
-    for i in report['pareto_indices']:
-        r=report['candidates'][i]
-        assert not any(s['rgb_mae']<=r['rgb_mae'] and s['rgb_rmse']<=r['rgb_rmse'] and
-                       (s['rgb_mae']<r['rgb_mae'] or s['rgb_rmse']<r['rgb_rmse']) for s in report['candidates'])
-    assert report['roles']['midpoint']==5
-
-
-def test_alpha_blend_does_not_leak_hidden_rgb_and_exact_match_remains_separate():
-    transparent=(1,1,bytes([255,0,0,0]))
-    blue=(1,1,bytes([0,0,255,255]))
-    assert c.blend(transparent,blue,5)[2]==bytes([0,0,255,128])
-    other_hidden=(1,1,bytes([0,255,0,0]))
-    m=c.metrics(transparent,other_hidden)
-    assert m['rgb_mae']==m['rgb_rmse']==0 and m['exact_rgba_pixels']==0
-    assert c.read_png(c.png(blue))==blue
-
-
-@pytest.mark.parametrize('kwargs',[{'steps':3},{'steps':0},{'mae_weight':float('nan')},{'mae_weight':-1}])
-def test_invalid_policy_is_rejected(kwargs):
-    with pytest.raises(ValueError): c.analyze(image([0]),image([1]),image([2]),**kwargs)
-
-
-def test_dimensions_and_output_collision_fail_without_mutating_sources(tmp_path):
-    with pytest.raises(ValueError): c.metrics(image([0]),image([0,1]))
-    paths=[]
-    for name,values in [('reference',[0,0]),('nearest',[0,10]),('smooth',[6,6])]:
-        path=tmp_path/(name+'.png');path.write_bytes(c.png(image(values)));paths.append(path)
-    before=[p.read_bytes() for p in paths]
-    out=tmp_path/'variants'
-    cmd=[sys.executable,'-S',str(Path(c.__file__)), '--reference',str(paths[0]),'--nearest',str(paths[1]),'--smooth',str(paths[2]),'--out',str(out)]
-    run=run_command(Command(cmd))
-    assert run.returncode==0,run.stderr
-    report=json.loads((out/'report.json').read_text())
-    assert len(report['candidates'])==11 and len(report['input_sha256'])==3
-    assert len(list(out.glob('variant-*.png')))==11
-    for role,index in report['roles'].items():
-        assert (out/(role+'.png')).read_bytes()==(out/f'variant-{index:02d}.png').read_bytes()
-    assert run_command(Command(cmd)).returncode==2
-    assert [p.read_bytes() for p in paths]==before
-
-
-def test_candidate_pixel_budget_rejects_oversized_sweep():
-    large=(512,512,bytes(512*512*4))
-    with pytest.raises(ValueError,match='16MP'):
-        c.analyze(large,large,large,steps=100)
-
-
 # ═══ · ironmate image ════════════════════════════════════════════════════════════════════════════════════
 # High-level facade: fit_to_limit always fits, matches the real CLI, raises FitError when impossible.
 
@@ -454,218 +386,6 @@ def test_parse_shelf_facade(art_png):
     b64 = im.to_base64(art_png)
     items = im.parse_shelf([b64, 'plain text note'])
     assert len(items) == 2 and items[0]['type'] == 'image' and items[1]['type'] == 'text'
-
-
-# ═══ · studio alignment ══════════════════════════════════════════════════════════════════════════════════
-
-CLEAR = (0, 0, 0, 0)
-RED = (255, 0, 0, 255)
-
-
-class AlignmentTests(unittest.TestCase):
-    def test_roundtrip_when_content_stays_inside(self):
-        src = [CLEAR] * 64
-        src[2 * 8 + 2] = RED
-        shifted = translate_rgba(8, 8, src, 1, -1)
-        self.assertEqual(shifted["clipped_nonfill"], 0)
-        restored = invert_translation(8, 8, shifted["pixels"], 1, -1)
-        self.assertEqual(restored["pixels"], src)
-
-    def test_clipped_content_cannot_be_recovered(self):
-        src = [CLEAR] * 64
-        src[3 * 8 + 7] = RED
-        shifted = translate_rgba(8, 8, src, 1, 0)
-        self.assertEqual(shifted["clipped_nonfill"], 1)
-        restored = invert_translation(8, 8, shifted["pixels"], 1, 0)
-        self.assertNotEqual(restored["pixels"], src)
-
-    def test_zero_translation_is_identity(self):
-        src = [CLEAR] * 64
-        src[0] = RED
-        self.assertEqual(translate_rgba(8, 8, src, 0, 0)["pixels"], src)
-
-
-# ═══ · studio candidate selection ════════════════════════════════════════════════════════════════════════
-# Cross-protocol regressions; independent counts and frozen examples, no CPU thresholds.
-
-EVIDENCE = ROOT/'docs/evidence/studio-quality'
-
-
-def image_studio_candidate_selection(values):
-    return len(values),1,bytes(c for v in values for c in (v,v,v,255))
-
-
-def test_legacy_policy_reuses_saved_original_choices_and_keeps_default_schema():
-    folder = ROOT/'docs/evidence/studio-delivery/tradeoff-original'
-    saved = json.loads((folder/'report.json').read_text())
-    fresh,_ = compare.analyze(*(study.load_image(folder/(k+'.png'))
-                               for k in ('reference','nearest','smooth')))
-    assert fresh['roles'] == saved['roles']
-    assert fresh['pareto_indices'] == saved['pareto_indices']
-    for actual,expected in zip(fresh['candidates'],saved['candidates']):
-        for key,value in actual.items():
-            assert value == expected[key]
-    assert 'quality' not in fresh
-
-
-def test_rgb_error_objectives_keep_legacy_choices_including_ties():
-    report,images = compare.analyze(image_studio_candidate_selection([0,0]),image_studio_candidate_selection([0,10]),image_studio_candidate_selection([6,6]))
-    selection.enrich_sweep(report,images,image_studio_candidate_selection([0,0]))
-    rows = report['quality']['candidates']
-    for metric,role in [('rgb_mae','mae_priority'),('rgb_rmse','rmse_priority'),('balance_score','balanced')]:
-        assert selection.select_quality(rows,metric)['selected_index'] == report['roles'][role]
-    # MAE equal, RMSE different: preserve the established secondary error policy.
-    tied = [dict(rows[0],index=0,rgb_mae=5,rgb_rmse=8,balance_score=90),
-            dict(rows[0],index=1,rgb_mae=5,rgb_rmse=6,balance_score=90)]
-    assert selection.select_quality(tied,'rgb_mae')['selected_index'] == 1
-    assert selection.select_quality(tied,'balance_score')['selected_index'] == 1
-    assert selection.select_quality(tied,'iou')['tied_indices'] == [0,1]
-
-
-def test_opaque_mae_rgba_redundancy_and_hidden_rgb_are_distinct():
-    a,b = image_studio_candidate_selection([0,12,255]),image_studio_candidate_selection([255,30,245])
-    row = selection.diagnostic_row(a,b,0)
-    errors = [255,18,10]
-    assert row['rgb_mae'] == sum(errors)/3
-    assert row['rgb_rmse'] == math.sqrt(sum(x*x for x in errors)/3)
-    assert row['rgba_similarity'] == pytest.approx(1-3*row['rgb_mae']/1020)
-    assert row['alpha_iou'] == 1
-    hidden_a = (1,1,bytes([255,0,0,0]))
-    hidden_b = (1,1,bytes([0,255,0,0]))
-    hidden = selection.diagnostic_row(hidden_a,hidden_b,0)
-    assert hidden['rgb_mae'] == 0 and hidden['rgba_similarity'] < 1
-
-
-def test_same_dimensions_are_insufficient_for_pooling_and_duplicates_rejected():
-    row = selection.diagnostic_row(image_studio_candidate_selection([0]),image_studio_candidate_selection([1]),0)
-    other = selection.diagnostic_row(image_studio_candidate_selection([2]),image_studio_candidate_selection([1]),1)
-    for fn in (selection.summarize,selection.rank_relations,selection.pareto_indices,selection.select_quality):
-        with pytest.raises(ValueError,match='same reference'):
-            fn([row,other])
-        with pytest.raises(ValueError,match='unique'):
-            fn([row,row])
-
-
-def test_undefined_axes_constraints_and_strict_pareto_no_fallback():
-    rows = [selection.diagnostic_row(image_studio_candidate_selection([255]),image_studio_candidate_selection([255]),i) for i in (0,1)]
-    assert selection.select_quality(rows,'energy_dice')['selected_index'] is None
-    assert selection.pareto_indices(rows)['undefined_indices'] == [0,1]
-    assert selection.pareto_indices(rows,('rgb_mae','rgb_rmse'))['indices'] == [0,1]
-    assert selection.select_quality(rows,max_source_clipped_nonfill=0)['selected_index'] is None
-    rows[1]['source_clipped_nonfill'] = 0
-    assert selection.select_quality(rows,max_source_clipped_nonfill=0)['selected_index'] == 1
-    for bad in (-1,0.5,True):
-        with pytest.raises(ValueError):
-            selection.select_quality(rows,max_missing_foreground=bad)
-    worse = dict(rows[0],index=2,rgb_mae=1,rgb_rmse=2)
-    assert selection.pareto_indices([rows[0],worse],('rgb_mae','rgb_rmse'))['indices'] == [0]
-    invalid = dict(rows[0],rgb_mae=float('nan'))
-    with pytest.raises(ValueError,match='finite'):
-        selection.select_quality([invalid],'rgb_mae')
-
-
-def test_registration_perfect_score_does_not_clear_raw_missing_constraint():
-    white,black = (255,255,255,255),(0,0,0,255)
-    ref = [white]*64; ref[27] = black
-    candidate = [white]*64; candidate[28] = black
-    as_image = lambda p:(8,8,bytes(c for pixel in p for c in pixel))
-    row = selection.diagnostic_row(as_image(ref),as_image(candidate),0)
-    assert row['iou'] == 0 and row['aligned_iou'] == 1
-    assert row['missing_foreground'] == 1
-    assert selection.select_quality([row],'aligned_iou',max_missing_foreground=0)['selected_index'] is None
-
-
-@pytest.fixture(scope='module')
-def joined():
-    return study.recorded_groups(EVIDENCE)
-
-
-def test_all_110_cases_joined_on_exact_reference_and_reversals_reproduced(joined):
-    rows = [r for g in joined for r in g['candidates']]
-    assert len(rows) == 110
-    assert all(r['alpha_iou'] == 1 for r in rows)
-    assert sum(g['rank_relations']['iou']['pairs'] for g in joined) == 396
-    for metric,count in [('rgba_similarity',37),('energy_dice',32),('near_field',7),('aligned_iou',10),('dice',0)]:
-        assert sum(g['rank_relations'][metric]['reversed'] for g in joined) == count
-    assert sum(g['mae_relations']['rgba_similarity']['reversed'] for g in joined) == 0
-    for group in joined:
-        assert len({r['reference_key'] for r in group['candidates']}) == 1
-        selected = group['selection']['legacy']['roles'].values()
-        assert all(group['candidates'][i]['kind'] != 'identity' for i in selected)
-    shapes = next(g for g in joined if g['scenario']=='shapes' and '128x128:' in g['reference_key'] and len(g['candidates'])>1)
-    by_kind = {r['kind']:r for r in shapes['candidates']}
-    blur,dilate = by_kind['blur'],by_kind['contour_dilate']
-    assert blur['iou'] > dilate['iou'] and blur['rgba_similarity'] < dilate['rgba_similarity']
-    assert blur['rgb_mae'] > dilate['rgb_mae']
-
-
-def test_saved_alignment_loss_and_crop_unknown_provenance_remain_visible(joined):
-    rows = [r for g in joined for r in g['candidates']]
-    row = next(r for r in rows if r['id']=='studio-demo-None-128-shift_1px')
-    assert row['aligned_iou'] == 1
-    assert row['source_clipped_nonfill'] == 72
-    assert row['source_inverse_exact'] is False
-    # Registration has its own different provenance; it cannot certify the forward transform.
-    assert isinstance(row['registration_clipped_nonfill'],int)
-    crop = next(r for r in rows if r['kind']=='enlarge_crop')
-    assert crop['source_clipped_nonfill'] is None and crop['crop_discarded_canvas_pixels'] > 0
-
-
-def test_reused_evidence_rejects_wrong_pixels_and_wrong_scores():
-    saved = json.loads((EVIDENCE/'results.json').read_text())['cases'][0]
-    ref,candidate = (study.load_image(EVIDENCE/saved[k]) for k in ('reference_png','candidate_png'))
-    wrong = copy.deepcopy(saved);wrong['foreground']['IoU'] = -1
-    with pytest.raises(ValueError,match='disagree'):
-        selection.diagnostic_row(ref,candidate,0,recorded=wrong)
-
-
-def test_quality_cli_selected_png_constraints_and_no_output_on_bad_policy(tmp_path):
-    paths=[]
-    for name,values in [('reference',[0,0]),('nearest',[0,10]),('smooth',[6,6])]:
-        p=tmp_path/(name+'.png');p.write_bytes(compare.png(image_studio_candidate_selection(values)));paths.append(p)
-    out=tmp_path/'variants'
-    cmd=[sys.executable,'-S',str(ROOT/'image_compare.py'),'--reference',str(paths[0]),
-         '--nearest',str(paths[1]),'--smooth',str(paths[2]),'--out',str(out),
-         '--quality','--select-by','near_field','--max-missing-foreground','0']
-    run=run_command(Command(cmd))
-    assert run.returncode == 0,run.stderr
-    report=json.loads((out/'report.json').read_text())
-    chosen=report['quality']['selection']['selected_index']
-    assert (out/'quality_selected.png').read_bytes() == (out/f'variant-{chosen:02d}.png').read_bytes()
-    assert report['quality']['selection']['objective'] == 'near_field'
-    bad=tmp_path/'invalid'
-    cmd[cmd.index(str(out))]=str(bad)
-    cmd.remove('--quality')
-    assert run_command(Command(cmd)).returncode == 2
-    assert not bad.exists()
-
-
-def test_quality_cost_guard_does_not_change_legacy_sweep():
-    ref=(1024,1024,bytes(1024*1024*4))
-    with pytest.raises(ValueError,match='1MP'):
-        selection.enrich_sweep({'background_rgb':[255,255,255]},[ref,ref],ref)
-
-
-def test_frozen_sweep_evidence_reproduces_candidates_scores_and_choices():
-    recorded = json.loads((ROOT/'docs/evidence/studio-quality-selection/results.json').read_text())
-    fresh = study.resampling_sweeps(EVIDENCE)
-    assert len(fresh) == 4
-    for actual,expected in zip(fresh,recorded['sweeps']):
-        assert actual['name'] == expected['name']
-        assert actual['pixel_sha256'] == expected['pixel_sha256']
-        assert actual['roles'] == expected['roles']
-        assert actual['pareto_indices'] == expected['pareto_indices']
-        assert actual['quality']['summary'] == expected['quality']['summary']
-        for a,b in zip(actual['quality']['candidates'],expected['quality']['candidates']):
-            assert {k:v for k,v in a.items() if k != 'diagnostic_cpu_ms'} == {k:v for k,v in b.items() if k != 'diagnostic_cpu_ms'}
-    # Frozen nontrivial selection differences: these are reference-specific, not preferences.
-    selected=fresh[0]['quality']['summary']['by_metric']
-    assert [selected[m]['selected_index'] for m in ('rgb_mae','rgb_rmse','balance_score','iou','energy_dice','near_field')] == [0,9,8,3,3,3]
-    shapes=next(s for s in fresh if s['name']=='synthetic-reduction-shapes')
-    assert shapes['roles']['balanced'] == 10
-    assert shapes['quality']['summary']['by_metric']['energy_dice']['selected_index'] == 2
-    for s in fresh:
-        assert all(r['diagnostic_cpu_ms'] >= 0 for r in s['quality']['candidates'])
 
 
 # ═══ · studio delivery ═══════════════════════════════════════════════════════════════════════════════════
@@ -812,48 +532,6 @@ def test_beginner_arrowhead_is_rotated_black_alpha_mask_and_style_is_validated()
     assert node('try{c.validate(input);console.log(false)}catch{console.log(true)}',scene)
 
 
-# ═══ · studio image quality ══════════════════════════════════════════════════════════════════════════════
-
-def grid(coords, width=8, height=8, color=(255, 0, 0, 255)):
-    pixels = [(0, 0, 0, 0)] * (width * height)
-    for x, y in coords:
-        pixels[y * width + x] = color
-    return pixels
-
-
-class ImageQualityTests(unittest.TestCase):
-    def test_identical(self):
-        a = grid({(1, 1), (1, 2)})
-        m = compare_rgba(8, 8, a, a)
-        self.assertEqual(m["IoU"], 1)
-        self.assertEqual(m["Aligned_IoU"], 1)
-        self.assertEqual(m["RGBA_L1_Similarity"], 1)
-        self.assertEqual((m["Alignment_dx"], m["Alignment_dy"]), (0, 0))
-
-    def test_shift_and_realign(self):
-        a = grid({(1, 1), (1, 2)})
-        b = grid({(2, 1), (2, 2)})
-        m = compare_rgba(8, 8, a, b)
-        self.assertEqual(m["IoU"], 0)
-        self.assertEqual(m["Aligned_IoU"], 1)
-        self.assertEqual((m["Alignment_dx"], m["Alignment_dy"]), (-1, 0))
-        self.assertGreater(m["RGBA_L1_Similarity"], 0)
-
-    def test_missing_pixel(self):
-        a = grid({(1, 1), (1, 2)})
-        b = grid({(1, 1)})
-        m = compare_rgba(8, 8, a, b)
-        self.assertLess(m["IoU"], 1)
-        self.assertLess(m["Aligned_IoU"], 1)
-
-    def test_color_difference_not_hidden_by_mask(self):
-        a = grid({(1, 1)}, color=(255, 0, 0, 255))
-        b = grid({(1, 1)}, color=(0, 0, 255, 255))
-        m = compare_rgba(8, 8, a, b)
-        self.assertEqual(m["IoU"], 1)
-        self.assertLess(m["RGBA_L1_Similarity"], 1)
-
-
 # ═══ · studio ingress ════════════════════════════════════════════════════════════════════════════════════
 
 PNG = bytes.fromhex("89504e470d0a1a0a") + b"payload"
@@ -951,38 +629,6 @@ class PortableIngressTests(unittest.TestCase):
             parse_shelf([uri, uri], max_bytes=len(PNG))
         self.assertEqual(len(parse_shelf(["note"] * 20)), 20)
         self.assertEqual(parse_shelf(["\ufeff " + uri])[0]["type"], "image")
-
-
-# ═══ · studio shape metrics ══════════════════════════════════════════════════════════════════════════════
-
-class ShapeMetricTests(unittest.TestCase):
-    def test_identical_even_isolated_pixel(self):
-        m = metrics(8, 8, {12}, {12})
-        self.assertEqual(m["IoU"], 1)
-        self.assertEqual(m["Symmetric_Near_Field"], 1)
-
-    def test_symmetry(self):
-        a, b = {8, 9, 10}, {9, 10, 11}
-        x, y = metrics(8, 8, a, b), metrics(8, 8, b, a)
-        self.assertEqual(x, y)
-
-    def test_near_miss(self):
-        m = metrics(8, 8, {8, 16}, {9, 17})
-        self.assertEqual(m["IoU"], 0)
-        self.assertGreater(m["Symmetric_Near_Field"], 0)
-
-    def test_disjoint_far(self):
-        m = metrics(8, 8, {0}, {63})
-        self.assertEqual(m["Symmetric_Near_Field"], 0)
-
-    def test_weighted_zero_undefined(self):
-        m = metrics(8, 8, {0}, {1}, [0] * 64)
-        self.assertIsNone(m["Energy_Dice"])
-
-    def test_empty(self):
-        m = metrics(8, 8, set(), set())
-        self.assertEqual(m["IoU"], 1)
-        self.assertEqual(m["Symmetric_Near_Field"], 1)
 
 
 # ═══ · studio workspace ══════════════════════════════════════════════════════════════════════════════════

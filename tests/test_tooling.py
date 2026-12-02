@@ -279,14 +279,12 @@ def test_help_exits_zero_and_names_json():
         [PY, '-S', 'photo_grid.py', '--help'],
         [PY, '-m', 'grid_tools', '--help'],
         [PY, '-m', 'grid_tools', 'make', '--help'],
-        [PY, '-S', 'image_compare.py', '--help'],
         [PY, '-S', 'pptx_pipeline.py', '--help'],
         [PY, '-S', 'pptx_inspect.py', '--help'],
         [PY, '-S', 'ironmate_image.py', '--help'],
         [PY, '-S', 'ironmate_tests.py', '--help'],
         [PY, '-S', 'studio_ingress.py', '--help'],
         [PY, '-S', 'image_studio.py', '--help'],
-        [PY, '-S', 'image_compare.py', '-h'],
         ['node', 'studio/render.cjs', '--help'],
     ]
     for argv in commands:

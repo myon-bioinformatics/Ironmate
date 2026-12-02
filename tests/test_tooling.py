@@ -173,19 +173,29 @@ def test_fixable_failures_exit_2_without_a_traceback():
         assert b'hint:' in completed.stderr or b'"hint"' in completed.stderr
 
 
-def test_test_catalog_lists_pytest_and_the_browser_lane():
+def test_test_catalog_lists_only_real_python_pytest_commands():
     listed = run([PY, '-S', 'ironmate.py', 'tests', 'list'])
     assert listed.returncode == 0, listed.stderr
     catalog = json.loads(listed.stdout)
     assert catalog['ok'] is True
+    assert set(catalog) == {'ok', 'python'}  # No phantom Node/browser runner.
     assert catalog['python']['pytest'][1:3] == ['-m', 'pytest']
     assert 'not heavy and not network' in catalog['python']['pytest']
-    assert catalog['python']['locked'][:4] == ['uv', 'run', '--locked', 'python']
-    assert [(entry['id'], entry['needs']) for entry in catalog['node']] == [('slides-browser', ['browser'])]
+    assert catalog['python']['locked'] == [
+        'uv', 'run', '--locked', 'python', '-m', 'pytest', '-q', '-m', 'not heavy and not network'
+    ]
+    for path in ('tests/test_browser_slides.py', 'tests/test_studio.py'):
+        assert (ROOT / path).is_file(), path
+    assert not (ROOT / 'tests/slides_browser.cjs').exists()
+    source = (ROOT / 'ironlib/ironmate_tests.py').read_text(encoding='utf-8')
+    assert 'slides_browser.cjs' not in source
     text = run([PY, '-S', 'ironmate.py', 'tests', 'list', '--text'])
-    assert text.returncode == 0 and b'pytest' in text.stdout
-    assert b'node tests/slides_browser.cjs  # needs browser' in text.stdout
-    retired = run([PY, '-S', 'ironmate.py', 'tests', 'run', 'slides-browser'])   # no fast Node test is left to run
+    assert text.returncode == 0, text.stderr
+    assert text.stdout.decode().splitlines() == [
+        ' '.join(catalog['python']['pytest']),
+        ' '.join(catalog['python']['locked']),
+    ]
+    retired = run([PY, '-S', 'ironmate.py', 'tests', 'run', 'slides-browser'])
     assert retired.returncode == 2 and b'Traceback' not in retired.stderr
 
 

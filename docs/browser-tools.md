@@ -35,7 +35,7 @@ python -S image_studio.py --build-site build/studio-site
 | Feature | Behavior on Pages | Boundary with the local version |
 | --- | --- | --- |
 | The editor (slides and pictures; Image Studio joined it) | Shapes, images, text, heatmaps, mosaics, dot art, undo, clipboard, PPTX/PNG/SVG/JSON/Base64 | Existing input, pixel and size limits are kept |
-| Pixel art | 5 shapes × 4 treatments × 5 sizes, 10 palette IDs, click-editing color indices, JSON import, nearest-neighbor scaling, palette change, one-step undo | Preset source sizes are 16/23/31/32/64. Output grid is 1–256 cells per side. Python's arbitrary-size procedural generation, photo color reduction, sparse scanning and probe downscaling are not ported |
+| Pixel art | 5 shapes × 4 treatments × 5 sizes, 10 palette IDs, click-editing color indices, JSON import, nearest-neighbor scaling, palette change, one-step undo | Preset source sizes are 16/23/31/32/64. Output grid is 1–256 cells per side. Python's arbitrary-size procedural generation, photo color reduction, the removed sparse arcade experiments are not included |
 | Pixel art export | PNG/SVG/JSON/Base64 at 1/2/8/16x | PNG deflates RGBA directly, keeping hidden RGB of transparent pixels and the color table. Compressed bytes are not guaranteed to match the Python version. PNG needs a browser with CompressionStream |
 | Songwriting | Ironmate expands named parts and computes the timed notes. Portfolio owns the editor, drafts, playback controls and listening panel | Open the music studio from the tools page |
 

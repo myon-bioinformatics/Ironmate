@@ -158,11 +158,6 @@ python -m grid_tools load c.png --to svg -o c.svg                               
 python -m grid_tools photo photo.jpg --size 32 --colors 8 --to base64 --data-uri    # JPEG/WebP need Pillow
 ```
 
-`g.sparse(artifact)` scans and swaps neighbors over active dots only,
-and `scanner.grid.rollback_all()` fully restores pixels and the occupancy mask.
-`--resize-method probes` (e.g. `--resize 16` with 32-cell input) is an experimental
-2× downscale using 4 kinds of probes. Downscaling is lossy, and the default stays the existing nearest neighbor.
-[Frame operations, reversibility scope and probe spec](docs/pixel-arcade-engine.md).
 
 `encode` adds an `ironmate` tEXt chunk (color table and dimensions) to the PNG by default, and `load`/`restore` return
 the original JSON as-is when it is present (`--no-meta` omits it; with `--no-meta` the PNG bytes are the same as `grid_output.to_png`).

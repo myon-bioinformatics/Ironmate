@@ -699,7 +699,7 @@ def test_mermaid_opaque_source_does_not_claim_editable_pptx():
 class VendorModuleIntegrationTest(unittest.TestCase):
     def test_vendor_ascii_artist_smoke(self):
         self.assertEqual(ascii_artist.generate_square(2), "**\n**")
-        self.assertTrue(hasattr(ascii_artist, "to_web_ui_v1_html"))
+        self.assertTrue(callable(ascii_artist.render_diagram))
 
     def test_vendor_markdown_smoke(self):
         self.assertTrue(hasattr(markdown, "markdown_to_web_ui_v1"))
@@ -716,8 +716,9 @@ class VendorModuleIntegrationTest(unittest.TestCase):
             "body",
             title="<unsafe>",
         )
-        ascii_html = ascii_artist.to_web_ui_v1_html(
-            "<unsafe> & text",
+        ascii_art = ascii_artist.generate_box("<unsafe> & text", style="ascii")
+        ascii_html = markdown.markdown_to_web_ui_v1(
+            markdown.code_block(ascii_art, "text"),
             title="<ascii>",
         )
         self.assertIn("&lt;unsafe&gt;", markdown_html)

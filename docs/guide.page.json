@@ -185,7 +185,7 @@
                 {
                   "type": "card",
                   "title": "画像の比較・一覧・アニメーション",
-                  "text": "ブラウザ別証跡の比較（browser_matrix）は BrowserTestKit へ、画像ダイジェスト（image_digest）と拡大・縮小 GIF（png_zoom_gif）は PySaiyanWeBoo へ移管済みです。",
+                  "text": "ブラウザ別証跡の比較は BrowserTestKit の CLI を使います。画像ダイジェストと静止 PNG の拡大・縮小 GIF は PySaiyanWeBoo の Python API を使います。リンク先の例から実行できます。",
                   "blocks": [
                     {
                       "type": "links",

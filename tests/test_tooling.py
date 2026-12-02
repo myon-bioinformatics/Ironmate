@@ -433,8 +433,9 @@ def test_test_catalog_lists_pytest_and_runs_ingress():
     assert b'node --test tests/studio_ingress.test.cjs' in text.stdout
     ran = run([PY, '-S', 'ironmate_tests.py', 'run', 'studio-ingress'], timeout=60)
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    blocked = run([PY, '-S', 'ironmate_tests.py', 'run', 'image-digest'])
-    assert blocked.returncode == 2 and b'DIGEST_PNG' in blocked.stderr
+    assert all(entry['id'] != 'image-digest' for entry in catalog['node'])
+    blocked = run([PY, '-S', 'ironmate_tests.py', 'run', 'flow-export-browser'])
+    assert blocked.returncode == 2 and b'flow-export-browser needs browser' in blocked.stderr
     unknown = run([PY, '-S', 'ironmate_tests.py', 'run', 'no-such-id'])
     assert unknown.returncode == 2 and b'unknown test id' in unknown.stderr
 

@@ -1,20 +1,17 @@
 """Local image composition studio and exact cell-average mosaic helpers (stdlib).
 
-    python -S image_studio.py
     python -S image_studio.py --heatmap matrix.json -o scene.json
     python -S image_studio.py --render scene.json --format svg --scale 4 -o image.svg
-    python -S image_studio.py --build-site build/site
 
-The server serves only fixed public UI assets on loopback; it never accepts uploads
-or writes files. Browser exports are explicit downloads. Existing grid tools own
-PNG encoding; numeric source data is kept separate from its display colors.
+Only headless scene transformations remain here; the editor is published elsewhere.
+Existing grid tools own PNG encoding; numeric source data is separate from display colors.
 The web editor runs without Python. Scene CLI rendering uses Node.js; PNG/Base64
 also use installed Chrome through Node 26 built-in WebSocket (no runtime npm package).
 """
 from __future__ import annotations
 
 import argparse, base64, json, math, os, shutil, struct, subprocess, sys, tempfile
-from functools import lru_cache; from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer; from pathlib import Path
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SCHEMA = 'ironmate-image-studio/1'
@@ -53,40 +50,6 @@ def mosaic(artifact, cell=8, levels=256):
             for j in range(y, min(y+cell, height)):
                 pixels[j][x:min(x+cell, width)] = [index[color]] * min(cell, width-x)
     return {'schema': 'ironmate-pixel-grid/1', 'width': width, 'height': height, 'colors': palette, 'pixels': pixels}
-
-
-def public_assets():
-    """Explicit publication allowlist; no user scenes, globbing, or local images."""
-    workbench_pages = load_vendored("ironmate_pswb", "vendor/pysaiyanweboo.py").workbench_pages
-    from scripts.pages_catalog import preset_catalog
-    names = ('brand/mono.svg', 'brand/dark-green.svg',
-             'brand/famicom.svg', 'brand/gameboy.svg', 'brand/pixel-3d.svg',
-             'brand/manifest.webmanifest', 'brand/apple-touch-icon.png', 'brand/app-192.png',
-             'brand/app-512.png', 'brand/app-maskable-512.png',
-             'brand/icon.svg', 'brand/heatmap.svg', 'brand/hero.svg', 'brand/favicon.ico', 'brand/favicon-16.png',
-             'brand/favicon-32.png', 'brand/favicon-48.png', 'brand/icon-192.png')
-    assets = {name: (ROOT / 'studio' / name).read_bytes() for name in names}
-    shell = json.loads((ROOT / "ironlib/slide_shell.json").read_text(encoding="utf-8"))
-    assets.update(workbench_pages(shell, preset_catalog()))
-    assets["model.js"] = (ROOT / "ironlib/studio_model.cjs").read_bytes()
-    for name in ("studio.js", "style.css", "tools/async-task.js"):
-        assets[name] = (ROOT / "vendor/workbench" / Path(name).name).read_bytes()
-    return assets
-
-
-def build_site(directory):
-    """Publish the allowlisted browser assets and generated procedural presets."""
-    directory = Path(directory)
-    payloads = public_assets()
-    if directory.is_symlink() or (directory.exists() and (not directory.is_dir() or any(directory.iterdir()))):
-        raise FileExistsError('site output must be a new or empty directory')
-    directory.mkdir(parents=True, exist_ok=True)
-    from ironlib.grid_output import write_output
-    for name, payload in payloads.items():
-        (directory / name).parent.mkdir(parents=True, exist_ok=True)
-        write_output(str(directory / name), payload)
-    write_output(str(directory / '.nojekyll'), b'')
-    return directory
 
 
 def _node_scene(scene, mode='svg', scale=1):
@@ -195,42 +158,11 @@ def raster_svg(svg, *, chrome=None):
 
 
 
-@lru_cache(maxsize=1)
-def cached_public_assets():
-    return public_assets()
-
-
-class StudioHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        assets = cached_public_assets()
-        route = self.path.split('?', 1)[0]
-        filename = {'/': 'index.html', '/tools/': 'tools/index.html'}.get(route, route.lstrip('/'))
-        if filename not in assets:
-            self.send_error(404)
-            return
-        mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-                '.svg': 'image/svg+xml', '.png': 'image/png', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json'}[Path(filename).suffix]
-        payload = assets[filename]
-        self.send_response(200)
-        self.send_header('Content-Type', mime + ('; charset=utf-8' if Path(filename).suffix in ('.html', '.js', '.css', '.svg') else ''))
-        self.send_header('Content-Length', str(len(payload)))
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'")
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def log_message(self, fmt, *args):
-        pass
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('--port', type=int, default=8765,help="port of the local studio on 127.0.0.1 (default: %(default)s)")
-    mode = p.add_mutually_exclusive_group()
+    mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--heatmap', type=Path,help="heatmap JSON -> scene JSON (needs -o)")
     mode.add_argument('--render', type=Path, help='scene JSON -> SVG/PNG/Base64')
-    mode.add_argument('--build-site', type=Path, help='write standalone GitHub Pages assets')
     p.add_argument('--format', choices=('svg', 'png', 'base64'), default='svg',help="--render output format (default: %(default)s)")
     p.add_argument('--scale', type=float, default=1,help="--render scale (default: %(default)s)")
     p.add_argument('--chrome', help='installed Chrome/Chromium executable')
@@ -248,15 +180,6 @@ def main(argv=None):
 
 
 def _run_studio(p, args):
-    if args.build_site:
-        site = build_site(args.build_site)
-        files = sorted(path for path in site.rglob('*') if path.is_file())
-        for path in files:
-            if path.suffix == '.html':
-                print(f'{path.relative_to(site)}: {path.stat().st_size:,} bytes', file=sys.stderr)
-        print(f'Public site (uncompressed): {sum(p.stat().st_size for p in files):,} bytes', file=sys.stderr)
-        print(site)
-        return 0
     if args.render:
         data = render_scene(json.loads(args.render.read_text(encoding='utf-8')), args.format, args.scale, args.chrome, args.data_uri)
         if args.output:
@@ -271,15 +194,7 @@ def _run_studio(p, args):
         from ironlib.grid_output import write_output
         write_output(str(args.output), json.dumps(heatmap_scene(json.loads(args.heatmap.read_text(encoding='utf-8'))), ensure_ascii=False, allow_nan=False).encode(), args.force)
         return 0
-    if not 0 <= args.port <= 65535:
-        p.error('port must be 0..65535')
-    with ThreadingHTTPServer(('127.0.0.1', args.port), StudioHandler) as server:
-        print(f'Ironmate Studio: http://127.0.0.1:{server.server_port}', flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-    return 0
+    p.error('choose --heatmap or --render')
 
 
 if __name__ == '__main__':

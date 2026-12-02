@@ -246,6 +246,16 @@
         "enrollment": "skipped",
         "reason": "explicit_consumer_only"
       }
+    },
+    {
+      "repository": "myon-bioinformatics/myon-bioinformatics",
+      "commit": "d932ed5116834fa2c48389aa9ab56d054309df2f",
+      "reason": "Parent-owned nano_apt replaces the Ironmate-only apt setup. Lock source blob and SHA-256; no compatibility helper.",
+      "source": "tools/nano_apt.py",
+      "default_enrollment": {
+        "enrollment": "skipped",
+        "reason": "explicit_consumer_only"
+      }
     }
   ]
 }

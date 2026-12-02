@@ -2,7 +2,7 @@
   "schema": "pswb-page/1",
   "title": "🔰 Ironmate 利用ガイド",
   "theme": "modern",
-  "description": "文書・画像の中身と属性の変換・置き換えを Python で確かめるリポジトリ。ブラウザで使う道具はポートフォリオの 🧭 Tools & Demos で動きます。",
+  "description": "PPTX・OOXML・Excel ファイルの変換と検証。Web UI は PSWB・Portfolio、ブランドは CaChereCyCle が管理。",
   "icon": "./icon.png",
   "favicon": "./favicon.png",
   "blocks": [
@@ -59,157 +59,6 @@
             },
             {
               "type": "section",
-              "title": "ブラウザ向け",
-              "blocks": [
-                {
-                  "type": "card",
-                  "title": "Image Studio",
-                  "text": "ドット絵を作成し、画像・図形・文字・ヒートマップを重ね、モザイクや色階調を調整。PNG・SVG・Base64に書き出し、シーンや作業履歴を JSON で保存・再読込する。",
-                  "blocks": [
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "開く",
-                          "href": "https://myon-bioinformatics.github.io/tools/#image-studio"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/image-studio.md"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "title": "🎵 音楽スタジオ",
-                  "text": "パート別のコードを曲順に展開して作曲。PortfolioではキーとBPMを選んで試聴できます。",
-                  "blocks": [
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "開く",
-                          "href": "https://myon-bioinformatics.github.io/tools/#listen"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/browser-tools.md"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "title": "Slide Studio",
-                  "text": "複数スライドを編集し、デッキ JSON と PPTX を出力。スマホでも PC でも同じ 1 つの画面（スライドは上に固定、道具は絵文字）。",
-                  "blocks": [
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "開く",
-                          "href": "https://myon-bioinformatics.github.io/tools/#slide-studio"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/slide-studio.md"
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "type": "section",
-              "title": "画像の作成・変換",
-              "blocks": [
-                {
-                  "type": "card",
-                  "title": "グリッドのCLIとPython API",
-                  "text": "grid_tools の make／photo／load はドット絵の作成・写真変換・再読込。estimate／fit はBase64の容量を見積もり、上限に合わせて出力する。PNG／SVG／JSON／Base64を扱う。PNGの基本操作は標準ライブラリ、JPEG/WebP入力にはPillowが必要。",
-                  "blocks": [
-                    {
-                      "type": "output",
-                      "text": "python -S -m grid_tools --help"
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "使い方・API例",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/README.md#estimating-reduction-ratio-and-output-size-estimate"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "title": "用途別の入口",
-                  "text": "pixel_grid.py はドット絵生成、photo_grid.py は写真のドット化。ironmate_image は PNG／Base64 の読込、変換、縮小をCLIとPythonから扱う。",
-                  "blocks": [
-                    {
-                      "type": "output",
-                      "text": "python -S ironmate_image.py --help"
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/pixel-grid-prototype.md"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "title": "画像の比較・一覧・アニメーション",
-                  "text": "ブラウザ別証跡の比較は BrowserTestKit の CLI を使います。画像ダイジェストと静止 PNG の拡大・縮小 GIF は PySaiyanWeBoo の Python API を使います。リンク先の例から実行できます。",
-                  "blocks": [
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "画像ダイジェスト",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/image-digest.md"
-                        },
-                        {
-                          "label": "ブラウザ比較",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/browser-matrix.md"
-                        },
-                        {
-                          "label": "PNG→GIF",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/png-zoom-gif.md"
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "type": "section",
               "title": "スライド・フロー・配信",
               "blocks": [
                 {
@@ -249,99 +98,6 @@
                       ]
                     }
                   ]
-                },
-                {
-                  "type": "card",
-                  "title": "フロー図の変換",
-                  "text": "flow_export.py は共通JSONのフローをMermaidへ変換。SVGの描画にはMermaid CLI、PNGとそのBase64出力にはさらにNode.js 26以上とChrome系ブラウザが必要。",
-                  "blocks": [
-                    {
-                      "type": "output",
-                      "text": "python -S flow_export.py --help"
-                    },
-                    {
-                      "type": "links",
-                      "items": [
-                        {
-                          "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/flow-export.md"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "title": "📦 静的サイトを組む",
-                  "text": "道具一式を相対パスのフォルダに書き出します（ポートフォリオはこれを公開時に呼びます）。",
-                  "blocks": [
-                    {
-                      "type": "output",
-                      "text": "python -S image_studio.py --build-site DIR"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "label": "🔬 検証ガイド",
-          "blocks": [
-            {
-              "type": "runbook",
-              "id": "verify",
-              "books": [
-                {
-                  "label": "⚡ そのまま",
-                  "intro": "📋 コピーして手元で試し、結果を記録できます。🤖 の手順は、Pages の公開で実際に動かした結果も載ります。",
-                  "runbook": {
-                    "key": "ironmate/verify",
-                    "steps": [
-                      {
-                        "id": "grid",
-                        "title": "🟦 ドット絵の道具",
-                        "command": "python3 -S -m grid_tools --help",
-                        "run": true
-                      },
-                      {
-                        "id": "image",
-                        "title": "🖼️ 画像の道具",
-                        "command": "python3 -S ironmate_image.py --help",
-                        "run": true
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "label": "🎞 GIF デモ",
-          "blocks": [
-            {
-              "type": "card",
-              "title": "🖥 Image Studio・🧰 道具・🎞 Slide Studio",
-              "text": "Chromium の PC 幅とスマホ幅で、3つの道具を順に開いて操作します。",
-              "blocks": [
-                {
-                  "type": "image",
-                  "src": "./demos/browser.gif",
-                  "alt": "Image Studio, pixel tools and Slide Studio at desktop and mobile widths in Chromium"
-                }
-              ]
-            },
-            {
-              "type": "card",
-              "title": "📱 スマホでスライド",
-              "text": "テキストを足して直し、⬅️ ➡️ でページをめくり、🗂️ で全ページの一覧から選びます。",
-              "blocks": [
-                {
-                  "type": "image",
-                  "src": "./demos/phone-slides.gif",
-                  "alt": "Phone slides: adding and editing a text box, turning pages and switching the page controls",
-                  "width": 240
                 }
               ]
             }
@@ -383,17 +139,6 @@
                           "href": "https://myon-bioinformatics.github.io/tools/#slide-studio"
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "type": "card",
-                  "title": "Pythonでドット絵を作る",
-                  "text": "リポジトリのルートで実行。丸いドット絵をまず PNG 出力し、次にグリッド JSON に読み戻す。標準ライブラリだけで動く。",
-                  "blocks": [
-                    {
-                      "type": "output",
-                      "text": "python -S -m grid_tools make circle --palette C02 --size 32 --scale 4 --to png -o circle.png\npython -S -m grid_tools load circle.png --to json -o circle.json"
                     }
                   ]
                 }

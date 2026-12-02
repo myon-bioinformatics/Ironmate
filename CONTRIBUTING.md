@@ -59,7 +59,6 @@ Examples:
 ```
 ascii_artist.py
 markdown.py
-pixel_grid.py
 vendor/gh_identity.py
 vendor_integrity.py
 ```

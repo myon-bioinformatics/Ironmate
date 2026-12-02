@@ -68,7 +68,3 @@ jobs:
           node --test
           tests/py_launch.test.cjs
           tests/studio_ingress.test.cjs
-      - name: Run workspace history contracts
-        run: >-
-          uv run --locked --only-group stdlib-test
-          python -m pytest -q tests/test_studio.py -k workspace_history_contract_in_node

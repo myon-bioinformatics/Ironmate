@@ -34,10 +34,7 @@ NODE = (
     {'id': 'py-launch', 'argv': ['node', '--test', 'tests/py_launch.test.cjs'], 'needs': []},
     {'id': 'studio-ingress', 'argv': ['node', '--test', 'tests/studio_ingress.test.cjs'], 'needs': []},
     {'id': 'flow-export-browser', 'argv': ['node', 'tests/flow_export_browser.cjs'], 'needs': ['browser']},
-    {'id': 'pages-browser', 'argv': ['node', 'tests/pages_browser.cjs'], 'needs': ['browser']},
     {'id': 'slides-browser', 'argv': ['node', 'tests/slides_browser.cjs'], 'needs': ['browser']},
-    {'id': 'studio-quality-browser', 'argv': ['node', 'tests/studio_quality_browser.cjs'], 'needs': ['browser']},
-    {'id': 'studio-tradeoff-browser', 'argv': ['node', 'tests/studio_tradeoff_browser.cjs'], 'needs': ['browser']},
 )
 
 

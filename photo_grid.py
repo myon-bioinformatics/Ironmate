@@ -12,7 +12,7 @@ import importlib.util
 from pathlib import Path
 import argparse, base64, binascii, json, re, struct, sys, zlib
 
-from pixel_grid import PALETTES, SIZES
+SIZES = (8, 16, 32, 64, 128)  # accepted dimensions for lossless/quantized image import
 
 
 def load_vendored(name, relpath):
@@ -354,20 +354,18 @@ def decode_image(data, max_pixels=MAX_PIXELS):
     raise ImageDecodeError('unrecognized image format (PNG with stdlib; JPEG/WebP with Pillow)')
 
 
-def convert(text, size=16, fit='crop', colors=8, palette=None, decoder=decode_image,
+def convert(text, size=16, fit='crop', colors=8, decoder=decode_image,
             max_bytes=MAX_BYTES, max_pixels=MAX_PIXELS):
     """Base64 text (or raw PNG bytes) -> ``ironmate-pixel-grid/1`` artifact. Index 0 is always transparent.
 
-    ``palette`` names a fixed pixel_grid palette; otherwise ``colors`` (1-16) opaque colors
-    are chosen by deterministic median cut (unused colors dropped). Cells with averaged alpha < 128 become index 0.
+    ``colors`` (1-16) opaque colors are chosen by deterministic median cut.
+    Cells with averaged alpha < 128 become index 0.
     """
     if type(size) is not int or size not in SIZES:
         raise ValueError('size must be 8, 16, 32, 64 or 128')
     if fit not in FITS:
         raise ValueError('fit must be crop or contain')
-    if palette is not None and palette not in PALETTES:
-        raise ValueError('unknown palette')
-    if palette is None and (type(colors) is not int or not 1 <= colors <= 16):
+    if type(colors) is not int or not 1 <= colors <= 16:
         raise ValueError('colors must be an integer from 1 to 16')
     if isinstance(text, str) and text.lstrip('\ufeff \t\r\n').startswith('<'):
         text = text.encode('utf-8')  # markup such as SVG, not Base64
@@ -380,23 +378,20 @@ def convert(text, size=16, fit='crop', colors=8, palette=None, decoder=decode_im
     width, height, rows = decoder(data, max_pixels)
     canvas = _downscale(width, height, rows, size, fit)
     opaque = [cell[:3] for row in canvas for cell in row if cell and cell[3] >= 128]
-    if palette:
-        rgb = [_hex_rgb(value) for value in PALETTES[palette][1:]]
-    else:
-        counts = {}
-        for value in opaque:
-            counts[value] = counts.get(value, 0) + 1
-        rgb = _median_cut(list(counts.items()), colors) if counts else []
+    counts = {}
+    for value in opaque:
+        counts[value] = counts.get(value, 0) + 1
+    rgb = _median_cut(list(counts.items()), colors) if counts else []
     pixels = [[0 if not cell or cell[3] < 128 else 1 + _nearest(cell[:3], rgb) for cell in row]
               for row in canvas]
-    if not palette:  # drop median-cut colors no cell maps to, so the palette is canonical
+    if True:  # drop unused median-cut colors
         used = sorted({v for row in pixels for v in row} - {0})
         remap = {old: new for new, old in enumerate(used, 1)}
         pixels = [[remap.get(v, 0) for v in row] for row in pixels]
         rgb = [rgb[old - 1] for old in used]
     table = ['#00000000'] + ['#%02X%02X%02XFF' % value for value in rgb]
     return {'schema': 'ironmate-pixel-grid/1', 'source': {'width': width, 'height': height},
-            'fit': fit, 'palette': palette, 'quantize': 'fixed' if palette else 'median_cut',
+            'fit': fit, 'quantize': 'median_cut',
             'width': size, 'height': size, 'colors': table, 'pixels': pixels,
             'resampling': 'area_average'}
 
@@ -407,7 +402,6 @@ def main(argv=None):
     p.add_argument('--size', type=int, choices=SIZES, default=16,help="grid width in cells (default: %(default)s)")
     p.add_argument('--fit', choices=FITS, default='crop',help="crop to a square, or contain the whole image (default: %(default)s)")
     p.add_argument('--colors', type=int, default=8, help='median-cut colors, 1-16 (default 8)')
-    p.add_argument('--palette', choices=PALETTES, help='use a fixed pixel_grid palette instead')
     p.add_argument('--format', choices=('json', 'svg', 'png', 'base64'), default=None,
                    help='json (default), svg, png, or base64')
     p.add_argument('--json', action='store_true', help='write JSON (the default; rejects a different --format)')
@@ -427,7 +421,7 @@ def main(argv=None):
         else:
             with open(args.input, 'rb') as handle:
                 text = handle.read(MAX_BYTES * 2)
-        artifact = convert(text, args.size, args.fit, args.colors, args.palette)
+        artifact = convert(text, args.size, args.fit, args.colors)
         if args.format == 'base64':
             from ironlib.grid_output import to_base64
             result = (to_base64(artifact, args.scale or 1, args.data_uri) + '\n').encode('ascii')

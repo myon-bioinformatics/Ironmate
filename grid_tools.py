@@ -1,6 +1,6 @@
 """One-call API/CLI for dot art <-> Base64 <-> PNG/SVG/JSON (stdlib; Pillow/numpy optional). Python 3.11+.
 
-    python -c "import grid_tools as g; print(g.encode(g.make('cloud', 'C01', 'shadow', 16)))"
+    python -m grid_tools photo input.png --size 16 --to png -o output.png
     python -m grid_tools load 'data:image/png;base64,...' --to json
 
 No import-time I/O; optional backends are imported only when used.
@@ -11,7 +11,6 @@ from pathlib import Path
 import argparse, json, math, os, re, struct, sys, zlib
 
 import photo_grid
-import pixel_grid
 
 
 def load_vendored(name, relpath):
@@ -23,8 +22,7 @@ def load_vendored(name, relpath):
         spec.loader.exec_module(module)
     return sys.modules[name]
 
-__all__ = ['FORMATS', 'make', 'photo', 'encode', 'restore', 'resize',
-           'recolor', 'cells', 'canonical', 'main']
+__all__ = ['FORMATS', 'photo', 'encode', 'restore', 'resize', 'cells', 'canonical', 'main']
 FORMATS = ('json', 'svg', 'png', 'base64')
 _CLEAR = '#00000000'
 _HEX = re.compile(r'#[0-9A-Fa-f]{8}')
@@ -144,14 +142,9 @@ def cells(artifact):
     return [[colors[v].upper() for v in row] for row in artifact['pixels']]
 
 
-def make(mask='cloud', palette='C01', effect='normal', size=16):
-    """Procedural dot art (pixel_grid.render)."""
-    return pixel_grid.render(mask, palette, effect, size)
-
-
-def photo(source, size=32, fit='crop', colors=8, palette=None):
-    """Photo (PNG; JPEG/WebP with Pillow; file bytes, Base64 or data URI) -> grid. Lossy by design."""
-    return photo_grid.convert(source, size, fit, colors, palette)
+def photo(source, size=32, fit='crop', colors=8):
+    """Quantize a supplied image; procedural pixel drawing and fixed palettes were removed."""
+    return photo_grid.convert(source, size, fit, colors)
 
 
 def encode(artifact, fmt='base64', scale=1, data_uri=False, meta=True, *, indexed=False, merge=True):
@@ -251,16 +244,6 @@ def resize(artifact, width, height=None, backend='auto'):
     return dict(artifact, width=width, height=height, pixels=pixels)
 
 
-def recolor(artifact, palette):
-    """Swap the RGBA table for a pixel_grid color ID (indices unchanged; reversible)."""
-    if palette not in pixel_grid.PALETTES:
-        raise ValueError('unknown color ID')
-    colors = list(pixel_grid.PALETTES[palette])
-    if any(v >= len(colors) for row in artifact['pixels'] for v in row):
-        raise ValueError(f'grid uses color indices beyond the {len(colors)} roles of {palette}')
-    return dict(artifact, palette=palette, colors=colors)
-
-
 def _read(arg):
     if arg == '-':
         return sys.stdin.buffer.read(photo_grid.MAX_BYTES * 2)
@@ -276,17 +259,11 @@ def main(argv=None):
                            help='write JSON (make/photo/load) and, on a fixable failure, one JSON object on stderr')
     p = argparse.ArgumentParser(prog='python -m grid_tools', description=__doc__.splitlines()[0], parents=[json_flag])
     sub = p.add_subparsers(dest='command', required=True)
-    mk = sub.add_parser('make', help='procedural dot art', parents=[json_flag])
-    mk.add_argument('mask', choices=pixel_grid.MASKS,help="procedural shape")
-    mk.add_argument('--palette', default='C01',help="color ID (default: %(default)s)")
-    mk.add_argument('--effect', default='normal', choices=pixel_grid.EFFECTS,help="shading (default: %(default)s)")
-    mk.add_argument('--size', type=int, default=16,help="canvas size in cells (default: %(default)s)")
     ph = sub.add_parser('photo', help='photo -> grid (lossy)', parents=[json_flag])
     ph.add_argument('input',help="image file, Base64 or data URI")
     ph.add_argument('--size', type=int, default=32,help="grid width in cells: 8, 16, 32, 64 or 128 (default: %(default)s)")
     ph.add_argument('--fit', default='crop', choices=photo_grid.FITS,help="crop to a square, or contain the whole image (default: %(default)s)")
     ph.add_argument('--colors', type=int, default=8,help="median-cut colors, 1-16 (default: %(default)s)")
-    ph.add_argument('--palette',help="use a fixed pixel_grid palette instead of --colors")
     ld = sub.add_parser('load', help='dot-art PNG/SVG/JSON/Base64 -> grid', parents=[json_flag])
     ld.add_argument('input',help="dot-art PNG/SVG/JSON file, Base64 or data URI")
     ld.add_argument('--size', type=int, help='original grid width (skips scale detection)')
@@ -311,7 +288,7 @@ def main(argv=None):
     ft.add_argument('--to', '--format', dest='to', choices=('base64', 'png'), default='base64',help="output as Base64 text or PNG bytes (default: %(default)s)")
     ft.add_argument('-o', '--output',help="output file (default: stdout)")
     ft.add_argument('--force', action='store_true',help="replace an existing -o file")
-    for cmd in (mk, ph, ld):
+    for cmd in (ph, ld):
         cmd.add_argument('--to', '--format', dest='to', choices=FORMATS, default=None,
                          help='base64 (make default), json (photo/load default), svg, or png')
         cmd.add_argument('--scale', type=int, default=1, help='output pixels per cell (svg default 8)')
@@ -320,7 +297,6 @@ def main(argv=None):
         cmd.add_argument('--indexed', action='store_true', help='lossless palette PNG (png/base64); 1-256 colors')
         cmd.add_argument('--no-merge', action='store_true', help='svg: one rect per cell')
         cmd.add_argument('--resize', type=int, help='resize to this width (nearest-neighbour by default)')
-        cmd.add_argument('--recolor', help='swap palette to this color ID')
         cmd.add_argument('-o', '--output',help="output file (default: stdout)")
         cmd.add_argument('--force', action='store_true', help='replace an existing -o file')
     args = p.parse_args(argv)
@@ -336,12 +312,12 @@ def main(argv=None):
             print(f'hint: {hint}', file=sys.stderr)
         return 2
 
-    if args.command in ('make', 'photo', 'load'):
+    if args.command in ('photo', 'load'):
         if json_mode and args.to not in (None, 'json'):
             print('grid_tools: --json cannot be combined with a different --to/--format', file=sys.stderr)
             print('hint: pass only --json, or only --to json', file=sys.stderr)
             return 2
-        args.to = 'json' if json_mode else (args.to or ('base64' if args.command == 'make' else 'json'))
+        args.to = 'json' if json_mode else (args.to or 'json')
     if args.command == 'estimate':
         from ironlib.size_estimate import estimate
         try:
@@ -374,16 +350,12 @@ def main(argv=None):
             sys.stdout.flush()
         return 0
     try:
-        if args.command == 'make':
-            art = make(args.mask, args.palette, args.effect, args.size)
-        elif args.command == 'photo':
-            art = photo(_read(args.input), args.size, args.fit, args.colors, args.palette)
+        if args.command == 'photo':
+            art = photo(_read(args.input), args.size, args.fit, args.colors)
         else:
             art = restore(_read(args.input), args.size)
         if args.resize is not None:
             art = resize(art, args.resize)
-        if args.recolor:
-            art = recolor(art, args.recolor)
         result = encode(art, args.to, args.scale, args.data_uri, not args.no_meta, indexed=args.indexed,
                         merge=not args.no_merge)
     except (OSError, ValueError, KeyError) as exc:

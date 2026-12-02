@@ -18,7 +18,7 @@ Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX con
 
 ## Reproducibility and tests
 
-The parent repository owns the apt setup (`vendor/nano_apt.py`) and the vendor-lock audit. CI retains Python 3.15 with Python 3.12 differential checks and tests the genuine PPTX/UNO/Mermaid paths.
+[CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle) owns the apt setup (`ci/nano_apt.py`, locked here as `vendor/nano_apt.py`); the parent repository owns only cross-repository vendor-lock auditing. CI retains Python 3.15 with Python 3.12 differential checks and tests the genuine PPTX/UNO/Mermaid paths.
 
 ```sh
 uv run --locked python -m pytest -q -m "not heavy and not network"

@@ -248,10 +248,10 @@
       }
     },
     {
-      "repository": "myon-bioinformatics/myon-bioinformatics",
-      "commit": "d932ed5116834fa2c48389aa9ab56d054309df2f",
-      "reason": "Parent-owned nano_apt replaces the Ironmate-only apt setup. Lock source blob and SHA-256; no compatibility helper.",
-      "source": "tools/nano_apt.py",
+      "repository": "myon-bioinformatics/CaChereCyCle",
+      "commit": "4f2d0cad89433b4d3add72dbe122b546f6ed78f0",
+      "reason": "CCCC owns the canonical Linux apt installer and its offline tests under ci/nano_apt.py; Ironmate locks the exact source and LICENSE. The parent owns only fleet vendor governance.",
+      "source": "ci/nano_apt.py",
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "explicit_consumer_only"

@@ -1,6 +1,6 @@
 # Ironmate
 
-![Ironmate — pixel logo with the apostrophe in I’m replaced by 🔰](https://myon-bioinformatics.github.io/Ironmate/readme.png)
+![Ironmate — pixel logo with the apostrophe in I’m replaced by 🔰](https://myon-bioinformatics.github.io/Ironmate/icon.png)
 
 The logo is **I’m with a 🔰 apostrophe**. The 6 variants are used by purpose; for now the favicon uses dark green, the README the Famicom style, the web UI the heatmap palette and the home-screen icon Pixel 3D, provisionally. The final version is undecided. Each variant can be saved from the [6-variant gallery](https://myon-bioinformatics.github.io/tools/#brand). [Design and regeneration](docs/brand.md).
 
@@ -31,7 +31,7 @@ not a guarantee of faithfully reproducing edited PPTX in HTML.
 
 `python -S image_studio.py` opens the local editor (one page for slides and pictures; Image Studio joined it, ONE-EDITOR #301). Layer text, shapes, emoji, clocks and pictures, draw dot art, set a page's size and background, change heatmap color steps and mosaic granularity, and output PPTX, PNG, SVG, Base64 and re-editable JSON. CLI rendering of a scene is also supported.
 
-[Open Image Studio in the browser](https://myon-bioinformatics.github.io/tools/#image-studio) / [Open the pixel art and image list](https://myon-bioinformatics.github.io/tools/#browser-tools) / [Docker startup and Pages version scope](docs/browser-tools.md)
+[Open Image Studio in the browser](https://myon-bioinformatics.github.io/tools/#image-studio) / [Docker startup and Pages version scope](docs/browser-tools.md)
 
 [Usage and verification scope](docs/image-studio.md) / [Real-browser screens and verification evidence](docs/evidence/image-studio/report.md).
 
@@ -158,11 +158,6 @@ python -m grid_tools load c.png --to svg -o c.svg                               
 python -m grid_tools photo photo.jpg --size 32 --colors 8 --to base64 --data-uri    # JPEG/WebP need Pillow
 ```
 
-`g.sparse(artifact)` scans and swaps neighbors over active dots only,
-and `scanner.grid.rollback_all()` fully restores pixels and the occupancy mask.
-`--resize-method probes` (e.g. `--resize 16` with 32-cell input) is an experimental
-2× downscale using 4 kinds of probes. Downscaling is lossy, and the default stays the existing nearest neighbor.
-[Frame operations, reversibility scope and probe spec](docs/pixel-arcade-engine.md).
 
 `encode` adds an `ironmate` tEXt chunk (color table and dimensions) to the PNG by default, and `load`/`restore` return
 the original JSON as-is when it is present (`--no-meta` omits it; with `--no-meta` the PNG bytes are the same as `grid_output.to_png`).
@@ -292,7 +287,7 @@ To turn CSV into xlsx, use the [Excel workbook](docs/xlsx-exceljs.md). Encoding 
 
 | 🧪 Suite | Result |
 | --- | --- |
-| `tests/pages_browser.cjs` · `slides_browser.cjs` (against the built `/Ironmate/` site) | ✅ |
+| `tests/slides_browser.cjs` · `slides_browser.cjs` (against the built `/Ironmate/` site) | ✅ |
 | [Portfolio のスライド工房クリップボード検証](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/blob/main/tests/studio_clipboard.cjs) | Chromium・Firefox・WebKit |
 | `tests/slides_browser.cjs` · `flow_export_browser.cjs` | ✅ |
 | `studio_quality` · `studio_tradeoff` browser checks | ✅ |

@@ -230,7 +230,7 @@ jobs:
 
   marp-integration:
     name: Marp real PPTX conversion
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -265,51 +265,37 @@ jobs:
         run: |
           npm ci
           npm ci --prefix scripts/marp-tools --ignore-scripts --no-audit --no-fund
-      # apt downloads (fonts/LibreOffice/browser libraries) are restored from a cache that only
-      # main writes; apt still checks each .deb against the signed indexes.
+      # The parent nano_apt vendor copy owns apt planning, bounded retries and signed-index checks.
+      # Cache is restored for PRs; only main publishes changed archives.
       - name: Restore apt downloads (written only by main)
         id: apt_restore
         timeout-minutes: 2
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-archives
-          key: apt-${{ runner.os }}-marp-${{ github.run_id }}
-          restore-keys: apt-${{ runner.os }}-marp-
-      - name: Bound apt dependency setup
-        id: apt_config
-        run: |
-          sudo python3 -S scripts/configure_ci_apt.py --archives "$RUNNER_TEMP/apt-archives"
-          sudo apt-config dump Acquire::Retries Acquire::http::Timeout Acquire::https::Timeout APT::Update::Error-Mode Dir::Cache::Archives
-      # Package names live in scripts/apt-ci-*.txt; shell: bash adds pipefail so a
-      # missing or empty list fails the step instead of installing nothing.
-      - name: Install Japanese fonts for diagram evidence
-        id: japanese_fonts
-        timeout-minutes: 5
+          key: apt-ubuntu2404-nano-marp-${{ github.run_id }}
+          restore-keys: apt-ubuntu2404-nano-marp-
+      - name: Install CI fonts and UNO via parent nano_apt
+        id: apt_install
+        timeout-minutes: 8
         shell: bash
         run: |
-          sudo apt-get update
-          grep -v '^#' scripts/apt-ci-fonts.txt | xargs sudo apt-get install --no-install-recommends -y
+          sudo python3 -S vendor/nano_apt.py \
+            --list scripts/apt-ci-fonts.txt \
+            --list scripts/apt-ci-uno.txt \
+            --install --strict \
+            --archives "$RUNNER_TEMP/apt-archives" \
+            --receipt build-apt-receipt.json \
+            --github-output "$GITHUB_OUTPUT"
           fc-match ':lang=ja'
-      # Test lane only: UNO is LibreOffice's own API (see scripts/apt-ci-uno.txt).
-      - name: Install minimal LibreOffice for the UNO check
-        id: libreoffice
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          grep -v '^#' scripts/apt-ci-uno.txt | xargs sudo apt-get install --no-install-recommends -y
           soffice --version
-      - name: Make apt downloads cacheable (main only)
-        id: apt_cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash  # pipefail: a failed --finish must fail the step, not be hidden by tee
-        run: sudo python3 -S scripts/configure_ci_apt.py --finish "$RUNNER_TEMP/apt-archives" | tee -a "$GITHUB_OUTPUT"
-      - name: Save apt downloads (main only, when they changed)
+      - name: Save apt downloads (main only, when changed)
         id: apt_save
-        if: steps.apt_cache.outputs.changed == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.apt_install.outputs.archives_changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-archives
-          key: apt-${{ runner.os }}-marp-${{ github.run_id }}
+          key: apt-ubuntu2404-nano-marp-${{ github.run_id }}
       - name: Locate browser
         id: locate_browser
         shell: bash
@@ -324,11 +310,8 @@ jobs:
             Install the locked Python environment=${{ steps.python_env.outcome }}
             Install pinned Node packages and the locked Marp CLI tools=${{ steps.marp_tools.outcome }}
             Restore apt downloads (written only by main)=${{ steps.apt_restore.outcome }}
-            Bound apt dependency setup=${{ steps.apt_config.outcome }}
-            Install Japanese fonts for diagram evidence=${{ steps.japanese_fonts.outcome }}
-            Install minimal LibreOffice for the UNO check=${{ steps.libreoffice.outcome }}
-            Make apt downloads cacheable (main only)=${{ steps.apt_cache.outcome }}
-            Save apt downloads (main only, when they changed)=${{ steps.apt_save.outcome }}
+            Install CI fonts and UNO via parent nano_apt=${{ steps.apt_install.outcome }}
+            Save apt downloads (main only, when changed)=${{ steps.apt_save.outcome }}
             Locate browser=${{ steps.locate_browser.outcome }}
         run: python3 -S scripts/ci_setup_junit.py marp build/test-results/setup.xml
       - name: Preserve setup JUnit before tests

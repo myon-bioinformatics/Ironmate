@@ -64,6 +64,9 @@ def test_shared_apt_workflow_and_fail_closed_lists():
     assert names.index("Restore apt downloads (written only by main)") < names.index("Install CI fonts and UNO via parent nano_apt")
     assert restore["with"]["path"] == save["with"]["path"]
     assert restore["with"]["key"] == save["with"]["key"]
+    assert restore["with"]["key"].startswith("apt-ubuntu2604-nano-marp-")
+    assert restore["with"]["restore-keys"] == "apt-ubuntu2604-nano-marp-"
+    assert "ubuntu2404" not in (ROOT / ".github/workflows/python-tests.yml").read_text(encoding="utf-8")
     assert install["timeout-minutes"] == 8
     assert install["shell"] == "bash"
     for expected in ("sudo python3 -S vendor/nano_apt.py",

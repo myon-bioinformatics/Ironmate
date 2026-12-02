@@ -290,7 +290,7 @@ def main(argv=None):
     ft.add_argument('--force', action='store_true',help="replace an existing -o file")
     for cmd in (ph, ld):
         cmd.add_argument('--to', '--format', dest='to', choices=FORMATS, default=None,
-                         help='base64 (make default), json (photo/load default), svg, or png')
+                         help='json (default), base64, svg, or png')
         cmd.add_argument('--scale', type=int, default=1, help='output pixels per cell (svg default 8)')
         cmd.add_argument('--data-uri', action='store_true',help="prefix Base64 with data:image/png;base64,")
         cmd.add_argument('--no-meta', action='store_true', help='omit the ironmate PNG header')

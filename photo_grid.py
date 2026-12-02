@@ -384,11 +384,10 @@ def convert(text, size=16, fit='crop', colors=8, decoder=decode_image,
     rgb = _median_cut(list(counts.items()), colors) if counts else []
     pixels = [[0 if not cell or cell[3] < 128 else 1 + _nearest(cell[:3], rgb) for cell in row]
               for row in canvas]
-    if True:  # drop unused median-cut colors
-        used = sorted({v for row in pixels for v in row} - {0})
-        remap = {old: new for new, old in enumerate(used, 1)}
-        pixels = [[remap.get(v, 0) for v in row] for row in pixels]
-        rgb = [rgb[old - 1] for old in used]
+    used = sorted({v for row in pixels for v in row} - {0})
+    remap = {old: new for new, old in enumerate(used, 1)}
+    pixels = [[remap.get(v, 0) for v in row] for row in pixels]
+    rgb = [rgb[old - 1] for old in used]
     table = ['#00000000'] + ['#%02X%02X%02XFF' % value for value in rgb]
     return {'schema': 'ironmate-pixel-grid/1', 'source': {'width': width, 'height': height},
             'fit': fit, 'quantize': 'median_cut',

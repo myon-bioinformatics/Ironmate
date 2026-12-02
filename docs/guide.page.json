@@ -185,7 +185,7 @@
                 {
                   "type": "card",
                   "title": "画像の比較・一覧・アニメーション",
-                  "text": "image_digest.py は複数画像を静的な確認ページとMarkdownへまとめる。browser_matrix.py はブラウザ別の証跡を比較する。png_zoom_gif.py はPNGから拡大・縮小GIFを出力する（Pillowが必要）。",
+                  "text": "ブラウザ別証跡の比較（browser_matrix）は BrowserTestKit へ、画像ダイジェスト（image_digest）と拡大・縮小 GIF（png_zoom_gif）は PySaiyanWeBoo へ移管済みです。",
                   "blocks": [
                     {
                       "type": "links",

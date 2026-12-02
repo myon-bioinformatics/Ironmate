@@ -256,8 +256,9 @@ Any other keys or free-form strings are discarded both when writing and when rea
 
 ## Responsibilities
 
-- Layout: the command-line tools (`image_studio.py`, `pptx_pipeline.py`, `photo_grid.py` and so on) stay at the repository root and run as `python -S <tool>.py`. Their library modules live in `ironlib/` (19 files such as `grid_output`, `ironmate_cli`, `pptx_ooxml`, `xlsx_ooxml`), imported as `from ironlib import grid_output`. Repository tooling (build, CI, vendor audit) lives in `scripts/`; stdlib experiments and measurements (`littlebit_jev_3way_survey`, `quality_experiment` and so on) live in `research/`, imported as `from research import quality_experiment` (the same split as Aoi's `scripts/` and `research/`).
+- Layout: the command-line tools (`image_studio.py`, `pptx_pipeline.py`, `photo_grid.py` and so on) stay at the repository root and run as `python -S <tool>.py`. Their library modules live in `ironlib/` (19 files such as `grid_output`, `ironmate_cli`, `pptx_ooxml`, `xlsx_ooxml`), imported as `from ironlib import grid_output`. Repository tooling (build, CI, vendor audit) lives in `scripts/`; Studio quality measurement scripts (`quality_experiment` and so on) live in `research/` (the LittleBit / boundary / observable-choice research modules moved to [PythDRagoras PR #92](https://github.com/myon-bioinformatics/PythDRagoras/pull/92)).
 - Ironmate owns PPTX and XLSX authoring and editing. `ironlib/pptx_ooxml.py` handles PPTX slide order and ZIP member replacement. Layout, enrichment and replacement commands stage edited presentations next to their destination and publish them exclusively. `pptx_inspect.py` reports PowerPoint text editability. The authoring tests use read-only package and relationship checks from [xprobe](https://github.com/myon-bioinformatics/xprobe).
+- Transferred non-Office tools (see #336): screenshot comparison matrix moved to [BrowserTestKit PR #246](https://github.com/myon-bioinformatics/BrowserTestKit/pull/246) (`tools/browser_matrix.py`); image digest (`image_digest`) and zoom GIF (`GifCamera.zoom`) moved to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo); card-flow workspace APIs moved to [ascii_artist PR #124](https://github.com/myon-bioinformatics/ascii_artist/pull/124).
 - For shared GitHub operations and vendor management, see the [parent repository](https://github.com/myon-bioinformatics/myon-bioinformatics) and [gh_identity](https://github.com/myon-bioinformatics/gh_identity).
 - The old GitHub catalog, MCP server, repository metadata/diagnostics and artifact provenance generation prototypes have been retired. This does not mean every old API has a compatible implementation at its destination.
 - The source/niconico implementation and tests moved to [mcp-toolcall-lab PR #108](https://github.com/myon-bioinformatics/mcp-toolcall-lab/pull/108), which is merged. The design for absorbing API/MCP differences was handled in that repo's #107 (closed).
@@ -310,13 +311,11 @@ uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gi
 
 ## Comparing screenshots across browsers
 
-`browser_matrix.py` collects screenshots of the same page taken by BrowserTestKit on Linux, macOS and Windows × Chromium, Firefox and WebKit
-into a "page × environment" comparison sheet (PNG, table, JSON). See the [comparison sheet](docs/browser-matrix.md) for details.
+Transferred to [BrowserTestKit](https://github.com/myon-bioinformatics/BrowserTestKit) (`tools/browser_matrix.py`, PR #246). Historical notes remain in [comparison sheet](docs/browser-matrix.md).
 
 ## Image digest page
 
-`image_digest.py` (from Node: `node vendor/py_launch.cjs --env-var IRONMATE_PYTHON -- image_digest.py …`) builds a single lightweight HTML page with thumbnails and
-a Markdown summary from a rows × columns set of images and pass/fail results. Thumbnails are shrunk by 1/4 at a time until it fits the size limit. See the [image digest page](docs/image-digest.md) for details.
+Transferred to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`image_digest` / `image_digest_html` / `image_digest_markdown`). Historical notes remain in [image digest page](docs/image-digest.md).
 
 ## Python from Node (`py_launch`)
 
@@ -336,22 +335,13 @@ const workspace = call("flow_workspace.py", "import_flow", [text], {...py, isola
 The interpreter is `IRONMATE_PYTHON` → `PYTHON` → `python3` → `python` (`py -3` on Windows), checked for 3.9+. An explicit
 `IRONMATE_PYTHON` or `python` option is used with no fallback. `isolated` (CPython `-I`) ignores the child's `PYTHON*`
 environment; the launcher still puts the script's directory on `sys.path`. Errors are the Python CLI's own messages and
-exit codes (2 for a fixable problem; `--json` writes it as one JSON object). See [flow export](docs/flow-export.md) and
-[image digest](docs/image-digest.md).
+exit codes (2 for a fixable problem; `--json` writes it as one JSON object). See [flow export](docs/flow-export.md).
 
 ## Common JSON flow diagrams
 
 [Card-flow export](docs/flow-export.md) (contract: ascii_artist) connects a single bounded JSON input to Mermaid Markdown, SVG, PNG, standard Base64 and PNG data URI, through Python/Node APIs and CLIs. It reuses the upstream contract and Image Studio raster output.
 
 Retain, edit and regenerate flow JSON with the [flow workspace CLI and Python/Node APIs](docs/flow-export.md#retained-json-workspace-import--patch--regenerate), while preserving the original UTF-8 source.
-
-## Discover production entry points
-
-```sh
-python -S browser_matrix.py app-results --page 'flutter-*' --env '*-chromium-*' --out matrix
-```
-
-Select page/environment families in the existing screenshot comparison pipeline; use `--list` for paths only. [Discovery usage and optional source inspection](docs/convention-discovery.md).
 
 ## Optional nano environment
 
@@ -365,6 +355,4 @@ and the boundary with the full pytest suite.
 
 ## PNG zoom animation
 
-Create a bottom-left zoom and reverse-return GIF from one PNG with
-`python png_zoom_gif.py input.png zoom.gif` (optional Pillow codec).
-See [controls and format limits](docs/png-zoom-gif.md).
+Transferred to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`GifCamera.zoom`). Historical notes remain in [controls and format limits](docs/png-zoom-gif.md).

@@ -279,8 +279,6 @@ def test_help_exits_zero_and_names_json():
         [PY, '-S', 'photo_grid.py', '--help'],
         [PY, '-m', 'grid_tools', '--help'],
         [PY, '-m', 'grid_tools', 'make', '--help'],
-        [PY, '-S', 'image_digest.py', '--help'],
-        [PY, '-S', 'browser_matrix.py', '--help'],
         [PY, '-S', 'image_compare.py', '--help'],
         [PY, '-S', 'pptx_pipeline.py', '--help'],
         [PY, '-S', 'pptx_inspect.py', '--help'],
@@ -289,7 +287,6 @@ def test_help_exits_zero_and_names_json():
         [PY, '-S', 'studio_ingress.py', '--help'],
         [PY, '-S', 'image_studio.py', '--help'],
         [PY, '-S', 'image_compare.py', '-h'],
-        ['node', 'vendor/py_launch.cjs', '--env-var', 'IRONMATE_PYTHON', '--', 'image_digest.py', '--help'],
         ['node', 'studio/render.cjs', '--help'],
     ]
     for argv in commands:
@@ -332,49 +329,6 @@ def test_pixel_and_grid_json_are_real_grids():
     after = run([PY, '-m', 'grid_tools', '--json', 'make', 'rock', '--size', '16'])
     assert after.returncode == 0, after.stderr
     assert json.loads(after.stdout)['mask'] == 'rock'
-
-
-def test_image_tools_share_output_flags_and_node_digest(tmp_path):
-    if shutil.which('node') is None:
-        pytest.skip('node not installed')
-    from browser_matrix import encode_png
-    shot = tmp_path / 'page' / 'Linux-chromium-desktop' / 'initial.png'
-    shot.parent.mkdir(parents=True)
-    shot.write_bytes(encode_png(8, 8, bytes((10, 20, 30, 255)) * 64))
-    listed = run([PY, '-S', 'browser_matrix.py', str(tmp_path), '--list', '--shot', 'initial'])
-    assert listed.returncode == 0, listed.stderr
-    assert json.loads(listed.stdout)['shots'][0]['page'] == 'page'
-    out = tmp_path / 'matrix'
-    built = run([PY, '-S', 'browser_matrix.py', str(tmp_path), '-o', str(out), '--shot', 'initial', '--tile', '16x16'])
-    assert built.returncode == 0, built.stderr
-    assert (out / 'report.json').is_file()
-    assert b'"pages": 1' in built.stdout
-
-    base = tmp_path / 'digest-in'
-    base.mkdir()
-    (base / 'a.png').write_bytes(shot.read_bytes())
-    spec = {
-        'schema': 'ironmate-image-digest-input/1', 'title': 'CLI',
-        'rows': ['home'], 'cols': ['chromium'],
-        'cells': [{'row': 'home', 'col': 'chromium', 'image': 'a.png', 'status': 'pass'}],
-    }
-    spec_path = base / 'input.json'
-    spec_path.write_text(json.dumps(spec), encoding='utf-8')
-    digest_out = tmp_path / 'digest'
-    py = run([PY, '-S', 'image_digest.py', str(spec_path), '--output', str(digest_out)])
-    assert py.returncode == 0, py.stderr
-    info = json.loads(py.stdout)
-    assert info['passed'] == 1 and (digest_out / 'digest.html').is_file()
-    node_out = tmp_path / 'digest-node'
-    via_node = ['node', 'vendor/py_launch.cjs', '--env-var', 'IRONMATE_PYTHON', '--', 'image_digest.py']
-    node = run([*via_node, str(spec_path), '--out', str(node_out), '--tile', '32x64'])
-    assert node.returncode == 0, node.stderr
-    assert json.loads(node.stdout)['tile'] == [32, 64]
-    legacy = run([*via_node, str(spec_path), str(tmp_path / 'legacy')])
-    assert legacy.returncode == 0, legacy.stderr
-    missing = run([*via_node, '--json'])
-    assert missing.returncode == 2 and json.loads(missing.stderr)['ok'] is False
-    assert b'Traceback' not in missing.stderr
 
 
 def test_ironmate_image_and_ingress_round_trip(tmp_path):
@@ -479,8 +433,9 @@ def test_test_catalog_lists_pytest_and_runs_ingress():
     assert b'node --test tests/studio_ingress.test.cjs' in text.stdout
     ran = run([PY, '-S', 'ironmate_tests.py', 'run', 'studio-ingress'], timeout=60)
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    blocked = run([PY, '-S', 'ironmate_tests.py', 'run', 'image-digest'])
-    assert blocked.returncode == 2 and b'DIGEST_PNG' in blocked.stderr
+    assert all(entry['id'] != 'image-digest' for entry in catalog['node'])
+    blocked = run([PY, '-S', 'ironmate_tests.py', 'run', 'flow-export-browser'])
+    assert blocked.returncode == 2 and b'flow-export-browser needs browser' in blocked.stderr
     unknown = run([PY, '-S', 'ironmate_tests.py', 'run', 'no-such-id'])
     assert unknown.returncode == 2 and b'unknown test id' in unknown.stderr
 

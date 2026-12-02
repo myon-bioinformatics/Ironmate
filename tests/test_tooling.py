@@ -54,7 +54,7 @@ def test_parent_nano_apt_lock_identity_and_no_legacy_setup():
 def test_shared_apt_workflow_and_fail_closed_lists():
     workflow = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())
     job = workflow["jobs"]["marp-integration"]
-    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["runs-on"] == "ubuntu-26.04"
     assert job["timeout-minutes"] == 15
     steps = job["steps"]
     names = [step.get("name") for step in steps]
@@ -93,7 +93,7 @@ def test_vendor_audit_only_runs_on_prs():
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert set(workflow["jobs"]) == {"audit"}
     assert "follow-main" not in path.read_text(encoding="utf-8")
-    assert workflow["jobs"]["audit"]["runs-on"] == "ubuntu-24.04"
+    assert workflow["jobs"]["audit"]["runs-on"] == "ubuntu-26.04"
 
 
 # ═══ · cjs declarations ══════════════════════════════════════════════════════════════════════════════════

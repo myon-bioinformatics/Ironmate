@@ -287,7 +287,7 @@ To turn CSV into xlsx, use the [Excel workbook](docs/xlsx-exceljs.md). Encoding 
 
 | 🧪 Suite | Result |
 | --- | --- |
-| `tests/pages_browser.cjs` · `slides_browser.cjs` (against the built `/Ironmate/` site) | ✅ |
+| `tests/slides_browser.cjs` · `slides_browser.cjs` (against the built `/Ironmate/` site) | ✅ |
 | [Portfolio のスライド工房クリップボード検証](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/blob/main/tests/studio_clipboard.cjs) | Chromium・Firefox・WebKit |
 | `tests/slides_browser.cjs` · `flow_export_browser.cjs` | ✅ |
 | `studio_quality` · `studio_tradeoff` browser checks | ✅ |

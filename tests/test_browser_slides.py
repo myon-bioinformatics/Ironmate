@@ -70,7 +70,7 @@ def test_native_multiple_slides_text_format_geometry_and_package_relationships(t
 
 
 def test_repeated_pngs_share_media_and_raw_deck_inspection(tmp_path):
-    from pptx_inspect import inspect
+    from ironlib.pptx_inspect import inspect
     from zlib import crc32
 
     output = tmp_path / "media.pptx"
@@ -110,7 +110,7 @@ def test_repeated_pngs_share_media_and_raw_deck_inspection(tmp_path):
     report = inspect(raw)
     assert report["source"] == "<memory>" and report["slides"] == inspect(output)["slides"]
     output.unlink()
-    cli = run_cli(ROOT / "pptx_inspect.py", "-", python_options=("-S",), stdin=raw, cwd=tmp_path)
+    cli = run_cli(ROOT / "ironmate.py", "inspect", "-", python_options=("-S",), stdin=raw, cwd=tmp_path)
     assert cli.returncode == 0, cli.stderr
     assert cli.json() == report
     assert not list(tmp_path.iterdir())

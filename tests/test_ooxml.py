@@ -37,9 +37,7 @@ def load_vendored(name, relpath):
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
-import pptx_pipeline
-import pptx_replace
-from ironlib import mermaid_svg, xlsx_render, xlsx_spec
+from ironlib import mermaid_svg, pptx_pipeline, pptx_replace, xlsx_render, xlsx_spec
 from ironlib.pptx_mapping import NOT_REVERSIBLE, canonical_spec, normalized_xml, public_slide, read_slide_xml, write_slide_xml, xml_round_trip
 from ironlib.pptx_render import read_package_spec, render_bytes
 from ironlib.pptx_spec import arrow_geometry, expand_connector, sample_deck_spec
@@ -47,14 +45,14 @@ from ironlib.pptx_xml import edit_shape, edit_shape_fills, set_slide_name
 from ironlib.xlsx_ooxml import read_spec, write_package
 from ironlib.xlsx_render import read_workbook, write_workbook
 from ironlib.xlsx_spec import decode_csv_bytes, sheet_from_csv, workbook_from_sheets, workbook_from_spec
-from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
-from pptx.util import Inches, Pt
-from pptx_inspect import inspect
-from pptx_layout import arrange
-from pptx_replace import transform
-from xlsx_csv import convert_paths, main, write_csv_workbook
+from ironlib.pptx import Presentation
+from ironlib.pptx.dml.color import RGBColor
+from ironlib.pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from ironlib.pptx.util import Inches, Pt
+from ironlib.pptx_inspect import inspect
+from ironlib.pptx_layout import arrange
+from ironlib.pptx_replace import transform
+from ironlib.xlsx_csv import convert_paths, main, write_csv_workbook
 
 
 # ═══ · markdown pptx ═════════════════════════════════════════════════════════════════════════════════════
@@ -147,7 +145,7 @@ def test_empty_stdin_rejected(monkeypatch, tmp_path):
     assert exc.value.code == 2
 
 
-from pptx_pipeline import read_markdown_input
+from ironlib.pptx_pipeline import read_markdown_input
 
 
 def test_file_mode(tmp_path):
@@ -643,7 +641,7 @@ def test_no_overwrite(deck):
     assert deck.read_bytes() == before
 
 def test_connected_and_rotated_shapes_rejected(deck,tmp_path):
-    from pptx.enum.shapes import MSO_CONNECTOR
+    from ironlib.pptx.enum.shapes import MSO_CONNECTOR
     prs = Presentation(deck)
     slide = prs.slides[0]
     connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT,0,0,100,100)
@@ -670,7 +668,7 @@ def test_unequal_sizes_literal_coordinates_and_preservation(tmp_path, case):
     rules = tmp_path / 'rules.toml'
     rules.write_text('[[rules]]\n' + '\n'.join(
         f'{key} = {json.dumps(value)}' for key, value in config.items()) + '\n', encoding='utf-8')
-    process = run_cli(Path(__file__).resolve().parents[1] / 'pptx_layout.py',
+    process = run_cli(ROOT / 'ironmate.py', 'layout',
                       str(source), '--rules', str(rules), '--output', str(output))
     assert process.returncode == 0, process.stderr
     applied = process.json()
@@ -1001,8 +999,8 @@ def test_cli_one_liner_and_explicit_failure_evidence(tmp_path):
 
     src = fixture(tmp_path)
     output = tmp_path / "cli-output.pptx"
-    cli = Path(__file__).resolve().parents[1] / "pptx_replace.py"
-    completed = run_cli(cli, str(src), "--replace", "Draft", "Final", "--output", str(output))
+    cli = ROOT / "ironmate.py"
+    completed = run_cli(cli, "replace", str(src), "--replace", "Draft", "Final", "--output", str(output))
     assert completed.returncode == 0, completed.stderr
     assert Presentation(output).slides[0].shapes[0].text_frame.paragraphs[0].runs[0].text == "Final title"
 
@@ -1521,8 +1519,8 @@ def test_xml_edit_rejects_overwrite(tmp_path):
 
 
 def test_xml_native_run_style_roundtrip(tmp_path):
-    from pptx.dml.color import RGBColor
-    from pptx.util import Inches
+    from ironlib.pptx.dml.color import RGBColor
+    from ironlib.pptx.util import Inches
     from ironlib.pptx_xml import set_run_style
     src, dst = tmp_path / "source.pptx", tmp_path / "style.pptx"
     prs = Presentation()
@@ -1546,7 +1544,7 @@ def test_xml_native_run_style_roundtrip(tmp_path):
 
 
 def test_xml_style_rejects_inherited_rgb_without_output(tmp_path):
-    from pptx.util import Inches
+    from ironlib.pptx.util import Inches
     from ironlib.pptx_xml import set_run_style
     src, dst = tmp_path / "source.pptx", tmp_path / "style.pptx"
     prs = Presentation()
@@ -2122,8 +2120,8 @@ def test_spec_file_resolves_csv_encoding(tmp_path):
     }), encoding='utf-8')
     output = tmp_path / 'out.xlsx'
     completed = run_cli(
-        Path(__file__).resolve().parents[1] / 'xlsx_csv.py',
-        '--spec', str(spec_path), '-o', str(output),
+        ROOT / 'ironmate.py',
+        'xlsx', '--spec', str(spec_path), '-o', str(output),
     )
     assert completed.returncode == 0, completed.stderr
     assert read_spec(output.read_bytes())['sheets'][0]['rows'][1][0]['v'] == '髙島'

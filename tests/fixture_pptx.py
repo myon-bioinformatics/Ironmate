@@ -1,16 +1,16 @@
 """Test-only fixture: generate a small editable PPTX from limited Markdown.
 
 Python 3.11+. This is only a test helper, not a general-purpose Markdown or
-Marp parser. The local ``pptx`` package stands in for the old python-pptx API.
+MarP parser. The local ``ironlib.pptx`` package stands in for the old python-pptx API.
 """
 import argparse, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.util import Inches, Pt
+from ironlib.pptx import Presentation
+from ironlib.pptx.dml.color import RGBColor
+from ironlib.pptx.util import Inches, Pt
 
 
 def parse_blocks(text):

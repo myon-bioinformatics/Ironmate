@@ -7,12 +7,12 @@ from pathlib import Path
 
 from PIL import Image, ImageChops
 
-from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_SHAPE
-from pptx.util import Inches, Pt
+from ironlib.pptx import Presentation
+from ironlib.pptx.dml.color import RGBColor
+from ironlib.pptx.enum.shapes import MSO_SHAPE
+from ironlib.pptx.util import Inches, Pt
 
-from pptx_layout import arrange
+from ironlib.pptx_layout import arrange
 
 # Literal acceptance coordinates in rule ID order. Do not derive these with the
 # layout algorithm: they are the independent oracle for tests and reference decks.

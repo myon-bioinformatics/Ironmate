@@ -57,7 +57,7 @@ jobs:
         uses: myon-bioinformatics/myon-bioinformatics/.github/actions/classify-changes@main
         with:
           suite_paths: >-
-            {"pptx-inspect":["pptx_inspect.py","docs/evidence/pr97-layout/source.pptx"]}
+            {"pptx-inspect":["ironlib/pptx_inspect.py","docs/evidence/pr97-layout/source.pptx"]}
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         id: setup_uv
         with:
@@ -189,7 +189,7 @@ jobs:
           uv python install 3.12
           candidate=$(uv python find --managed-python 3.12)
           python -B -S .vendor-sync-tools/tools/compare_python_results.py \
-            '{"script":"pptx_inspect.py","args":["docs/evidence/pr97-layout/source.pptx"]}' \
+            '{"script":"ironmate.py","args":["inspect","docs/evidence/pr97-layout/source.pptx"]}' \
             --reference "$(command -v python)" --candidate "$candidate"
       - name: Stage canonical vendor evidence
         if: always()

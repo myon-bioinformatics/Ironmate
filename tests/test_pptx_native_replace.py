@@ -4,12 +4,12 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pytest
 
-from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_CONNECTOR
-from pptx.enum.text import MSO_ANCHOR
-from pptx.util import Inches
-from pptx_replace import transform
+from ironlib.pptx import Presentation
+from ironlib.pptx.dml.color import RGBColor
+from ironlib.pptx.enum.shapes import MSO_CONNECTOR
+from ironlib.pptx.enum.text import MSO_ANCHOR
+from ironlib.pptx.util import Inches
+from ironlib.pptx_replace import transform
 
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -113,7 +113,7 @@ def test_unsupported_native_target_fails_without_publication(deck, tmp_path, rul
 
 def test_native_rules_cli_uses_toml_and_dry_run(deck, tmp_path, capsys):
     import json
-    from pptx_replace import main
+    from ironlib.pptx_replace import main
 
     rules = tmp_path / "rules.toml"
     rules.write_text('[[rules]]\noperation = "text_frame_top"\nslide = 1\nshape_name = "Target box"\n',

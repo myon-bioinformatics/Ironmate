@@ -28,3 +28,26 @@ class ScriptsDescribeThemselves(unittest.TestCase):
     def test_pull_request_ci_stays_quick(self):
         # ⏱ push limited to branches, superseded PR runs cancelled, every job timed (fleet_check.check_ci)
         fleet.check_ci(fleet.repo_root(__file__))
+
+
+MOVED_MODULES = (
+    "ironmate_tests.py",
+    "pptx_inspect.py",
+    "pptx_layout.py",
+    "pptx_pipeline.py",
+    "pptx_replace.py",
+    "xlsx_csv.py",
+)
+
+
+class RepositoryLayout(unittest.TestCase):
+    def test_ironmate_is_only_root_python_module(self):
+        self.assertEqual([p.name for p in sorted(ROOT.glob("*.py"))], ["ironmate.py"])
+        self.assertFalse((ROOT / "pptx").exists())
+
+    def test_submodules_live_in_ironlib_without_root_shims(self):
+        for name in MOVED_MODULES:
+            self.assertTrue((ROOT / "ironlib" / name).is_file(), f"missing ironlib/{name}")
+            self.assertFalse((ROOT / name).exists(), f"unexpected root shim {name}")
+        self.assertTrue((ROOT / "ironlib" / "pptx" / "__init__.py").is_file())
+

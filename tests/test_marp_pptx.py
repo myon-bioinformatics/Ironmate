@@ -1,7 +1,7 @@
 import pytest
 from pathlib import Path
-from pptx import Presentation
-from pptx_pipeline import convert
+from ironlib.pptx import Presentation
+from ironlib.pptx_pipeline import convert
 
 
 def test_missing_marp_is_explicit(tmp_path):
@@ -88,7 +88,7 @@ def test_mermaid_actual_rendering_probe_when_enabled(tmp_path):
     import os
     import shutil
     import subprocess
-    from pptx_inspect import inspect
+    from ironlib.pptx_inspect import inspect
 
     if os.environ.get("IRONMATE_RUN_MARP_INTEGRATION") != "1":
         pytest.skip("optional real Marp integration not enabled")
@@ -123,7 +123,7 @@ def test_real_mermaid_svg_to_marp_pptx_when_enabled(tmp_path):
     """Integration gate for the pinned Mermaid SVG backend, separate from native PPTX shapes."""
     import os
     import shutil
-    from pptx_pipeline import run
+    from ironlib.pptx_pipeline import run
     if os.environ.get("IRONMATE_RUN_MARP_INTEGRATION") != "1":
         pytest.skip("optional Marp integration not enabled")
     marp = os.environ.get("IRONMATE_MARP_BIN", "marp")
@@ -145,7 +145,7 @@ def test_real_svg_diagram_xml_edit_when_enabled(tmp_path, kind, diagram):
     import os
     import shutil
     import zipfile
-    from pptx_pipeline import run
+    from ironlib.pptx_pipeline import run
     from ironlib.pptx_xml import set_slide_name
     if os.environ.get("IRONMATE_RUN_MARP_INTEGRATION") != "1":
         pytest.skip("optional Marp integration not enabled")
@@ -225,7 +225,7 @@ def test_inline_markdown_theme_variants_and_svg_source_when_enabled(tmp_path, ki
     import shutil
     import subprocess
     import zipfile
-    from pptx_pipeline import run
+    from ironlib.pptx_pipeline import run
     from ironlib.mermaid_svg import render_mermaid
     if os.environ.get("IRONMATE_RUN_MARP_INTEGRATION") != "1":
         pytest.skip("optional Marp integration not enabled")

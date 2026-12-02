@@ -219,7 +219,7 @@ the platform and Python version, and are not Docker-image sizes or build times.
 ## Optional npm: runtime without the ExcelJS oracle
 
 `xlsx_ooxml.write_package` writes xlsx with the Python standard library, so
-`python xlsx_csv.py` needs neither Node.js nor npm packages. ExcelJS is a dev
+`python ironmate.py xlsx` needs neither Node.js nor npm packages. ExcelJS is a dev
 dependency: the independent oracle that the xlsx tests compare against. The
 plain `npm ci` (CI) still installs it and every test still runs. To install only
 what the slide renderer needs:

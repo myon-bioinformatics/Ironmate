@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from pptx import Presentation
+from ironlib.pptx import Presentation
 import pytest
 
 from ironlib import pptx_preview
@@ -34,8 +34,8 @@ def test_real_marp_review_html_pdf_and_final_native_table(tmp_path):
     out.parent.mkdir(parents=True, exist_ok=True)
     table_source = tmp_path / 'native.csv'
     table_source.write_text('Native header\nPPTX_NATIVE_ONLY\n')
-    cli = Path(__file__).resolve().parents[1] / 'pptx_pipeline.py'
-    process = subprocess.run([sys.executable, str(cli), str(source), '--review', str(out),
+    cli = Path(__file__).resolve().parents[1] / 'ironmate.py'
+    process = subprocess.run([sys.executable, str(cli), 'pipeline', str(source), '--review', str(out),
                               '--marp', os.environ['IRONMATE_MARP_BIN'],
                               '--review-sha', os.environ.get('IRONMATE_TEST_SHA', 'a' * 40),
                               '--review-run-id', os.environ.get('GITHUB_RUN_ID', 'local'),

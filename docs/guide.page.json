@@ -42,7 +42,7 @@
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "python -S xlsx_csv.py -o book.xlsx Sales=sales.csv"
+                      "text": "python -S ironmate.py xlsx -o book.xlsx Sales=sales.csv"
                     },
                     {
                       "type": "links",
@@ -68,7 +68,7 @@
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "python pptx_pipeline.py slides.md -o slides.pptx"
+                      "text": "python ironmate.py pipeline slides.md -o slides.pptx"
                     }
                   ]
                 },
@@ -79,14 +79,14 @@
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "python pptx_replace.py --help"
+                      "text": "python ironmate.py replace --help"
                     }
                   ]
                 },
                 {
                   "type": "card",
                   "title": "PPTXの内容と配置を確認",
-                  "text": "pptx_inspect.py でスライド内の属性を調べ、pptx_layout.py で配置情報を扱う。置換は既存PPTXを対象とし、先に dry-run で確認できる。",
+                  "text": "ironmate.py inspect でスライド内の属性を調べ、ironmate.py layout で配置情報を扱う。置換は既存PPTXを対象とし、先に dry-run で確認できる。",
                   "blocks": [
                     {
                       "type": "links",

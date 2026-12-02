@@ -5,10 +5,10 @@ This script does not claim that PowerPoint Web has been opened or verified.
 import hashlib, json
 from pathlib import Path; from zipfile import ZipFile
 
-from pptx import Presentation
-from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_SHAPE
-from pptx.util import Inches
+from ironlib.pptx import Presentation
+from ironlib.pptx.dml.color import RGBColor
+from ironlib.pptx.enum.shapes import MSO_SHAPE
+from ironlib.pptx.util import Inches
 
 from ironlib.pptx_xml import set_run_style
 from ironlib.pptx_xml import edit_shape
@@ -75,7 +75,7 @@ def generate(directory):
 
 
 
-from pptx import Presentation
+from ironlib.pptx import Presentation
 
 
 def test_before_after_review_fixture(tmp_path):

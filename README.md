@@ -258,7 +258,7 @@ Any other keys or free-form strings are discarded both when writing and when rea
 
 - Layout: the command-line tools (`image_studio.py`, `pptx_pipeline.py`, `photo_grid.py` and so on) stay at the repository root and run as `python -S <tool>.py`. Their library modules live in `ironlib/` (19 files such as `grid_output`, `ironmate_cli`, `pptx_ooxml`, `xlsx_ooxml`), imported as `from ironlib import grid_output`. Repository tooling (build, CI, vendor audit) lives in `scripts/`; Studio quality measurement scripts (`quality_experiment` and so on) live in `research/` (the LittleBit / boundary / observable-choice research modules moved to [PythDRagoras PR #92](https://github.com/myon-bioinformatics/PythDRagoras/pull/92)).
 - Ironmate owns PPTX and XLSX authoring and editing. `ironlib/pptx_ooxml.py` handles PPTX slide order and ZIP member replacement. Layout, enrichment and replacement commands stage edited presentations next to their destination and publish them exclusively. `pptx_inspect.py` reports PowerPoint text editability. The authoring tests use read-only package and relationship checks from [xprobe](https://github.com/myon-bioinformatics/xprobe).
-- Transferred non-Office tools (see #336): screenshot comparison matrix moved to [BrowserTestKit PR #246](https://github.com/myon-bioinformatics/BrowserTestKit/pull/246) (`tools/browser_matrix.py`); image digest (`image_digest`) and zoom GIF (`GifCamera.zoom`) moved to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo); card-flow workspace APIs moved to [ascii_artist PR #124](https://github.com/myon-bioinformatics/ascii_artist/pull/124).
+- Transferred non-Office tools (see #336): screenshot comparison matrix moved to [BrowserTestKit PR #246](https://github.com/myon-bioinformatics/BrowserTestKit/pull/246) (`tools/browser_matrix.py`); image digest (`image_digest`) and still-image zoom GIF (`zoom_shots` + `encode_gif`) moved to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo); card-flow workspace APIs moved to [ascii_artist PR #124](https://github.com/myon-bioinformatics/ascii_artist/pull/124).
 - For shared GitHub operations and vendor management, see the [parent repository](https://github.com/myon-bioinformatics/myon-bioinformatics) and [gh_identity](https://github.com/myon-bioinformatics/gh_identity).
 - The old GitHub catalog, MCP server, repository metadata/diagnostics and artifact provenance generation prototypes have been retired. This does not mean every old API has a compatible implementation at its destination.
 - The source/niconico implementation and tests moved to [mcp-toolcall-lab PR #108](https://github.com/myon-bioinformatics/mcp-toolcall-lab/pull/108), which is merged. The design for absorbing API/MCP differences was handled in that repo's #107 (closed).
@@ -315,7 +315,7 @@ Transferred to [BrowserTestKit](https://github.com/myon-bioinformatics/BrowserTe
 
 ## Image digest page
 
-Transferred to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`image_digest` / `image_digest_html` / `image_digest_markdown`). Historical notes remain in [image digest page](docs/image-digest.md).
+Transferred to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`image_digest` / `image_digest_html` / `image_digest_markdown`). See the [runnable image digest example](docs/image-digest.md).
 
 ## Python from Node (`py_launch`)
 
@@ -355,4 +355,4 @@ and the boundary with the full pytest suite.
 
 ## PNG zoom animation
 
-Transferred to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`GifCamera.zoom`). Historical notes remain in [controls and format limits](docs/png-zoom-gif.md).
+Transferred to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`zoom_shots` + `encode_gif`). See the [runnable still-PNG example](docs/png-zoom-gif.md).

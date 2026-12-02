@@ -123,19 +123,16 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
         'run', '--locked', 'python', '-m', 'pytest', '-q', '-m', 'not heavy and not network',
         '--junitxml=build/test-results/pytest-3.15.xml',
     ]
-    common_tests = ['tests/test_tooling.py', 'tests/test_ironmate_junit_failure_identity.py']
-    flow_tests = ['tests/test_flow_integration.py', 'tests/test_studio.py']
     pptx_tests = [
+        'tests/test_tooling.py', 'tests/test_ironmate_junit_failure_identity.py',
         'tests/test_browser_slides.py', 'tests/test_marp_pptx.py', 'tests/test_ooxml.py',
         'tests/test_pptx_pipeline.py', 'tests/test_pptx_preview.py',
     ]
     selections = [
         ('', '', []),
-        ('true', '["flow"]', []),
+        ('true', '["pptx-inspect"]', []),
         ('false', '["unknown"]', []),
-        ('false', '["flow"]', common_tests + flow_tests),
-        ('false', '["pptx-inspect"]', common_tests + pptx_tests),
-        ('false', '["flow","pptx-inspect"]', common_tests + flow_tests + pptx_tests),
+        ('false', '["pptx-inspect"]', pptx_tests),
     ]
     for rc in (0, 1):
         for run_all, selected, expected in selections:
@@ -177,7 +174,7 @@ def test_setup_junit_runs_before_tests_and_is_collected():
                      Loader=yaml.BaseLoader)["jobs"]
     expected = []
     lanes = [
-        ("test", "Verify vendor/pillow_min.py runs standalone under python -S"),
+        ("test", "Run default pytest suite (exclude heavy tests)"),
         ("marp-integration", "Run real Markdown to Marp to PPTX integration"),
     ]
     for job, first_test in lanes:
@@ -250,14 +247,10 @@ def test_workflow_uses_locked_marp_tools():
                 assert step['env'][variable] == f'scripts/marp-tools/node_modules/.bin/{binary}'
                 assert marp_steps.index(install) < marp_steps.index(step)
     render = next(s for s in marp_steps if s.get('name') == 'Run real Markdown to Marp to PPTX integration')
-    flow = next(s for s in marp_steps if s.get('name') == 'Exercise common JSON flow formats and browser pixel parity')
     assert render['env']['IRONMATE_RUN_MARP_INTEGRATION'] == '1'
     assert render['env']['IRONMATE_RUN_UNO_INTEGRATION'] == '1'
     assert render['env']['IRONMATE_MARP_BIN'].endswith('/.bin/marp')
     assert render['env']['IRONMATE_MMDC_BIN'].endswith('/.bin/mmdc')
-    assert flow['env']['IRONMATE_MMDC_BIN'].endswith('/.bin/mmdc')
-    assert flow['env']['IRONMATE_RUN_FLOW_INTEGRATION'] == '1'
-    assert 'node tests/flow_export_browser.cjs' in flow['run']
     # Do not resolve Mermaid's Puppeteer peer (or anything else) to a floating latest release.
     tools = json.loads((ROOT / 'scripts/marp-tools/package.json').read_text())
     assert tools['dependencies']['puppeteer'] == '25.15.0'

@@ -37,19 +37,19 @@
               "blocks": [
                 {
                   "type": "card",
-                  "title": "Studio を起動",
-                  "text": "ブラウザで直接開く方法とは別に、ローカルの編集サーバーも使える。",
+                  "title": "📊 CSV → XLSX",
+                  "text": "CSV をシートごとに 1 つの Excel ブックへまとめます。",
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "python -S image_studio.py"
+                      "text": "python -S xlsx_csv.py -o book.xlsx Sales=sales.csv"
                     },
                     {
                       "type": "links",
                       "items": [
                         {
                           "label": "詳しい使い方",
-                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/image-studio.md"
+                          "href": "https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/xlsx-exceljs.md"
                         }
                       ]
                     }
@@ -59,7 +59,7 @@
             },
             {
               "type": "section",
-              "title": "スライド・フロー・配信",
+              "title": "📽️ スライド",
               "blocks": [
                 {
                   "type": "card",
@@ -113,7 +113,7 @@
                 {
                   "type": "card",
                   "title": "画像を編集する",
-                  "text": "Image Studio を開き、PNG・JPEG・WebPを選ぶ。レイヤーを編集し、配布用なら PNG、後で編集するならシーン JSON を保存する。",
+                  "text": "画像の道具は PySaiyanWeBoo が持ち、ポートフォリオの Image Studio で開く。PNG・JPEG・WebP を選び、レイヤーを編集して保存する。",
                   "blocks": [
                     {
                       "type": "links",

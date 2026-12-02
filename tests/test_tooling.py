@@ -3,17 +3,13 @@
 import hashlib
 import importlib.util
 import json
-import os
-import pty
 import py_compile
 import re
-import select
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -101,15 +97,15 @@ def test_vendor_audit_only_runs_on_prs():
 
 
 # ═══ · cjs declarations ══════════════════════════════════════════════════════════════════════════════════
-# 🧩 Node calls Python through vendor/py_launch.cjs, so no repository *.cjs is a Node API:
-# each one is a CLI script that runs on load, exports nothing and has no .d.cts.
+# 🧩 Ironmate ships no Node API: each repository *.cjs is a CLI script that runs on load,
+# exports nothing and has no .d.cts.
 
 def test_repository_cjs_files_are_cli_scripts_without_declarations():
-    scripts = sorted(p for pattern in ("*.cjs", "studio/*.cjs", "scripts/*.cjs") for p in ROOT.glob(pattern))
-    assert scripts, "studio/render.cjs is expected"
+    scripts = sorted(p for pattern in ("*.cjs", "scripts/*.cjs") for p in ROOT.glob(pattern))
+    assert scripts, "scripts/exceljs_smoke.cjs is expected"
     for script_path in scripts:
         assert "module.exports" not in script_path.read_text(encoding="utf-8"), script_path.name
-    assert not [p for pattern in ("*.d.cts", "studio/*.d.cts", "scripts/*.d.cts") for p in ROOT.glob(pattern)]
+    assert not [p for pattern in ("*.d.cts", "scripts/*.d.cts") for p in ROOT.glob(pattern)]
 
 
 # ═══ · cli contract ══════════════════════════════════════════════════════════════════════════════════════
@@ -129,18 +125,10 @@ def run(argv, *, stdin=None, timeout=30):
 
 
 def test_help_exits_zero_and_names_json():
-    if shutil.which('node') is None:
-        pytest.skip('node not installed')
     commands = [
-        [PY, '-S', 'photo_grid.py', '--help'],
-        [PY, '-m', 'grid_tools', '--help'],
         [PY, '-S', 'pptx_pipeline.py', '--help'],
         [PY, '-S', 'pptx_inspect.py', '--help'],
-        [PY, '-S', 'ironmate_image.py', '--help'],
         [PY, '-S', 'ironmate_tests.py', '--help'],
-        [PY, '-S', 'studio_ingress.py', '--help'],
-        [PY, '-S', 'image_studio.py', '--help'],
-        ['node', 'studio/render.cjs', '--help'],
     ]
     for argv in commands:
         completed = run(argv)
@@ -159,7 +147,6 @@ def test_fixable_failures_exit_2_without_a_traceback():
         ([PY, '-S', 'xlsx_csv.py', '-o', 'out.xlsx', 'missing.csv'], b'xlsx_csv.py:'),
         ([PY, '-S', 'pptx_pipeline.py'], b'provide exactly one'),
         ([PY, '-S', 'pptx_pipeline.py', '--json'], b'"exit": 2'),
-        ([PY, '-S', 'studio_ingress.py', 'decode', str(missing)], b'studio_ingress.py:'),
     ]
     for argv, needle in cases:
         completed = run(argv)
@@ -169,106 +156,7 @@ def test_fixable_failures_exit_2_without_a_traceback():
         assert b'hint:' in completed.stderr or b'"hint"' in completed.stderr
 
 
-def test_legacy_generator_and_brand_removed():
-    import grid_tools
-    assert 'make' not in grid_tools.__all__
-    assert not (ROOT / 'pixel_grid.py').exists()
-    assert not (ROOT / 'scripts/pages_catalog.py').exists()
-    assert not (ROOT / 'studio/brand').exists()
-
-
-def test_ironmate_image_and_ingress_round_trip(tmp_path):
-    if shutil.which('node') is None:
-        pytest.skip('node not installed')
-    from ironlib.grid_output import to_png
-    png = tmp_path / 'input.png'
-    art_input = {'schema': 'ironmate-pixel-grid/1', 'width': 16, 'height': 16,
-                 'colors': ['#00000000', '#FF0000FF'],
-                 'pixels': [[(x + y) % 2 for x in range(16)] for y in range(16)]}
-    png.write_bytes(to_png(art_input))
-    loaded = run([PY, '-S', 'ironmate_image.py', 'load', str(png)])
-    assert loaded.returncode == 0, loaded.stderr
-    art = json.loads(loaded.stdout)
-    assert art['width'] == 16 and art['schema'] == 'ironmate-pixel-grid/1'
-    resized = run([PY, '-S', 'ironmate_image.py', 'resize', str(png), '32'])
-    assert resized.returncode == 0, resized.stderr
-    assert json.loads(resized.stdout)['width'] == 32
-    text = run([PY, '-S', 'ironmate_image.py', 'to-base64', str(png)])
-    assert text.returncode == 0 and text.stdout.strip()
-    back = run([PY, '-S', 'ironmate_image.py', 'from-base64', '-'], stdin=text.stdout)
-    assert back.returncode == 0, back.stderr
-    assert json.loads(back.stdout)['width'] == 16
-    refused = run([PY, '-S', 'ironmate_image.py', '--json', 'load', str(tmp_path / 'missing.png')])
-    assert refused.returncode == 2 and b'"hint"' in refused.stderr
-
-    raw = b'\x89PNG\r\n\x1a\npayload'
-    encoded = tmp_path / 'clip.txt'
-    encoded.write_text(__import__('base64').b64encode(raw).decode(), encoding='ascii')
-    decoded = run([PY, '-S', 'studio_ingress.py', 'decode', str(encoded)])
-    assert decoded.returncode == 0, decoded.stderr
-    body = json.loads(decoded.stdout)
-    assert body == {'ok': True, 'mime': 'image/png', 'bytes': len(raw)}
-    bad = run([PY, '-S', 'studio_ingress.py', '--json', 'decode', str(tmp_path / 'nope.txt')])
-    assert bad.returncode == 2 and b'"ok": false' in bad.stderr and b'Traceback' not in bad.stderr
-
-
-def test_render_does_not_wait_on_a_terminal_and_validates_a_file(tmp_path):
-    if shutil.which('node') is None:
-        pytest.skip('node not installed')
-    node = shutil.which('node')
-    master, slave = pty.openpty()
-    proc = subprocess.Popen([node, 'studio/render.cjs'], cwd=ROOT, stdin=slave, stdout=slave, stderr=slave)
-    os.close(slave)
-    chunks = []
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        ready, _, _ = select.select([master], [], [], 0.2)
-        if ready:
-            try:
-                chunks.append(os.read(master, 4096))
-            except OSError:
-                break
-        if proc.poll() is not None and not ready:
-            break
-    else:
-        proc.kill()
-    proc.wait(timeout=5)
-    os.close(master)
-    chunk = b''.join(chunks)
-    assert proc.returncode == 2
-    assert b'stdin is a terminal' in chunk and b'hint:' in chunk and b'Traceback' not in chunk
-
-    empty = run(['node', 'studio/render.cjs'], stdin=b'')
-    assert empty.returncode == 2 and b'scene JSON' in empty.stderr
-    scene = {
-        'scene': {
-            'schema': 'ironmate-image-studio/1', 'width': 64, 'height': 64,
-            'background': 'none', 'layers': [],
-        },
-        'mode': 'validate',
-    }
-    path = tmp_path / 'scene.json'
-    path.write_text(json.dumps(scene), encoding='utf-8')
-    checked = run(['node', 'studio/render.cjs', str(path)])
-    assert checked.returncode == 0, checked.stderr
-    assert json.loads(checked.stdout)['schema'] == 'ironmate-image-studio/1'
-    drawn = run(['node', 'studio/render.cjs'], stdin=json.dumps({**scene, 'mode': 'svg'}).encode())
-    assert drawn.returncode == 0, drawn.stderr
-    assert drawn.stdout.startswith(b'<svg')
-
-
-def test_raster_rejects_a_bad_argument_list_before_chrome():
-    if shutil.which('node') is None:
-        pytest.skip('node not installed')
-    missing = run(['node', 'studio/render.cjs', 'png'])
-    assert missing.returncode == 2 and b'CHROME' in missing.stderr and b'Traceback' not in missing.stderr
-    bad = run(['node', 'studio/render.cjs', 'png', 'chrome', 'page.html', 'profile', 'nope', '10'])
-    assert bad.returncode == 2 and b'positive integers' in bad.stderr
-
-
-def test_test_catalog_lists_pytest_and_runs_ingress():
-    if shutil.which('node') is None:
-        pytest.skip('node not installed')
+def test_test_catalog_lists_pytest_and_the_browser_lane():
     listed = run([PY, '-S', 'ironmate_tests.py', 'list'])
     assert listed.returncode == 0, listed.stderr
     catalog = json.loads(listed.stdout)
@@ -276,17 +164,12 @@ def test_test_catalog_lists_pytest_and_runs_ingress():
     assert catalog['python']['pytest'][1:3] == ['-m', 'pytest']
     assert 'not heavy and not network' in catalog['python']['pytest']
     assert catalog['python']['locked'][:4] == ['uv', 'run', '--locked', 'python']
-    assert any(entry['id'] == 'studio-ingress' and entry['needs'] == [] for entry in catalog['node'])
+    assert [(entry['id'], entry['needs']) for entry in catalog['node']] == [('slides-browser', ['browser'])]
     text = run([PY, '-S', 'ironmate_tests.py', 'list', '--text'])
-    assert text.returncode == 0 and b'pytest' in text.stdout and b'studio-ingress' not in text.stdout
-    assert b'node --test tests/studio_ingress.test.cjs' in text.stdout
-    ran = run([PY, '-S', 'ironmate_tests.py', 'run', 'studio-ingress'], timeout=60)
-    assert ran.returncode == 0, ran.stdout + ran.stderr
-    assert all(entry['id'] != 'image-digest' for entry in catalog['node'])
-    blocked = run([PY, '-S', 'ironmate_tests.py', 'run', 'flow-export-browser'])
-    assert blocked.returncode == 2 and b'flow-export-browser needs browser' in blocked.stderr
-    unknown = run([PY, '-S', 'ironmate_tests.py', 'run', 'no-such-id'])
-    assert unknown.returncode == 2 and b'unknown test id' in unknown.stderr
+    assert text.returncode == 0 and b'pytest' in text.stdout
+    assert b'node tests/slides_browser.cjs  # needs browser' in text.stdout
+    retired = run([PY, '-S', 'ironmate_tests.py', 'run', 'slides-browser'])   # no fast Node test is left to run
+    assert retired.returncode == 2 and b'Traceback' not in retired.stderr
 
 
 # ═══ · nvd nist known vulns ══════════════════════════════════════════════════════════════════════════════

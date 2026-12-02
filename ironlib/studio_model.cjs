@@ -720,7 +720,7 @@ const StudioCore = (function (root) {
   return api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
 
-/* Browser/Node shared operations. Pixel coordinates follow grid_tools.py. */
+/* Browser/Node shared operations. Pixel coordinates follow PySaiyanWeBoo pixel_grid_*. */
 const IronmateTools = (function (root) {
   "use strict";
   /* PSWB pixel-grid.js @ 576cd8cb84d6522422b721e56344b6287c8d0970. */

@@ -470,40 +470,36 @@ including long carry chains and a 4097-bit value. Known byte vectors establish
 byte/channel ordering independently of round trips; every 8-bit channel value
 is exercised, and malformed widths/ranges/types are rejected.
 
-### Base64 transport budgets reuse the image facade
+### Base64 transport budgets
 
-Existing `ironmate_image.fit_to_limit` and `python -m grid_tools fit` already
-try candidate sizes (including 3/4), encode PNGs, and verify the actual Base64
-length. Reuse them rather than a second image-resize engine:
-
-```sh
-python -c "import ironmate_image as im; print(im.fit_to_limit('input.png', max_chars=20000).text)"
-python -m grid_tools fit input.png --limit-chars 20000 -o output.b64
-```
+The survey measured actual encoded sizes across discrete candidate dimensions.
+The historical [image facade](https://github.com/myon-bioinformatics/Ironmate/blob/181a968fea91ed709df3c548121d5cc2e3efa896/ironmate_image.py) and
+[grid CLI](https://github.com/myon-bioinformatics/Ironmate/blob/181a968fea91ed709df3c548121d5cc2e3efa896/grid_tools.py) are no longer shipped by Ironmate. There is no
+equivalent automatic dimension-fitting command in the current tools; the
+calculation below gives the transport budget, not a resize policy.
 
 Base64 of n bytes has exactly `4 * ((n + 2) // 3)` characters before wrappers.
-`size_estimate.base64_chars` now uses only integer arithmetic, avoiding float
-rounding/overflow even for large size metadata. `bytes_for_chars` provides the
-inverse byte budget; data URI mode includes the PNG prefix. JSON/envelope and
-newline overhead must be budgeted separately. These helpers measure size only,
-not allocate an image of the reported length.
+For a budget of C Base64 characters, at most `3 * (C // 4)` bytes fit.
+Subtract the PNG data URI prefix, JSON envelope, and any newline overhead from
+the character budget before using the formula. These calculations do not
+allocate an image or estimate how small a PNG encoder can make it.
 
 A 3/4 file-byte reduction approximately offsets 4/3 Base64 expansion, but
 scaling both dimensions by 3/4 retains about 9/16 as many pixels, not 3/4.
 PNG/JPEG byte size is not proportional to pixel area, so exact encoded output
-must be measured. Existing fitting selects among discrete candidates; its
+must be measured. The historical fit selected among discrete candidates; its
 lossless preference refers to preserving dot-art cells, not arbitrary natural
 image fidelity or global optimality. Downsampling can lose information and
 metadata may be dropped with a warning; no silent universal compensation or
 fixed 3/4 shrink is added. Where binary transport is allowed, raw image bytes
 avoid Base64 expansion without altering image dimensions.
 
-### Repeated Base64/image interchange tests
+### Historical Base64/image interchange tests
 
-`tests/test_grid.py` exercises 16 seeded metadata/data-URI
+The archived [`tests/test_grid.py`](https://github.com/myon-bioinformatics/Ironmate/blob/181a968fea91ed709df3c548121d5cc2e3efa896/tests/test_grid.py) exercised 16 seeded metadata/data-URI
 configurations for 25 PNG cycles each (400 cycles), alternating dict/JSON,
 binary bytes, filesystem paths, raw Base64 and data URI inputs. Every cycle
-compares dimensions and original RGBA colors, including RGB under transparent
+compared dimensions and original RGBA colors, including RGB under transparent
 alpha, partial transparency, duplicate palette colors and unused palette entries.
 With metadata the palette is preserved, but duplicate RGBA palette entries
 canonicalize to their first index on restore: equal pixels do not imply identical
@@ -511,16 +507,16 @@ original palette indices or all artifact fields. No JPEG re-encoding fidelity,
 resize reversibility, arbitrary external PNG codec coverage, or compressed-byte
 identity is inferred from these lossless PNG controls.
 
-Additional controls run four real stdlib-only Python stdin/stdout PNG/Base64
+Additional controls ran four real stdlib-only Python stdin/stdout PNG/Base64
 cycles, all three padding-length residues over 12 transport cycles each,
 whitespace wrapping, exact decoded-byte budgets and one-byte-under limits,
 invalid alphabet/truncation/MIME mismatch rejection, and four repeated verified
 fit calls with a stable generous character budget. Invalid payloads are never
 fed forward as successful results. The padding test appends bytes after a PNG
 only to exercise transport; it does not assert image-container validity.
-Existing image-format tests supply separate JPEG/WebP input coverage.
+The archived image-format tests supplied separate JPEG/WebP input coverage.
 
-Reproduce: `uv run pytest -q tests/test_grid.py tests/test_studio.py`.
+The cited results describe the archived revision, not the current Office-only test suite.
 
 ## Verified local distance-one boundary audit
 

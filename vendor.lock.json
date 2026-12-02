@@ -263,15 +263,6 @@
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },
     {
-      "repository": "myon-bioinformatics/ascii_artist",
-      "ref": "main",
-      "commit": "799f84b60db9550bdc05532bdb8b059ec25bf10e",
-      "source": "examples/pr-flow.json",
-      "destination": "examples/flow.json",
-      "blob_sha": "5e2a96bc83f86bfe82058ffae48b6c4e229f285d",
-      "sha256": "6664001dacd324f347fd7dde67203b15b1e5fdafb130a127a05c71566eacf5ad"
-    },
-    {
       "repository": "myon-bioinformatics/myon-bioinformatics",
       "source": "py_launch.cjs",
       "destination": "vendor/py_launch.cjs",
@@ -302,64 +293,10 @@
       "repository": "myon-bioinformatics/myon-bioinformatics",
       "ref": "main",
       "commit": "aaa3fdd746d0c8648b54896c9ec7cc8248bb4147",
-      "source": "tools/stdlib_min/pillow_min.py",
-      "destination": "vendor/pillow_min.py",
-      "blob_sha": "cd34c13aaba801ebad7eb73513e3de16c52714ff",
-      "sha256": "0531f861d057b61a7965b3ec01a8bc6479ba7e82a447cb39e1527a4fe34aca1d"
-    },
-    {
-      "repository": "myon-bioinformatics/myon-bioinformatics",
-      "ref": "main",
-      "commit": "aaa3fdd746d0c8648b54896c9ec7cc8248bb4147",
       "source": "fleet_check.py",
       "destination": "vendor/fleet_check.py",
       "blob_sha": "6360d4ac31eae2409f2187b4901da19b7af41964",
       "sha256": "51068bfa8b738cd8a5749c6bc1aea673fa102ee0587e5f54fd0a405e2f76e065"
-    },
-    {
-      "repository": "myon-bioinformatics/PySaiyanWeBoo",
-      "ref": "main",
-      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
-      "source": "pysaiyanweboo.py",
-      "destination": "vendor/pysaiyanweboo.py",
-      "blob_sha": "d2fe0b7db0f5dda52e8a7f1b80869dd7a130b5a6",
-      "sha256": "f3884a04503f55bee2cf5f61779643c4e01152a51f3da6ac77b411779f8e66bc"
-    },
-    {
-      "repository": "myon-bioinformatics/PySaiyanWeBoo",
-      "ref": "main",
-      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
-      "source": "LICENSE",
-      "destination": "vendor/PySaiyanWeBoo-LICENSE",
-      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
-      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
-    },
-    {
-      "repository": "myon-bioinformatics/PySaiyanWeBoo",
-      "ref": "main",
-      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
-      "source": "workbench/studio.js",
-      "destination": "vendor/workbench/studio.js",
-      "blob_sha": "71e207a11ae612ea13c87ecc0e802aaec0da2047",
-      "sha256": "58fc2a13c3f76522695e81eb58b2017787a40a7ee7eb0359014875708f2b424b"
-    },
-    {
-      "repository": "myon-bioinformatics/PySaiyanWeBoo",
-      "ref": "main",
-      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
-      "source": "workbench/style.css",
-      "destination": "vendor/workbench/style.css",
-      "blob_sha": "79369b9edd2cf5536cf763b6dad7f72690ad054a",
-      "sha256": "b69fa25e1210ca02dee4bd9759add92f2ae39baa813fea073daee1c2ef84e8b3"
-    },
-    {
-      "repository": "myon-bioinformatics/PySaiyanWeBoo",
-      "ref": "main",
-      "commit": "b2141743d36a87e1447a4d9b5a85c0800a14df4b",
-      "source": "workbench/async-task.js",
-      "destination": "vendor/workbench/async-task.js",
-      "blob_sha": "d3d5cae8b6d20c4525b6416684a6b96412596489",
-      "sha256": "8ec45edc960f4e8e47d6cc919117e299f6c12b4f73d6530aba9e63e09d0fc7bb"
     },
     {
       "repository": "myon-bioinformatics/myon-bioinformatics",

@@ -25,23 +25,12 @@ def node(script, data=None, *args):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def test_headless_studio_does_not_ship_deprecated_browser_site_or_brands():
-    import image_studio
-    import grid_tools
-    assert not hasattr(image_studio, 'public_assets')
-    assert not hasattr(image_studio, 'build_site')
-    assert not hasattr(image_studio, 'StudioHandler')
-    assert not (ROOT / 'pixel_grid.py').exists()
-    assert not (ROOT / 'studio/brand').exists()
-    assert not (ROOT / 'Dockerfile.pages').exists()
-    assert 'make' not in grid_tools.__all__ and 'recolor' not in grid_tools.__all__
-
-
-def test_headless_mosaic_uses_content_not_legacy_procedural_templates():
-    from image_studio import mosaic
-    art = {'schema': 'ironmate-pixel-grid/1', 'width': 2, 'height': 2,
-           'colors': ['#00000000', '#FF0000FF'], 'pixels': [[0, 1], [1, 0]]}
-    result = mosaic(art, cell=2, levels=256)
-    assert (result['width'], result['height']) == (2, 2)
-    assert result['pixels'] == [[0, 0], [0, 0]]
-    assert result['colors'][0].endswith('80')
+def test_only_the_office_slide_model_remains_here():
+    # 🧹 Image, pixel-grid and flow tools moved out (PySaiyanWeBoo / ascii_artist); Ironmate keeps Office.
+    gone = ('image_studio.py', 'photo_grid.py', 'grid_tools.py', 'ironmate_image.py', 'studio_ingress.py',
+            'flow_export.py', 'flow_workspace.py', 'pixel_grid.py', 'studio', 'examples', 'Dockerfile.pages',
+            'ironlib/grid_output.py', 'ironlib/size_estimate.py', 'ironlib/svg_raster.py',
+            'ironlib/dragowing_heatmap.py', 'vendor/workbench', 'vendor/pysaiyanweboo.py', 'vendor/pillow_min.py')
+    assert not [name for name in gone if (ROOT / name).exists()]
+    assert node("console.log(JSON.stringify([typeof D.exportPptx, typeof T, typeof C.composition]))") == [
+        'function', 'object', 'undefined']

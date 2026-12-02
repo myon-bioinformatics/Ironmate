@@ -199,7 +199,7 @@ skipped by this split.
 | Group | Packages | What uses them |
 |---|---|---|
 | `test` | pytest, PyYAML | The test runner. PyYAML is used only by the vendor and CI tests. |
-| `codecs` | NumPy, Pillow | The optional NumPy backend of `grid_tools.py` and `ironlib/svg_raster.py` (the standard-library backend stays the fallback), the optional Pillow decoders for JPEG, WebP and PNG variants in `photo_grid.py`, and the oracle for the `pillow_min` parity tests. |
+| `codecs` | NumPy, Pillow | Pillow compares rendered slide images in `tests/fixture_pptx_layout.py`. The image tools that used NumPy and the other Pillow decoders moved to PySaiyanWeBoo. |
 | `preview` | Playwright, pypdf | The `ironlib/pptx_preview.py` review lane and `scripts/cdn_pypdf_pages.py`. Playwright's browsers are downloaded separately and are not part of this group. |
 
 To work on one feature, install it with the test tools in its own environment.
@@ -369,7 +369,7 @@ said `save-cache is false. Skipping save cache step.`, and `uv sync --locked` to
 in `test`, `marp-integration` and `audit` and 2 s in `chromium-review`. `audit` as a
 whole went from 25-27 s to 13 s; the longer jobs vary by more than the saving.
 
-Jobs that use `setup-uv` only to provide Python (`cdn-pypdf.yml`, `node-tests.yml`,
+Jobs that use `setup-uv` only to provide Python (`cdn-pypdf.yml`,
 `pages.yml` and `verify-3way-survey.yml`) keep
 `enable-cache: false`: they install nothing through uv, so there is nothing to
 cache, and `setup-uv`'s `ignore-nothing-to-cache` defaults to false.

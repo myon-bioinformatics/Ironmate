@@ -62,6 +62,8 @@ jobs:
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
+    with:
+      enforce-rfp: true
 
   test:
     needs: ci-scope
@@ -102,16 +104,12 @@ jobs:
       # inside the pytest step. Doing it here, once, puts the install time and the sizes in the log.
       - name: Install the locked Python environment
         id: python_env
-        run: |
-          time uv sync --locked
-          du -sk .venv "$(uv cache dir)"
+        run: python -S scripts/ci_checks.py sync-uv
       - name: Resolve parent main for shared vendor tools
         id: parent-vendor-tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python -S scripts/parent_vendor_tools_resolve.py --emit-github-actions
+        run: python -S scripts/parent_vendor_tools_resolve.py --emit-github-actions
       - name: Fetch shared vendor tool at resolved parent main
         id: vendor_tool
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,8 +136,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Compile all tracked Python sources before test collection
         id: compile
-        run: |
-          git ls-files '*.py' -z | xargs -0 python -m py_compile
+        run: python -S scripts/ci_checks.py compile-tracked
       - name: Record setup JUnit before tests
         if: ${{ !cancelled() }}
         env:
@@ -167,23 +164,11 @@ jobs:
       # repository hygiene cases; do not run them twice on Python 3.15.
       - name: Run default pytest suite (exclude heavy tests)
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        shell: bash
         env:
           FAILURE_EVIDENCE_DIR: build/controlled-failure
           RUN_ALL: ${{ steps.changes.outputs.run_all }}
           SELECTED_SUITES: ${{ steps.changes.outputs.selected_suites }}
-        run: |
-          tests=()
-          # Keep the controlled JUnit evidence in both the full and the focused suite.
-          case "$RUN_ALL:$SELECTED_SUITES" in
-            'false:["pptx-inspect"]')
-              tests=(tests/test_tooling.py tests/test_ironmate_junit_failure_identity.py
-                     tests/test_browser_slides.py tests/test_marp_pptx.py tests/test_ooxml.py
-                     tests/test_pptx_pipeline.py tests/test_pptx_preview.py)
-              ;;
-          esac
-          uv run --locked python -m pytest -q -m "not heavy and not network" \
-            --junitxml=build/test-results/pytest-3.15.xml "${tests[@]}"
+        run: python -S scripts/ci_checks.py run-default-pytest --junitxml build/test-results/pytest-3.15.xml
       - name: Preserve raw suite JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -201,13 +186,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare standard-library CLI outputs on Python 3.15 and 3.12
-        shell: bash
-        run: |
-          uv python install 3.12
-          candidate=$(uv python find --managed-python 3.12)
-          python -B -S .vendor-sync-tools/tools/compare_python_results.py \
-            '{"script":"ironmate.py","args":["inspect","docs/evidence/pr97-layout/source.pptx"]}' \
-            --reference "$(command -v python)" --candidate "$candidate"
+        run: python -S scripts/ci_checks.py compare-python --case '{"script":"ironmate.py","args":["inspect","docs/evidence/pr97-layout/source.pptx"]}' --tool .vendor-sync-tools/tools/compare_python_results.py
       - name: Stage canonical vendor evidence
         if: always()
         run: >-
@@ -250,17 +229,13 @@ jobs:
           node-version: "26"
       - name: Install the locked Python environment
         id: python_env
-        run: |
-          time uv sync --locked
-          du -sk .venv "$(uv cache dir)"
+        run: python -S scripts/ci_checks.py sync-uv
       # The test-only CLIs (Marp, Mermaid with its pinned Puppeteer peer) and all
       # their transitive packages come from scripts/marp-tools/package-lock.json, not a live
       # resolution: a floating peer once selected a puppeteer before its puppeteer-core existed.
       - name: Install pinned Node packages and the locked Marp CLI tools
         id: marp_tools
-        run: |
-          npm ci
-          npm ci --prefix scripts/marp-tools --ignore-scripts --no-audit --no-fund
+        run: python -S scripts/ci_checks.py install-marp-tools
       # CCCC's canonical nano_apt copy owns apt planning, bounded retries and signed-index checks.
       # Cache is restored for PRs; only main publishes changed archives.
       - name: Restore apt downloads (written only by main)
@@ -274,17 +249,13 @@ jobs:
       - name: Install CI fonts and UNO via CCCC nano_apt
         id: apt_install
         timeout-minutes: 8
-        shell: bash
-        run: |
-          sudo python3 -S vendor/nano_apt.py \
-            --list scripts/apt-ci-fonts.txt \
-            --list scripts/apt-ci-uno.txt \
-            --install --strict \
-            --archives "$RUNNER_TEMP/apt-archives" \
-            --receipt build-apt-receipt.json \
-            --github-output "$GITHUB_OUTPUT"
-          fc-match ':lang=ja'
-          soffice --version
+        run: >-
+          sudo python3 -S vendor/nano_apt.py
+          --list scripts/apt-ci-fonts.txt --list scripts/apt-ci-uno.txt
+          --install --strict --archives "${{ runner.temp }}/apt-archives"
+          --receipt build-apt-receipt.json --github-output "$GITHUB_OUTPUT"
+      - name: Verify installed font and LibreOffice binaries
+        run: python -S scripts/ci_checks.py verify-marp-bins
       - name: Save apt downloads (main only, when changed)
         id: apt_save
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.apt_install.outputs.archives_changed == 'true'
@@ -294,9 +265,7 @@ jobs:
           key: apt-ubuntu2604-nano-marp-${{ github.run_id }}
       - name: Locate browser
         id: locate_browser
-        shell: bash
-        run: |
-          command -v google-chrome || command -v chromium || command -v chromium-browser
+        run: python -S scripts/ci_checks.py locate-browser
       - name: Record setup JUnit before tests
         if: ${{ !cancelled() }}
         env:
@@ -327,7 +296,7 @@ jobs:
           PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
         run: uv run --locked python -m pytest -q tests/test_marp_pptx.py tests/test_uno_roundtrip.py --junitxml=build/test-results/marp.xml
       - name: Generate Open XML before-after PPTX web review fixtures
-        run: python -c 'import runpy; runpy.run_path("tests/test_pptx_web_review_fixture.py")["generate"]("build/test-results/pptx-web-review")'
+        run: python -S scripts/ci_checks.py generate-web-review-fixtures --out build/test-results/pptx-web-review
       - name: Preserve Marp JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

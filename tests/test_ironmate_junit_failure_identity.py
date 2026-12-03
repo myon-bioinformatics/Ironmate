@@ -149,10 +149,14 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
             env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ['PATH'],
                        RUN_ALL=run_all, SELECTED_SUITES=selected, ARGS_FILE=str(args_file),
                        TEST_STATUS=str(rc))
-            result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', suite['run']],
-                                    cwd=tmp_path, env=env, timeout=10)
+            result = subprocess.run(
+                [sys.executable, '-S', str(ROOT / 'scripts/ci_checks.py'), 'run-default-pytest',
+                 '--junitxml', 'build/test-results/pytest-3.15.xml'],
+                cwd=tmp_path, env=env, timeout=10,
+            )
             assert result.returncode == rc
             assert args_file.read_text(encoding='utf-8').splitlines() == pytest_args + expected
+    assert suite['run'] == 'python -S scripts/ci_checks.py run-default-pytest --junitxml build/test-results/pytest-3.15.xml'
     reports = []
     for name in ('Preserve raw suite JUnit', 'Preserve controlled child evidence'):
         upload = next(s for s in steps if s.get('name') == name)
@@ -170,7 +174,8 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert collector['uses'].endswith('@main')  # 🔁 own reusable workflows follow main
     marp_steps = jobs['marp-integration']['steps']
     install = next(s for s in marp_steps if s.get('name') == 'Install pinned Node packages and the locked Marp CLI tools')
-    assert '--ignore-scripts' in install['run']
+    assert install['run'] == 'python -S scripts/ci_checks.py install-marp-tools'
+    assert '--ignore-scripts' in (ROOT / 'scripts/ci_checks.py').read_text(encoding='utf-8')
     marp_upload = next(s for s in marp_steps if s.get('name') == 'Preserve Marp JUnit')
     assert marp_upload['if'] == 'always()'
     assert marp_upload['with']['if-no-files-found'] == 'error'
@@ -241,10 +246,10 @@ def test_workflow_uses_locked_marp_tools():
     assert jobs['marp-integration']['permissions'] == {'contents': 'read'}
     marp_steps = jobs['marp-integration']['steps']
     install = next(s for s in marp_steps if s.get('name') == 'Install pinned Node packages and the locked Marp CLI tools')
-    assert install['run'].splitlines() == [
-        'npm ci',
-        'npm ci --prefix scripts/marp-tools --ignore-scripts --no-audit --no-fund',
-    ]
+    assert install['run'] == 'python -S scripts/ci_checks.py install-marp-tools'
+    ci_checks = (ROOT / 'scripts/ci_checks.py').read_text(encoding='utf-8')
+    assert '"npm", "ci"' in ci_checks
+    assert '"npm", "ci", "--prefix", "scripts/marp-tools", "--ignore-scripts", "--no-audit", "--no-fund"' in ci_checks
     assert 'continue-on-error' not in jobs['marp-integration']
     for step in marp_steps:
         assert 'continue-on-error' not in step

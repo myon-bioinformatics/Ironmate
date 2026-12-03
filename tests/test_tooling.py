@@ -76,11 +76,14 @@ def test_shared_apt_workflow_and_fail_closed_lists():
     assert restore["with"]["restore-keys"] == "apt-ubuntu2604-nano-marp-"
     assert "ubuntu2404" not in (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert install["timeout-minutes"] == 8
-    assert install["shell"] == "bash"
     for expected in ("sudo python3 -S vendor/nano_apt.py",
                      "--list scripts/apt-ci-fonts.txt", "--list scripts/apt-ci-uno.txt",
-                     "--install --strict", "--archives", "--github-output", "fc-match", "soffice --version"):
+                     "--install --strict", "--archives", "--github-output"):
         assert expected in install["run"]
+    verify = steps[names.index("Verify installed font and LibreOffice binaries")]
+    assert "scripts/ci_checks.py verify-marp-bins" in verify["run"]
+    ci_checks = (ROOT / "scripts/ci_checks.py").read_text(encoding="utf-8")
+    assert "fc-match" in ci_checks and "soffice" in ci_checks
     assert "github.event_name == 'push'" in save["if"]
     assert "steps.apt_install.outputs.archives_changed == 'true'" in save["if"]
     assert all(not step.get("continue-on-error", False) for step in steps)

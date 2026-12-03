@@ -46,16 +46,9 @@ jobs:
         with:
           node-version: "26"
       - name: Install Bun (pinned, from the npm registry)
-        run: |
-          time npm install --global bun@1.4.4
-          bun --revision
-          ls -laL "$(command -v bun)"
-          ldd "$(command -v bun)"
+        run: python -S scripts/ci_checks.py install-bun --version 1.4.4
       - name: Install the locked tree with Bun
-        run: |
-          time bun install --frozen-lockfile --ignore-scripts
-          du -sk node_modules
-          git diff --exit-code -- package-lock.json
+        run: python -S scripts/ci_checks.py bun-install-frozen
       - run: npm ls minimatch --all
       - run: node scripts/exceljs_smoke.cjs
       - run: bun scripts/exceljs_smoke.cjs

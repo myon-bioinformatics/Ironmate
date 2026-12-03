@@ -70,8 +70,10 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     candidate = next(i for i, s in enumerate(steps) if s.get('name') == 'Verify proposed candidates in a separate root')
     assert compare < candidate
     shell = steps[candidate]['run']
-    assert '--root build/vendor-enrollment-audit/candidate' in shell
-    assert 'git diff --exit-code -- vendor.lock.json vendor/' in shell
+    assert shell == 'python -S scripts/ci_checks.py verify-audit-candidates'
+    ci_checks = (ROOT / 'scripts/ci_checks.py').read_text(encoding='utf-8')
+    assert '"vendor_sync.py"' in ci_checks or '.vendor-audit-tools/vendor_sync.py' in ci_checks
+    assert '"git", "diff", "--exit-code", "--", "vendor.lock.json", "vendor/"' in ci_checks
     workflow_text = path.read_text(encoding="utf-8")
     assert 'cp build/vendor-enrollment-audit/proposed-vendor.lock.json vendor.lock.json' not in workflow_text
     assert "parent_vendor_tools_resolve.py" in workflow_text
@@ -79,10 +81,8 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
     assert network_step["run"] == "uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py"
     install_step = next(s for s in steps if s.get("name") == "Install the locked Python environment")
-    assert install_step["run"].splitlines() == [
-        "time uv sync --locked --only-group test",
-        'du -sk .venv "$(uv cache dir)"',
-    ]
+    assert install_step["run"] == "python -S scripts/ci_checks.py sync-uv --group test"
+    assert '"uv", "sync", "--locked"' in ci_checks
 
 
 @pytest.mark.network

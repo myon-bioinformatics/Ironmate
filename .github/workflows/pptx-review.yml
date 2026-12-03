@@ -67,9 +67,7 @@ jobs:
         with:
           node-version: "26"
       - name: Install the locked Python environment
-        run: |
-          time uv sync --locked --only-group test --only-group preview
-          du -sk .venv "$(uv cache dir)"
+        run: python -S scripts/ci_checks.py sync-uv --group test --group preview
       - name: Install pinned pptxgenjs
         run: npm ci
       - name: Install pinned Marp CLI

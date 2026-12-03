@@ -720,65 +720,6 @@ const StudioCore = (function (root) {
   return api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
 
-/* Browser/Node shared operations. Pixel coordinates follow PySaiyanWeBoo pixel_grid_*. */
-const IronmateTools = (function (root) {
-  "use strict";
-  /* PSWB pixel-grid.js @ 576cd8cb84d6522422b721e56344b6287c8d0970. */
-  /* web-ui pixel-grid: a dot-art grid checked, resized, drawn as SVG and described for a PNG; Base64 length; PNG chunks. pysaiyanweboo.py (pixel_grid_*, base64_length) is the reference; this must agree. */
-  const PIXEL_GRID_SCHEMA="ironmate-pixel-grid/1";
-  function pixelGridValidate(value){
-   const g=JSON.parse(JSON.stringify(value));
-   if(!g||typeof g!=="object"||Array.isArray(g)||g.schema!==PIXEL_GRID_SCHEMA||![g.width,g.height].every(n=>Number.isInteger(n)&&n>=1&&n<=256))throw new Error("グリッドは1〜256セル／辺です。");
-   if(!Array.isArray(g.colors)||!g.colors.length||g.colors.length>65536||g.colors.some(c=>typeof c!=="string"||!/^#[0-9a-f]{8}$/i.test(c)))throw new Error("色表は#RRGGBBAAで指定してください。");
-   if(!Array.isArray(g.pixels)||g.pixels.length!==g.height||g.pixels.some(r=>!Array.isArray(r)||r.length!==g.width||r.some(i=>!Number.isInteger(i)||i<0||i>=g.colors.length)))throw new Error("色番号または行列の寸法が不正です。");
-   return g}
-  function pixelGridResize(value,width,height){
-   const g=pixelGridValidate(value);
-   if(![width,height].every(n=>Number.isInteger(n)&&n>=1&&n<=256))throw new Error("幅・高さは1〜256の整数です。");
-   const pixels=Array.from({length:height},(_,y)=>Array.from({length:width},(_,x)=>g.pixels[Math.min(g.height-1,Math.floor(((y+0.5)*g.height)/height))][Math.min(g.width-1,Math.floor(((x+0.5)*g.width)/width))]));
-   return{...g,width,height,pixels,resampling:"nearest"}}
-  function pixelGridSvg(value,scale=1){
-   const g=pixelGridValidate(value);
-   if(!Number.isInteger(scale)||scale<1||scale>16)throw new Error("倍率は1〜16です。");
-   const cells=[];
-   g.pixels.forEach((row,y)=>row.forEach((i,x)=>{const c=g.colors[i],a=parseInt(c.slice(7),16)/255;if(a)cells.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="${c.slice(0,7)}" fill-opacity="${a}"/>`)}));
-   return`<svg xmlns="http://www.w3.org/2000/svg" width="${g.width*scale}" height="${g.height*scale}" viewBox="0 0 ${g.width} ${g.height}" shape-rendering="crispEdges">${cells.join("")}</svg>`}
-  function pixelGridHeader(value){
-   const g=pixelGridValidate(value),always=["schema","width","height","colors"];
-   return Object.fromEntries([...always,"mask","palette","effect","resampling"].filter(k=>Object.hasOwn(g,k)&&(always.includes(k)||g[k]===null||(typeof g[k]==="string"&&/^[A-Za-z0-9_./-]{1,64}$/.test(g[k])))).map(k=>[k,g[k]]))}
-  function base64Length(bytes,dataUri=false){
-   if(!Number.isSafeInteger(bytes)||bytes<0||bytes>Number.MAX_SAFE_INTEGER/2)throw new Error("ファイルサイズが大きすぎます。");
-   return 4*Math.ceil(bytes/3)+(dataUri?22:0)}
-  function crc32(bytes){let c=0xffffffff;for(const b of bytes){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^(c&1?0xedb88320:0)}return(c^0xffffffff)>>>0}
-  function pngChunk(type,body){
-   const out=new Uint8Array(body.length+12),view=new DataView(out.buffer);
-   view.setUint32(0,body.length);out.set(new TextEncoder().encode(type),4);out.set(body,8);view.setUint32(out.length-4,crc32(out.subarray(4,out.length-4)));
-   return out}
-  /* End PSWB pixel-grid.js */
-  const esc = (s) =>
-    String(s).replace(
-      /[&<>"']/g,
-      (c) =>
-        ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[c],
-    );
-  const api = {
-    canonical: pixelGridValidate,
-    resize: pixelGridResize,
-    svg: pixelGridSvg,
-    esc,
-    base64Length,
-    pngHeader: pixelGridHeader,
-    pngChunk,
-  };
-  return api;
-})(typeof globalThis === "object" ? globalThis : this);
-
 const IronmateSlideShell = typeof module === "object" && module.exports
   ? require("./slide_shell.json") : JSON.parse(document.getElementById("workbench-shell").textContent);
 
@@ -1252,8 +1193,8 @@ function splitMarkdownSlides(source) {
   });
 }
 
-/* Node: require("./studio/studio.js") is the scene model, with .tools, .slides and .slideShell beside it.
+/* Node: require("./ironlib/studio_model.cjs") is the scene model, with .slides and .slideShell beside it.
    Browser: the same objects as globals, then each page's UI below runs only on the page that names it in data-page. */
 if (typeof module === "object" && module.exports)
-  module.exports = Object.assign({}, StudioCore, {tools: IronmateTools, slides: IronmateSlides, slideShell: IronmateSlideShell, splitMarkdownSlides});
-else Object.assign(globalThis, {StudioCore, IronmateTools, IronmateSlides, IronmateSlideShell});
+  module.exports = Object.assign({}, StudioCore, {slides: IronmateSlides, slideShell: IronmateSlideShell, splitMarkdownSlides});
+else Object.assign(globalThis, {StudioCore, IronmateSlides, IronmateSlideShell});

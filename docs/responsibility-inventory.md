@@ -54,3 +54,15 @@ The largest evidence items include `docs/evidence/survey-holdout/results.json.gz
 - Adopted vendor lock, license/provenance and parent `child-heads.json` are updated through their current strict review sequence; no SHA bypass or synthetic success.
 
 RFP is **responsibility before code size**. Do not force `ironlib` into the root just to make fewer files, and do not keep independent copies solely to avoid fixing callers.
+
+
+## 2026-12-04 — retire the pixel-grid copy
+
+PSWB [#365](https://github.com/myon-bioinformatics/PySaiyanWeBoo/pull/365)
+owns the editor's exact RGBA transform and the canonical pixel-grid module.
+Once [Portfolio #362](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/issues/362)
+has updated its pinned provider and verified publication, the stale
+`IronmateTools` block and its unused export can be removed. The native
+OOXML deck writer, scene validation, text layout, and rasterization needed
+by Office export remain in Ironmate. Do not merge the removal before the
+consumer pin and browser tests pass. No compatibility alias.

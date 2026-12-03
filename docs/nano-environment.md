@@ -335,7 +335,7 @@ this machine's network was not separated.
 The same idea applies on CI only where a cache or a built environment is carried
 between jobs. The historical `test` job (Python 3.15, the `dev` group, 13
 packages) was measured on a GitHub-hosted runner with the uv cache off and on. The current job in
-`python-tests.yml` has its own `uv sync --locked` step, so the install time shows in the log.
+`ci.yml` has its own `uv sync --locked` step, so the install time shows in the log.
 Seconds, from the `setup-uv` step (which restores the cache), the sync step and the
 post step (which saves it):
 
@@ -358,7 +358,7 @@ download in under a second. That is why the pruned cache, which keeps only built
 wheels, saves as much as the unpruned one at 1/50 of the size. When a PyYAML release
 ships a Python 3.15 wheel there is little left for the cache to save in this job.
 
-The jobs that install through uv (`test` and `marp-integration` in `python-tests.yml`,
+The jobs that install through uv (`test` and `marp-integration` in `ci.yml`,
 `chromium-review` in `pptx-review.yml`, `audit` in `vendor-catalog-audit.yml`)
 therefore use `enable-cache: true` and `prune-cache: true`, and set `save-cache` to
 true only on `main`: pull requests restore the cache and never write it. The runs in

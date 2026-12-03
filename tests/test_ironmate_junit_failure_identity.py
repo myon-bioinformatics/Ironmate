@@ -100,7 +100,7 @@ def test_skip(): pass
 def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     import yaml
 
-    jobs = yaml.load((ROOT / '.github/workflows/python-tests.yml').read_text(),
+    jobs = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(),
                      Loader=yaml.BaseLoader)['jobs']
     steps = jobs['test']['steps']
     suite = next(s for s in steps if s.get('name') == 'Run default pytest suite (exclude heavy tests)')
@@ -172,7 +172,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
 def test_setup_junit_runs_before_tests_and_is_collected():
     import yaml
 
-    jobs = yaml.load((ROOT / ".github" / "workflows" / "python-tests.yml").read_text(),
+    jobs = yaml.load((ROOT / ".github" / "workflows" / "ci.yml").read_text(),
                      Loader=yaml.BaseLoader)["jobs"]
     expected = []
     lanes = [
@@ -223,7 +223,7 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
 def test_workflow_uses_locked_marp_tools():
     import yaml
 
-    config = yaml.load((ROOT / '.github/workflows/python-tests.yml').read_text(),
+    config = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(),
                        Loader=yaml.BaseLoader)
     jobs = config['jobs']
     assert config['permissions'] == {'contents': 'read'}

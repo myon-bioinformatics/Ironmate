@@ -37,5 +37,5 @@ def test_only_the_office_slide_model_remains_here():
     source = (ROOT / 'ironlib/studio_model.cjs').read_text(encoding='utf-8')
     assert all(name not in source for name in ('IronmateTools', 'pixelGridValidate',
                                                 'pixelGridResize', 'pixelGridSvg', 'pixelGridHeader'))
-    assert node("console.log(JSON.stringify([typeof C.validate, typeof C.textLayout, typeof D.layerPng]))")[:2] == [
+    assert node("console.log(JSON.stringify([typeof C.validate, typeof C.textLayout]))") == [
         'function', 'function']

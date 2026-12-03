@@ -97,6 +97,16 @@ def test_skip(): pass
     assert "2 failed, 1 passed, 1 skipped, 1 error" in result.stdout
 
 
+def _product_reports(collector):
+    inputs = collector["with"]
+    assert inputs["log-only"] == "${{ needs.ci-scope.outputs.product == 'false' }}"
+    expression = inputs["expected-reports"]
+    prefix = "${{ needs.ci-scope.outputs.product == 'false' && '[]' || '"
+    suffix = "' }}"
+    assert expression.startswith(prefix) and expression.endswith(suffix)
+    return json.loads(expression[len(prefix):-len(suffix)])
+
+
 def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     import yaml
 
@@ -152,8 +162,9 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
         reports.append(upload['with']['name'] + '/' +
                        ('junit.xml' if path.endswith('/') else Path(path).name))
     collector = jobs['failure-identity']
-    assert collector['needs'] == ['test', 'marp-integration']
-    assert collector['if'] == '${{ !cancelled() }}'
+    assert collector['needs'] == ['ci-scope', 'test', 'marp-integration', 'actionlint']
+    assert collector['if'] == ("${{ !cancelled() && (needs.ci-scope.outputs.product != 'false' "
+                               "|| contains(needs.*.result, 'failure')) }}")
     assert collector['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert collector['permissions'] == {'contents': 'read', 'actions': 'read'}
     assert collector['uses'].endswith('@main')  # 🔁 own reusable workflows follow main
@@ -165,7 +176,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert marp_upload['with']['if-no-files-found'] == 'error'
     assert marp_upload['with']['path'] == 'build/test-results/marp.xml'
     reports.append(marp_upload['with']['name'] + '/marp.xml')
-    assert json.loads(collector['with']['expected-reports'])[:len(reports)] == reports
+    assert _product_reports(collector)[:len(reports)] == reports
     assert collector['with']['artifact-pattern'] == 'junit-*'
 
 
@@ -194,8 +205,8 @@ def test_setup_junit_runs_before_tests_and_is_collected():
         filename = Path(upload["with"]["path"]).name
         expected.append(artifact + "/" + filename)
     collector = jobs["failure-identity"]
-    assert collector["needs"] == [job for job, _ in lanes]
-    reports = json.loads(collector["with"]["expected-reports"])
+    assert collector["needs"] == ["ci-scope", *(job for job, _ in lanes), "actionlint"]
+    reports = _product_reports(collector)
     assert reports[-len(expected):] == expected
 
 

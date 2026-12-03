@@ -16,7 +16,7 @@ on:
       - "package-lock.json"
       - "pyproject.toml"
       - "uv.lock"
-      - ".github/workflows/ci.yml"
+      - ".github/workflows/**"
   push:
     branches: [main]
     paths:
@@ -33,7 +33,7 @@ on:
       - "package-lock.json"
       - "pyproject.toml"
       - "uv.lock"
-      - ".github/workflows/ci.yml"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
@@ -42,7 +42,30 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  ci-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      product: ${{ steps.scope.outputs.product }}
+      lint: ${{ steps.scope.outputs.lint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        run: python3 -S scripts/ci_workflow_scope.py
+
+  actionlint:
+    needs: ci-scope
+    if: ${{ !cancelled() && needs.ci-scope.outputs.lint != 'false' }}
+    permissions:
+      contents: read
+    uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
+
   test:
+    needs: ci-scope
+    if: ${{ !cancelled() && needs.ci-scope.outputs.product != 'false' }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -206,6 +229,8 @@ jobs:
           retention-days: 14
 
   marp-integration:
+    needs: ci-scope
+    if: ${{ !cancelled() && needs.ci-scope.outputs.product != 'false' }}
     name: Marp real PPTX conversion
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -332,15 +357,16 @@ jobs:
           retention-days: 14
 
   failure-identity:
-    needs: [test, marp-integration]
-    if: ${{ !cancelled() }}
+    needs: [ci-scope, test, marp-integration, actionlint]
+    if: ${{ !cancelled() && (needs.ci-scope.outputs.product != 'false' || contains(needs.*.result, 'failure')) }}
     permissions:
       contents: read
       actions: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main
     with:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
-      expected-reports: '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]'
+      log-only: ${{ needs.ci-scope.outputs.product == 'false' }}
+      expected-reports: ${{ needs.ci-scope.outputs.product == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
       artifact-pattern: "junit-*"
       output-artifact: "failure-identity"
       producer-failed: ${{ contains(needs.*.result, 'failure') }}

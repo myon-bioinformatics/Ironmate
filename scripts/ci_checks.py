@@ -108,6 +108,10 @@ def _cmd_locate_browser(_args: argparse.Namespace) -> int:
 
 
 def _cmd_generate_pptx_review_fixtures(args: argparse.Namespace) -> int:
+    # `python scripts/ci_checks.py` puts scripts/ on sys.path, not the repo
+    # root, so make the in-repo ironlib package importable for the fixture.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
     module = runpy.run_path(str(ROOT / "tests/test_pptx_web_review_fixture.py"))
     module["generate"](args.out)
     return 0

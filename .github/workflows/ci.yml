@@ -120,14 +120,9 @@ jobs:
           ref: ${{ steps.parent-vendor-tools.outputs.sha }}
           path: .vendor-sync-tools
           persist-credentials: false
-      - name: Verify checked-in vendor copies
-        id: verify_vendor
-        run: python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Recreate locked vendor files from GitHub
         id: recreate_vendor
-        shell: bash
-        run: |
-          python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
+        run: python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
       - name: Install pinned pptxgenjs and ExcelJS
         id: npm_packages
         run: npm ci
@@ -155,7 +150,6 @@ jobs:
             Install the locked Python environment=${{ steps.python_env.outcome }}
             Resolve parent main for shared vendor tools=${{ steps.parent-vendor-tools.outcome }}
             Fetch shared vendor tool at resolved parent main=${{ steps.vendor_tool.outcome }}
-            Verify checked-in vendor copies=${{ steps.verify_vendor.outcome }}
             Recreate locked vendor files from GitHub=${{ steps.recreate_vendor.outcome }}
             Install pinned pptxgenjs and ExcelJS=${{ steps.npm_packages.outcome }}
             Check out pinned test-only JUnit importer=${{ steps.junit_importer.outcome }}

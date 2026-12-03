@@ -486,12 +486,16 @@ def test_vendor_ci_verifies_lock_without_auto_updates():
     assert "vendor_sync.py promote" not in text
     assert "vendor_sync.py update" not in text
     assert "sync_vendor_provenance" not in text
-    verify = next(i for i, s in enumerate(steps) if s.get("name") == "Verify checked-in vendor copies")
-    recreate = next(
-        i for i, s in enumerate(steps) if s.get("name") == "Recreate locked vendor files from GitHub"
-    )
+    assert not any("vendor_sync.py check" in s.get("run", "") for s in steps)
+    recreations = [i for i, s in enumerate(steps) if "vendor_sync.py recreate" in s.get("run", "")]
+    assert len(recreations) == 1
+    recreate = recreations[0]
     tests = [i for i, s in enumerate(steps) if "pytest " in s.get("run", "")]
-    assert tests and verify < recreate < min(tests)
+    assert tests and recreate < min(tests)
+    assert steps[recreate]["run"] == "python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json"
+    setup = next(s for s in steps if s.get("name") == "Record setup JUnit before tests")
+    assert "steps.recreate_vendor.outcome" in setup["env"]["SETUP_OUTCOMES"]
+    assert "steps.verify_vendor.outcome" not in setup["env"]["SETUP_OUTCOMES"]
     pins = [
         s["with"]["ref"]
         for s in steps

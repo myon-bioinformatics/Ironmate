@@ -79,8 +79,11 @@ def test_shared_apt_workflow_and_fail_closed_lists():
     assert install["shell"] == "bash"
     for expected in ("sudo python3 -S vendor/nano_apt.py",
                      "--list scripts/apt-ci-fonts.txt", "--list scripts/apt-ci-uno.txt",
-                     "--install --strict", "--archives", "--github-output", "fc-match", "soffice --version"):
+                     "--install --strict", "--archives", "--github-output"):
         assert expected in install["run"]
+    step_runs = [step.get("run", "") for step in steps]
+    assert any("fc-match" in r for r in step_runs)
+    assert any("soffice --version" in r for r in step_runs)
     assert "github.event_name == 'push'" in save["if"]
     assert "steps.apt_install.outputs.archives_changed == 'true'" in save["if"]
     assert all(not step.get("continue-on-error", False) for step in steps)

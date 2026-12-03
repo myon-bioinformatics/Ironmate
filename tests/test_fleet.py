@@ -85,6 +85,7 @@ class WorkflowConsolidation(unittest.TestCase):
         lint = fleet.workflow_job(ROOT, "actionlint", "ci.yml")
         self.assertIn("needs.ci-scope.outputs.lint != 'false'", lint)
         self.assertIn("reusable-actionlint.yml@main", lint)
+        self.assertIn("enforce-rfp: true", lint)
         collector = fleet.workflow_job(ROOT, "failure-identity", "ci.yml")
         self.assertIn("[ci-scope, test, marp-integration, actionlint]", collector)
         self.assertIn("log-only: ${{ needs.ci-scope.outputs.product == 'false' }}", collector)

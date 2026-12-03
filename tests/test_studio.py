@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 _LOAD_STUDIO = (
     "const fs=require('node:fs'),c=require('./ironlib/studio_model.cjs');"
-    "const C=c,D=c.slides,T=c.tools,input=JSON.parse(fs.readFileSync(0,'utf8'));"
+    "const C=c,D=c.slides,input=JSON.parse(fs.readFileSync(0,'utf8'));"
 )
 
 
@@ -32,5 +32,10 @@ def test_only_the_office_slide_model_remains_here():
             'ironlib/grid_output.py', 'ironlib/size_estimate.py', 'ironlib/svg_raster.py',
             'ironlib/dragowing_heatmap.py', 'vendor/workbench', 'vendor/pysaiyanweboo.py', 'vendor/pillow_min.py')
     assert not [name for name in gone if (ROOT / name).exists()]
-    assert node("console.log(JSON.stringify([typeof D.exportPptx, typeof T, typeof C.composition]))") == [
-        'function', 'object', 'undefined']
+    assert node("console.log(JSON.stringify([typeof D.exportPptx, typeof C.tools, typeof C.composition]))") == [
+        'function', 'undefined', 'undefined']
+    source = (ROOT / 'ironlib/studio_model.cjs').read_text(encoding='utf-8')
+    assert all(name not in source for name in ('IronmateTools', 'pixelGridValidate',
+                                                'pixelGridResize', 'pixelGridSvg', 'pixelGridHeader'))
+    assert node("console.log(JSON.stringify([typeof C.validate, typeof C.textLayout, typeof D.layerPng]))")[:2] == [
+        'function', 'function']

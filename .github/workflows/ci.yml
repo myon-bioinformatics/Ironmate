@@ -16,7 +16,7 @@ on:
       - "package-lock.json"
       - "pyproject.toml"
       - "uv.lock"
-      - ".github/workflows/python-tests.yml"
+      - ".github/workflows/ci.yml"
   push:
     branches: [main]
     paths:
@@ -33,7 +33,7 @@ on:
       - "package-lock.json"
       - "pyproject.toml"
       - "uv.lock"
-      - ".github/workflows/python-tests.yml"
+      - ".github/workflows/ci.yml"
 
 permissions:
   contents: read

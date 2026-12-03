@@ -60,7 +60,7 @@ def test_cccc_nano_apt_lock_identity_and_no_legacy_setup():
 
 
 def test_shared_apt_workflow_and_fail_closed_lists():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/python-tests.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["marp-integration"]
     assert job["runs-on"] == "ubuntu-26.04"
     assert job["timeout-minutes"] == 15
@@ -74,7 +74,7 @@ def test_shared_apt_workflow_and_fail_closed_lists():
     assert restore["with"]["key"] == save["with"]["key"]
     assert restore["with"]["key"].startswith("apt-ubuntu2604-nano-marp-")
     assert restore["with"]["restore-keys"] == "apt-ubuntu2604-nano-marp-"
-    assert "ubuntu2404" not in (ROOT / ".github/workflows/python-tests.yml").read_text(encoding="utf-8")
+    assert "ubuntu2404" not in (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert install["timeout-minutes"] == 8
     assert install["shell"] == "bash"
     for expected in ("sudo python3 -S vendor/nano_apt.py",
@@ -429,7 +429,7 @@ class RepositoryHygieneTest(unittest.TestCase):
                 failures.append(f"{path.relative_to(ROOT)}: pip install")
         self.assertEqual(failures, [], "\n".join(failures))
         for relative in (
-            ".github/workflows/python-tests.yml",
+            ".github/workflows/ci.yml",
             ".github/workflows/pptx-review.yml",
         ):
             text = (ROOT / relative).read_text(encoding="utf-8")
@@ -454,7 +454,7 @@ class RepositoryHygieneTest(unittest.TestCase):
 # ═══ · vendor automation ═════════════════════════════════════════════════════════════════════════════════
 # Regression checks for vendor verification CI wiring.
 
-WORKFLOW = ".github/workflows/python-tests.yml"
+WORKFLOW = ".github/workflows/ci.yml"
 
 
 def _workflow(workflow=WORKFLOW):
@@ -554,7 +554,7 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path):
         dest = tmp_path / entry["destination"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / entry["destination"], dest)
-    tools = ROOT / ".vendor-sync-tools"  # the parent checkout python-tests.yml makes
+    tools = ROOT / ".vendor-sync-tools"  # the parent checkout ci.yml makes
     if not (tools / "vendor_stage.py").is_file():
         pytest.skip("parent vendor tools checkout not present")
     steps = _workflow()["jobs"]["test"]["steps"]

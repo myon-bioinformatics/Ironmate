@@ -343,3 +343,4 @@ jobs:
       expected-reports: '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]'
       artifact-pattern: "junit-*"
       output-artifact: "failure-identity"
+      producer-failed: ${{ contains(needs.*.result, 'failure') }}

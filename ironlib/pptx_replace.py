@@ -9,7 +9,7 @@ if __package__ in (None, ""):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from ironlib.xml_structure import parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
+from ironlib.xml_structure import child_element, parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
 from ironlib.pptx import Presentation
 from ironlib.pptx.dml.color import RGBColor
 from ironlib.pptx.util import Pt
@@ -32,14 +32,6 @@ _DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _PRESENTATION = "http://schemas.openxmlformats.org/presentationml/2006/main"
 
 
-def _child(parent, ns, name):
-    nodes = [n for n in parent.childNodes
-             if n.nodeType == Node.ELEMENT_NODE and n.namespaceURI == ns and n.localName == name]
-    if len(nodes) != 1:
-        raise ValueError(f"expected exactly one native {name} element")
-    return nodes[0]
-
-
 def _named_shape(tree, name):
     if not isinstance(name, str) or not name.strip():
         raise ValueError("shape_name and reference_shape must be nonempty strings")
@@ -48,7 +40,7 @@ def _named_shape(tree, name):
     for n in tree.childNodes:
         if n.namespaceURI != _PRESENTATION or n.localName not in nonvisual:
             continue
-        props = _child(_child(n, _PRESENTATION, nonvisual[n.localName]), _PRESENTATION, "cNvPr")
+        props = child_element(child_element(n, _PRESENTATION, nonvisual[n.localName]), _PRESENTATION, "cNvPr")
         if props.getAttribute("name") == name:
             matches.append(n)
     if len(matches) != 1:
@@ -62,12 +54,12 @@ def _native_attribute(tree, rule):
     if operation in {"arrow_color", "arrowhead_type"}:
         if shape.localName != "cxnSp":
             raise ValueError(f"{operation} requires a native connector with a line-end arrow")
-        line = _child(_child(shape, _PRESENTATION, "spPr"), _DRAWING, "ln")
+        line = child_element(child_element(shape, _PRESENTATION, "spPr"), _DRAWING, "ln")
         if operation == "arrowhead_type":
             end, kind = rule["end"], rule["type"]
             if end not in ("head", "tail") or not isinstance(kind, str) or kind not in _ARROW_TYPES:
                 raise ValueError("arrowhead_type requires head/tail and a visible arrow type")
-            marker = _child(line, _DRAWING, end + "End")
+            marker = child_element(line, _DRAWING, end + "End")
             if marker.getAttribute("type") not in _ARROW_TYPES:
                 raise ValueError("arrowhead_type requires an existing visible marker on that end")
             return marker, "type", kind
@@ -75,7 +67,7 @@ def _native_attribute(tree, rule):
                    and n.localName in {"headEnd", "tailEnd"} and n.getAttribute("type") in _ARROW_TYPES
                    for n in line.childNodes):
             raise ValueError("arrow_color requires an explicit line-end arrow")
-        color = _child(_child(line, _DRAWING, "solidFill"), _DRAWING, "srgbClr")
+        color = child_element(child_element(line, _DRAWING, "solidFill"), _DRAWING, "srgbClr")
         if not color.hasAttribute("val"):
             raise ValueError("arrow_color requires an explicit RGB line color")
         return color, "val", str(_rgb(rule["color"]))
@@ -83,15 +75,15 @@ def _native_attribute(tree, rule):
     if shape.localName != "sp":
         raise ValueError(f"{operation} requires a top-level native shape")
     if operation == "text_frame_top":
-        return _child(_child(shape, _PRESENTATION, "txBody"), _DRAWING, "bodyPr"), "anchor", "t"
+        return child_element(child_element(shape, _PRESENTATION, "txBody"), _DRAWING, "bodyPr"), "anchor", "t"
 
     def offset(node):
         if node.localName != "sp":
             raise ValueError("shape_top requires a native shape reference")
-        transform = _child(_child(node, _PRESENTATION, "spPr"), _DRAWING, "xfrm")
+        transform = child_element(child_element(node, _PRESENTATION, "spPr"), _DRAWING, "xfrm")
         if transform.getAttribute("rot") not in ("", "0"):
             raise ValueError("shape_top does not support rotated shapes")
-        position = _child(transform, _DRAWING, "off")
+        position = child_element(transform, _DRAWING, "off")
         if not position.hasAttribute("y"):
             raise ValueError("shape_top requires an explicit vertical position")
         return position
@@ -138,7 +130,7 @@ def _native_rules(source_bytes, rules):
                                 "count": 1, **receipt} for receipt in copied)
                 continue
             root = documents[member].documentElement
-            tree = _child(_child(root, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
+            tree = child_element(child_element(root, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
             element, attribute, target = _native_attribute(tree, rule)
             current = element.getAttribute(attribute)
             if "expected" in rule and current != rule["expected"]:

@@ -254,8 +254,22 @@ def _expanded_name(name):
     return None, name
 
 
-def _element_children(node):
+def element_children(node):
+    """Return only direct DOM element children, in document order."""
     return [child for child in node.childNodes if child.nodeType == Node.ELEMENT_NODE]
+
+
+def child_element(node, namespace, name, *, required=True):
+    """Resolve a direct expanded-name child; reject ambiguous matches."""
+    matches = [] if node is None else [
+        child for child in element_children(node)
+        if (child.namespaceURI, child.localName) == (namespace, name)
+    ]
+    if required and len(matches) != 1:
+        raise ValueError(f"expected exactly one native {name} element")
+    if len(matches) > 1:
+        raise ValueError("ambiguous native " + name)
+    return matches[0] if matches else None
 
 
 def select_element(document, path):
@@ -292,7 +306,7 @@ def select_element(document, path):
             selected = matches[0]
         else:
             raise ValueError("XML selector must match exactly one element")
-        candidates = _element_children(selected)
+        candidates = element_children(selected)
     return selected
 
 
@@ -357,7 +371,7 @@ def _inherited_xml_context(node):
 
 
 def _insert_at(parent, element, index):
-    children = _element_children(parent)
+    children = element_children(parent)
     if type(index) is not int or not 0 <= index <= len(children):
         raise ValueError("insertion index out of range")
     parent.insertBefore(element, children[index] if index < len(children) else None)
@@ -470,7 +484,7 @@ def _apply_xml_rule(document, rule, imported):
             node.parentNode.replaceChild(_fragment(document, rule["xml"]), node)
     else:
         children = list(node.childNodes)
-        elements = _element_children(node)
+        elements = element_children(node)
         order = rule["order"]
         if (type(order) is not list or any(type(i) is not int for i in order)
                 or sorted(order) != list(range(len(elements)))):

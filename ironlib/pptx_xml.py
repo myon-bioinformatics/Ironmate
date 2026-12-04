@@ -3,12 +3,11 @@
 from contextlib import ExitStack
 from os.path import lexists
 from pathlib import Path
-from xml.dom import Node
 from zipfile import ZipFile
 
 from ironlib.pptx_mapping import ANS, PNS
 from ironlib.pptx_ooxml import publish_pptx_edit, validated_slide_members
-from ironlib.xml_structure import edit_xml, parse_xml_document, serialize_xml_document
+from ironlib.xml_structure import child_element, edit_xml, element_children, parse_xml_document, serialize_xml_document
 
 
 def _destination(source, destination):
@@ -31,23 +30,9 @@ def _color(value, label):
     return value[1:].upper()
 
 
-def _children(node):
-    return [child for child in node.childNodes if child.nodeType == Node.ELEMENT_NODE]
-
-
-def _child(node, namespace, name):
-    if node is None:
-        return None
-    matches = [child for child in _children(node)
-               if (child.namespaceURI, child.localName) == (namespace, name)]
-    if len(matches) > 1:
-        raise ValueError("ambiguous native " + name)
-    return matches[0] if matches else None
-
-
 def _rgb_element(parent, message):
-    fill = _child(parent, ANS, "solidFill")
-    children = _children(fill) if fill is not None else []
+    fill = child_element(parent, ANS, "solidFill", required=False)
+    children = element_children(fill) if fill is not None else []
     if len(children) != 1 or (children[0].namespaceURI, children[0].localName) != (ANS, "srgbClr"):
         raise ValueError(message)
     return children[0]
@@ -63,7 +48,7 @@ def _set(node, name, value):
 def _named_shape(document, name):
     matches = []
     for node in document.getElementsByTagNameNS(PNS, "sp"):
-        props = _child(_child(node, PNS, "nvSpPr"), PNS, "cNvPr")
+        props = child_element(child_element(node, PNS, "nvSpPr", required=False), PNS, "cNvPr", required=False)
         if props is not None and props.getAttribute("name") == name:
             matches.append(node)
     if len(matches) != 1:
@@ -72,18 +57,18 @@ def _named_shape(document, name):
 
 
 def _shape_changes(document, shape_name, *, fill=None, line=None, geometry=()):
-    props = _child(_named_shape(document, shape_name), PNS, "spPr")
+    props = child_element(_named_shape(document, shape_name), PNS, "spPr", required=False)
     if props is None:
         raise ValueError("shape properties missing")
     changes = []
     if fill is not None:
         changes.append((_rgb_element(props, "explicit RGB shape fill required"), "val", fill))
     if line is not None:
-        changes.append((_rgb_element(_child(props, ANS, "ln"),
+        changes.append((_rgb_element(child_element(props, ANS, "ln", required=False),
                                      "explicit RGB shape line required"), "val", line))
     if geometry:
-        xfrm = _child(props, ANS, "xfrm")
-        off, ext = _child(xfrm, ANS, "off"), _child(xfrm, ANS, "ext")
+        xfrm = child_element(props, ANS, "xfrm", required=False)
+        off, ext = child_element(xfrm, ANS, "off", required=False), child_element(xfrm, ANS, "ext", required=False)
         if off is None or ext is None:
             raise ValueError("explicit shape geometry required")
         changes.extend((off if key in ("x", "y") else ext, key, str(value))
@@ -126,7 +111,7 @@ def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=N
             prepared = []
             # Validate all runs before mutation, including the explicit RGB rule.
             for run in runs:
-                props = _child(run, ANS, "rPr")
+                props = child_element(run, ANS, "rPr", required=False)
                 target = _rgb_element(props, "explicit RGB run color required") if color is not None else None
                 prepared.append((run, props, target))
             changed = False

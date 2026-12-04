@@ -103,7 +103,7 @@ def reorder_sld_id_lst(payload, display_indexes):
     path = [_q('p', 'presentation'), _q('p', 'sldIdLst')]
     with xml_structure.parse_xml_document(payload) as document:
         listing = xml_structure.select_element(document, path)
-        children = [node for node in listing.childNodes if node.nodeType == Node.ELEMENT_NODE]
+        children = xml_structure.element_children(listing)
         if any((node.namespaceURI, node.localName) != (PNS, "sldId") for node in children):
             raise ValueError("unsupported child in slide display list")
         ids = [node.getAttribute("id") for node in children]

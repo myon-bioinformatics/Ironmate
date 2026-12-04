@@ -10,6 +10,7 @@ from ironlib.pptx.enum.shapes import MSO_CONNECTOR
 from ironlib.pptx.enum.text import MSO_ANCHOR
 from ironlib.pptx.util import Inches
 from ironlib.pptx_replace import transform
+from ironlib.xml_structure import child_element, element_children
 
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -18,6 +19,24 @@ MEMBER = "ppt/slides/slide1.xml"
 
 def first(node, ns, name):
     return node.getElementsByTagNameNS(ns, name)[0]
+
+
+def test_shared_dom_child_lookup_is_direct_and_namespace_aware():
+    root = minidom.parseString(
+        '<r xmlns:a="urn:a" xmlns:b="urn:b"><!-- ignored --><a:x/><b:x/>'
+        '<a:y><a:z/></a:y><a:dup/><a:dup/></r>'
+    ).documentElement
+    assert len(element_children(root)) == 5
+    assert child_element(root, "urn:a", "x").namespaceURI == "urn:a"
+    assert child_element(root, "urn:b", "x").namespaceURI == "urn:b"
+    assert child_element(root, "urn:a", "z", required=False) is None
+    assert child_element(None, "urn:a", "z", required=False) is None
+    with pytest.raises(ValueError, match="exactly one"):
+        child_element(root, "urn:a", "z")
+    with pytest.raises(ValueError, match="exactly one"):
+        child_element(root, "urn:a", "dup")
+    with pytest.raises(ValueError, match="ambiguous"):
+        child_element(root, "urn:a", "dup", required=False)
 
 
 @pytest.fixture

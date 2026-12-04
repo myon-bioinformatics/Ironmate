@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ironlib.pptx_render import render_bytes
+from ironlib.xml_structure import stage_new_package
 
 
 def parse_blocks(text):
@@ -53,15 +54,8 @@ def generate(source, output):
         manifest.append({**block, "shape_name": name})
     data = render_bytes({"width": 10, "height": 7.5, "slides": [{"objects": objects}]})
 
-    try:
-        with dst.open("xb") as stream:
-            stream.write(data)
-    except Exception:
-        # Only remove the file if this process successfully created it.
-        # The caller must not concurrently reuse the output path.
-        if dst.exists():
-            dst.unlink()
-        raise
+    with stage_new_package(dst) as staged:
+        staged.write_bytes(data)
     return {"output": str(dst), "blocks": manifest}
 
 

@@ -4,6 +4,8 @@ Run from the repository root: python -m tests.fixture_pptx_layout OUTPUT_DIR
 """
 import argparse, hashlib, json, subprocess, tempfile
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 from PIL import Image, ImageChops
 
@@ -13,6 +15,7 @@ from tests.pptx_fixture_model.enum.shapes import MSO_SHAPE
 from tests.pptx_fixture_model.util import Inches, Pt
 
 from ironlib.pptx_layout import arrange
+from ironlib.xml_structure import write_replaced_members
 
 # Literal acceptance coordinates in rule ID order. Do not derive these with the
 # layout algorithm: they are the independent oracle for tests and reference decks.
@@ -73,14 +76,24 @@ def generate(directory):
             f'{k} = {json.dumps(v)}' for k, v in rule.items()) + '\n', encoding='utf-8')
         output = directory / f'{name}.pptx'
         result = arrange(source, [rule], destination=output)
-        # Independent reference: python-pptx setters and literal coordinates,
-        # never arrange(), its preview, or coordinates read from its output.
-        reference = Presentation(source)
-        by_id = {s.shape_id: s for s in reference.slides[0].shapes}
-        for shape_id, (left, top) in zip(IDS, expected):
-            by_id[shape_id].left = round(left * 914400)
-            by_id[shape_id].top = round(top * 914400)
-        reference.save(directory / f'{name}-expected.pptx')
+        # Independent oracle: literal coordinates applied directly to the
+        # source XML, never arrange(), its preview, or its calculated output.
+        member = 'ppt/slides/slide1.xml'
+        ns = {'p': 'http://schemas.openxmlformats.org/presentationml/2006/main',
+              'a': 'http://schemas.openxmlformats.org/drawingml/2006/main'}
+        positions = dict(zip(IDS, expected))
+        with ZipFile(source) as original:
+            slide = ET.fromstring(original.read(member))
+            for shape in slide.findall('./p:cSld/p:spTree/p:sp', ns):
+                shape_id = int(shape.find('./p:nvSpPr/p:cNvPr', ns).get('id'))
+                if shape_id in positions:
+                    left, top = positions.pop(shape_id)
+                    off = shape.find('./p:spPr/a:xfrm/a:off', ns)
+                    off.set('x', str(round(left * 914400)))
+                    off.set('y', str(round(top * 914400)))
+            assert not positions
+            write_replaced_members(original, directory / f'{name}-expected.pptx',
+                                   {member: ET.tostring(slide, encoding='utf-8', xml_declaration=True)})
         manifest['cases'].append({'name': name, 'rule': rule,
                                   'expected_inches_in_id_order': expected, 'result': result})
     manifest['files'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()

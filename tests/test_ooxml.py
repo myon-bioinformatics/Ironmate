@@ -582,16 +582,24 @@ def test_no_text_is_unsupported(tmp_path):
 
 # ═══ · pptx layout ═══════════════════════════════════════════════════════════════════════════════════════
 
-@pytest.fixture
-def deck(tmp_path):
+def _make_layout_deck(path, *, connected=False, rotated=False):
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     for i in range(4):
         s = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(.1), Inches(.1), Inches(1 + i * .1), Inches(.5))
         s.text = f'Card {i}'
-    path = tmp_path / 'source.pptx'
+    if connected:
+        connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, 0, 0, 100, 100)
+        connector.begin_connect(slide.shapes[0], 0)
+    if rotated:
+        slide.shapes[0].rotation = 20
     prs.save(path)
     return path
+
+
+@pytest.fixture
+def deck(tmp_path):
+    return _make_layout_deck(tmp_path / 'source.pptx')
 
 def rule():
     return dict(pattern='grid', slide=1, shape_ids=[2,3,4,5], columns=2, x=1, y=1, gap_x=.2, gap_y=.3)
@@ -632,20 +640,11 @@ def test_no_overwrite(deck):
         arrange(deck,[rule()],destination=deck)
     assert deck.read_bytes() == before
 
-def test_connected_and_rotated_shapes_rejected(deck,tmp_path):
-    from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR
-    prs = Presentation(deck)
-    slide = prs.slides[0]
-    connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT,0,0,100,100)
-    connector.begin_connect(slide.shapes[0],0)
-    connected = tmp_path / 'connected.pptx'
-    prs.save(connected)
+def test_connected_and_rotated_shapes_rejected(tmp_path):
+    connected = _make_layout_deck(tmp_path / 'connected.pptx', connected=True)
     with pytest.raises(ValueError,match='routing'):
         arrange(connected,[rule()],dry_run=True)
-    prs = Presentation(deck)
-    prs.slides[0].shapes[0].rotation = 20
-    rotated = tmp_path / 'rotated.pptx'
-    prs.save(rotated)
+    rotated = _make_layout_deck(tmp_path / 'rotated.pptx', rotated=True)
     with pytest.raises(ValueError,match='unrotated'):
         arrange(rotated,[rule()],dry_run=True)
 
@@ -2727,3 +2726,12 @@ def test_pptx_display_order_and_dimensions_share_one_presentation_read(tmp_path,
         assert members == ["ppt/slides/slide2.xml", "ppt/slides/slide3.xml", "ppt/slides/slide1.xml"]
         assert width > 0 and height > 0
         assert len(reads) == 1
+
+
+def test_fixture_readback_cannot_rewrite_a_loaded_package(deck, tmp_path):
+    destination = tmp_path / "must-not-exist.pptx"
+    original = deck.read_bytes()
+    with pytest.raises(ValueError, match="read-only"):
+        Presentation(deck).save(destination)
+    assert not destination.exists()
+    assert deck.read_bytes() == original

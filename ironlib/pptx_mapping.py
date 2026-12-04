@@ -694,8 +694,8 @@ def canonical_spec(spec):
 def describe_slide(payload):
     """Best-effort drawable list. Unknown elements are ``{'op': 'opaque'}``.
 
-    The reversible reader raises on those elements. Package inspection and the
-    compatibility shim still need to walk Marp slides that contain pictures.
+    The reversible reader raises on those elements. Package inspection and
+    fixture readback still need to walk Marp slides that contain pictures.
     """
     root = ET.fromstring(payload)
     csld = _child(root, 'p', 'cSld')

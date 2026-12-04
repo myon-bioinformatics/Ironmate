@@ -226,10 +226,6 @@ class _BaseShape:
         self.has_text_frame = False
         self.shape_type = 1
 
-    def _touch(self):
-        if self._slide is not None:
-            self._slide._dirty = True
-
     @property
     def left(self):
         return Emu(self._x)
@@ -237,7 +233,6 @@ class _BaseShape:
     @left.setter
     def left(self, value):
         self._x = int(value)
-        self._touch()
 
     @property
     def top(self):
@@ -246,7 +241,6 @@ class _BaseShape:
     @top.setter
     def top(self, value):
         self._y = int(value)
-        self._touch()
 
     @property
     def width(self):
@@ -255,7 +249,6 @@ class _BaseShape:
     @width.setter
     def width(self, value):
         self._w = int(value)
-        self._touch()
 
     @property
     def height(self):
@@ -264,7 +257,6 @@ class _BaseShape:
     @height.setter
     def height(self, value):
         self._h = int(value)
-        self._touch()
 
     @property
     def rotation(self):
@@ -273,7 +265,6 @@ class _BaseShape:
     @rotation.setter
     def rotation(self, value):
         self._rotation = float(value)
-        self._touch()
 
     def _box(self):
         options = {
@@ -307,7 +298,6 @@ class Shape(_BaseShape):
         for index, line in enumerate(lines):
             paragraph = self.text_frame.paragraphs[0] if index == 0 else self.text_frame.add_paragraph()
             paragraph.add_run().text = line
-        self._touch()
 
     def to_spec(self):
         options = self._box()
@@ -349,11 +339,9 @@ class Connector(_BaseShape):
 
     def begin_connect(self, shape, index):
         self._start = {'id': int(shape.shape_id), 'idx': int(index)}
-        self._touch()
 
     def end_connect(self, shape, index):
         self._end = {'id': int(shape.shape_id), 'idx': int(index)}
-        self._touch()
 
     def to_spec(self):
         from ironlib.pptx_spec import line_box
@@ -465,14 +453,12 @@ class Shapes(list):
         shape = Shape(self._slide, self._id(), self._slide._auto_name(prst), prst)
         shape._x, shape._y, shape._w, shape._h = int(left), int(top), int(width), int(height)
         self.append(shape)
-        self._slide._dirty = True
         return shape
 
     def add_textbox(self, left, top, width, height):
         shape = Shape(self._slide, self._id(), self._slide._auto_name('textbox'), 'rect', text_box=True)
         shape._x, shape._y, shape._w, shape._h = int(left), int(top), int(width), int(height)
         self.append(shape)
-        self._slide._dirty = True
         return shape
 
     def add_connector(self, kind, x1, y1, x2, y2):
@@ -480,7 +466,6 @@ class Shapes(list):
             raise ValueError('only straight connectors are supported')
         shape = Connector(self._slide, self._id(), self._slide._auto_name('connector'), x1, y1, x2, y2)
         self.append(shape)
-        self._slide._dirty = True
         return shape
 
     def add_table(self, rows, cols, left, top, width, height):
@@ -493,7 +478,6 @@ class Shapes(list):
         body = [{'h': row_h, 'cells': [{} for _ in range(cols)]} for _ in range(rows)]
         shape = TableShape(self._slide, self._id(), self._slide._auto_name('table'), options, body)
         self.append(shape)
-        self._slide._dirty = True
         return shape
 
 
@@ -504,12 +488,9 @@ class Slide:
         self.shapes = Shapes(self)
         self.background = type('Background', (), {})()
         self.background.fill = FillFormat(inherited=True)
-        self._dirty = False
         self._next = 2
         self._counters = {}
         self._member = f'ppt/slides/slide{creation_index + 1}.xml'
-        self._raw = None
-        self._reversible = True
         self.part = type('Part', (), {'partname': '/' + self._member})()
 
     def _next_id(self):
@@ -525,10 +506,6 @@ class Slide:
         return f'{label} {self._counters[kind]}'
 
     def to_xml(self):
-        if not self._reversible:
-            if self._dirty:
-                raise ValueError('this slide is outside the reversible subset and cannot be rewritten')
-            return self._raw
         slide = {'objects': [shape.to_spec() for shape in self.shapes]}
         fill = self.background.fill
         if fill.type == MSO_FILL_TYPE.SOLID and fill.fore_color.type == MSO_COLOR_TYPE.RGB:
@@ -576,9 +553,8 @@ class Presentation:
         self.slide_height = 6858000
         self.slides = Slides(self)
         self.slide_layouts = SlideLayouts()
-        self._source = None
-        self._source_bytes = None
-        if source is not None:
+        self._loaded = source is not None
+        if self._loaded:
             self._load(source)
 
     def _load(self, source):
@@ -586,9 +562,7 @@ class Presentation:
         if hasattr(source, 'read'):
             data = source.read()
         else:
-            self._source = Path(source)
-            data = self._source.read_bytes()
-        self._source_bytes = data
+            data = Path(source).read_bytes()
         with ZipFile(io.BytesIO(data)) as archive:
             members, (self.slide_width, self.slide_height) = slide_members_and_size(archive)
             payloads = {member: archive.read(member) for member in members}
@@ -598,16 +572,11 @@ class Presentation:
             slide = Slide(self, index)
             slide._member = member
             slide.part.partname = '/' + member
-            slide._raw = payloads[member]
-            ops = {item['op'] for item in described['drawables']}
-            slide._reversible = not (ops & {'opaque', 'picture'})
             self._populate(slide, described)
-            slide._dirty = False
             self.slides._created.append(slide)
         by_member = {slide._member: slide for slide in self.slides._created}
         for member in members:
             self.slides._sldIdLst.append(_SlideRef(by_member[member]))
-        self._loaded_display = [slide.creation_index for slide in self.slides]
 
     def _populate(self, slide, described):
         if described.get('background'):
@@ -623,52 +592,25 @@ class Presentation:
         slide._next = highest + 1
 
     def save(self, target):
-        if self._source_bytes is None:
-            payloads, backgrounds, display = [], [], []
-            created = {slide: index for index, slide in enumerate(self.slides._created)}
-            for ref in self.slides._sldIdLst:
-                display.append(created[ref.slide])
-            for slide in self.slides._created:
-                payloads.append(slide.to_xml())
-                fill = slide.background.fill
-                backgrounds.append({'background': {'color': str(fill.fore_color.rgb)}} if fill.type == MSO_FILL_TYPE.SOLID and fill.fore_color.rgb else {})
-            if not payloads:
-                raise ValueError('presentation has no slides')
-            shell = {'width': self.slide_width / 914400, 'height': self.slide_height / 914400, 'slides': backgrounds}
-            data = _package_bytes(shell, payloads, display=display)
-        else:
-            data = self._save_loaded()
+        """Construct a new fixture only. Readback is not an editing path."""
+        if self._loaded:
+            raise ValueError('loaded fixture presentations are read-only')
+        payloads, backgrounds, display = [], [], []
+        created = {slide: index for index, slide in enumerate(self.slides._created)}
+        for ref in self.slides._sldIdLst:
+            display.append(created[ref.slide])
+        for slide in self.slides._created:
+            payloads.append(slide.to_xml())
+            fill = slide.background.fill
+            backgrounds.append({'background': {'color': str(fill.fore_color.rgb)}} if fill.type == MSO_FILL_TYPE.SOLID and fill.fore_color.rgb else {})
+        if not payloads:
+            raise ValueError('presentation has no slides')
+        shell = {'width': self.slide_width / 914400, 'height': self.slide_height / 914400, 'slides': backgrounds}
+        data = _package_bytes(shell, payloads, display=display)
         if hasattr(target, 'write'):
             target.write(data)
         else:
             Path(target).write_bytes(data)
-
-    def _save_loaded(self):
-        from ironlib.pptx_mapping import normalized_xml
-        from ironlib.pptx_ooxml import reorder_sld_id_lst, set_sld_sz, slide_size
-        from ironlib.xml_structure import write_replaced_members
-        replacements = {}
-        with ZipFile(io.BytesIO(self._source_bytes)) as original:
-            width, height = slide_size(original)
-            display = [slide.creation_index for slide in self.slides]
-            presentation = original.read('ppt/presentation.xml')
-            if (width, height) != (self.slide_width, self.slide_height) or display != self._loaded_display:
-                presentation = set_sld_sz(presentation, self.slide_width, self.slide_height)
-                inverse = [0] * len(self._loaded_display)
-                for position, creation in enumerate(self._loaded_display):
-                    inverse[creation] = position
-                presentation = reorder_sld_id_lst(presentation, inverse)
-                presentation = reorder_sld_id_lst(presentation, display)
-                replacements['ppt/presentation.xml'] = presentation
-            for slide in self.slides._created:
-                if not slide._reversible:
-                    continue
-                payload = slide.to_xml()
-                if normalized_xml(payload) != normalized_xml(slide._raw):
-                    replacements[slide._member] = payload
-            buffer = io.BytesIO()
-            write_replaced_members(original, buffer, replacements)
-        return buffer.getvalue()
 
 
 def _shape_from_drawable(slide, item):
@@ -680,7 +622,6 @@ def _shape_from_drawable(slide, item):
         shape = Shape(slide, shape_id, item.get('name') or '', 'rect', text_box=True)
         if item.get('text'):
             shape.text = item['text']
-            slide._dirty = False
         shape.has_text_frame = bool(item.get('text'))
         return shape
     if op == 'table':

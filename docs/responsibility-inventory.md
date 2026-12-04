@@ -35,15 +35,16 @@ At this inventory revision, the local `vendor-catalog.json` had **31 suggested/r
 Current `pyproject.toml` still declares `requires-python = ">=3.11"`;
 the program-wide intended floor is 3.12, requiring a separate package/lock/CI review.
 
-The largest evidence items include `docs/evidence/survey-holdout/results.json.gz` (1,640,476 bytes), `docs/evidence/studio-quality-selection/results.json` (553,267 bytes), and 231 paths under `docs/evidence/studio-quality/` (734,870 bytes). They are storage candidates **only if** fixtures, publication, analyses and reproducibility references have been audited. No historical measurements were deleted in this PR.
+The largest evidence items include `docs/evidence/studio-quality-selection/results.json` (553,267 bytes), and 231 paths under `docs/evidence/studio-quality/` (734,870 bytes). They are storage candidates **only if** fixtures, publication, analyses and reproducibility references have been audited. No historical measurements were deleted in this PR.
 
 ## Findings and order of operations
 
 1. **Fixed now — dead test-catalog entry:** `ironmate.py tests list` advertised `node tests/slides_browser.cjs` even though the script no longer exists. Remove that phantom `node` entry completely; Python pytest already runs the real headless Node PPTX tests. Update its regression and the archived studio guide. No substitute implementation or compatibility alias.
 2. **Removed — unused vendor copies:** the WebP conversion scripts, HelpYouBuildServer, OCI cost analysis and `yourself` are absent from main at `fbb28ce74cbfc9865b09b29df565607f17294eae`. Do not re-enroll them from the historical inventory without a real Office consumer.
 3. **Split — Office export and browser editing:** `ironlib/studio_model.cjs` retains native Office export. PSWB owns browser pixel-grid and workspace history; the copied APIs are absent from current Ironmate. Portfolio pin migration and publication are verified separately.
-4. **Next — archive evidence scope:** classify `docs/evidence/studio-quality*`, `studio-delivery/`, `image-studio/`, `survey-holdout/`, and `three-way/five-way-survey/` into referenced regression fixtures, immutable study data and unused former UI screenshots. Retire unused files and stale links after negative-reference tests, not by directory-name heuristics.
-5. **Next — CI/packaging:** remove obsolete tests/workflows only when no unique verification is lost. Keep Marp real conversion, UNO, corrupt OOXML, XLSX and vendor-source identity checks. Consider moving the Python floor to 3.12 after updating lock/CI together. Keep `nano_apt` under CCCC ownership.
+4. **Moved — survey research:** the 3-Way/5-Way survey, survey holdout, adaptive fingerprint, bounded-error sensing, instance scene and stream adapter docs and their evidence live with their code in [PythDRagoras](https://github.com/myon-bioinformatics/PythDRagoras/tree/main/docs).
+5. **Next — archive evidence scope:** classify `docs/evidence/studio-quality*`, `studio-delivery/` and `image-studio/` into referenced regression fixtures, immutable study data and unused former UI screenshots. Retire unused files and stale links after negative-reference tests, not by directory-name heuristics.
+6. **Next — CI/packaging:** remove obsolete tests/workflows only when no unique verification is lost. Keep Marp real conversion, UNO, corrupt OOXML, XLSX and vendor-source identity checks. Consider moving the Python floor to 3.12 after updating lock/CI together. Keep `nano_apt` under CCCC ownership.
 
 ## Acceptance and completion
 

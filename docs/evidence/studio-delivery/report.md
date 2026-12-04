@@ -1,7 +1,7 @@
 # Image Studio: Pages, Base64, CLI and upscaling comparison
 
 2026-10-17. Additional verification of PR #110's Image Studio. The earlier
-[first experiment record](../image-studio/report.md) and [Three-Way Survey](../three-way-survey/report.md)
+[first experiment record](../image-studio/report.md) and [Three-Way Survey](https://github.com/myon-bioinformatics/PythDRagoras/blob/main/docs/evidence/three-way-survey/report.md)
 are not overwritten. This record verifies rendering and hand-off of synthetic stamps and known shapes;
 it evaluates something different from structure-detection IoU or natural-image restoration accuracy.
 

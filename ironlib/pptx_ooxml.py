@@ -6,9 +6,7 @@ from zipfile import ZipFile
 from ironlib.pptx_mapping import ANS, PNS, RNS, _q
 from ironlib import xml_structure
 
-def ordered_slide_members(package):
-    """Map declared display order to stored ZIP members via the shared decoder."""
-    presentation = ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
+def _ordered_slide_members(package, presentation):
     ids = presentation.find(_q('p', 'sldIdLst'))
     if ids is None:
         raise ValueError('slide order list missing')
@@ -17,25 +15,39 @@ def ordered_slide_members(package):
         [slide.get(_q('r', 'id')) for slide in ids.findall(_q('p', 'sldId'))])
 
 
-def slide_size(package):
-    root = ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
-    size = root.find(_q('p', 'sldSz'))
+def _slide_size(presentation):
+    size = presentation.find(_q('p', 'sldSz'))
     if size is None:
         raise ValueError('slide size missing')
     return int(size.get('cx')), int(size.get('cy'))
 
 
-def validated_slide_members(package):
-    """Return the display order after checking members and slide dimensions."""
-    members = ordered_slide_members(package)
-    slide_size(package)
-    return members
+def _presentation(package):
+    return ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
+
+
+def ordered_slide_members(package):
+    """Map declared display order to stored ZIP members."""
+    presentation = _presentation(package)
+    return _ordered_slide_members(package, presentation)
+
+
+def slide_size(package):
+    presentation = _presentation(package)
+    return _slide_size(presentation)
+
+
+def slide_members_and_size(package):
+    """Resolve display order and dimensions from one read of the presentation."""
+    presentation = _presentation(package)
+    return _ordered_slide_members(package, presentation), _slide_size(presentation)
 
 
 def require_package(path):
     """Open a PPTX and return its display-order slide count."""
     with ZipFile(path) as package:
-        return len(validated_slide_members(package))
+        members, _ = slide_members_and_size(package)
+        return len(members)
 
 
 def publish_pptx_edit(original, destination, replacements):

@@ -8,7 +8,7 @@ if __package__ in (None, ""):
         sys.path.insert(0, _root)
 
 from ironlib.pptx_mapping import RNS
-from ironlib.pptx_ooxml import ordered_slide_members, publish_pptx_edit, slide_size
+from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
 
 P = '{http://schemas.openxmlformats.org/presentationml/2006/main}'
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
@@ -37,8 +37,7 @@ def arrange(source, rules, *, destination=None, dry_run=False):
     with ZipFile(source) as original:
         if len(original.namelist()) != len(set(original.namelist())):
             raise ValueError('duplicate ZIP members unsupported')
-        members = ordered_slide_members(original)
-        width, height = slide_size(original)
+        members, (width, height) = slide_members_and_size(original)
         for rule_index, rule in enumerate(rules):
             mode, number, ids = rule.get('pattern'), rule.get('slide'), rule.get('shape_ids')
             if mode not in ('row', 'column', 'grid'):

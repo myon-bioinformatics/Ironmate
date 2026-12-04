@@ -12,7 +12,7 @@ if __package__ in (None, ""):
 
 from ironlib.mermaid_svg import render_mermaid
 from ironlib.pptx_inspect import inspect
-from ironlib.pptx_ooxml import append_objects, ordered_slide_members, publish_pptx_edit, require_package, slide_size
+from ironlib.pptx_ooxml import append_objects, publish_pptx_edit, require_package, slide_members_and_size
 from ironlib.pptx_spec import pattern_objects
 from ironlib.vendor_loader import load_vendored
 
@@ -36,8 +36,7 @@ def enrich(source, patterns, *, destination=None, dry_run=False):
     with ZipFile(source) as original:
         if len(original.namelist()) != len(set(original.namelist())):
             raise ValueError('duplicate ZIP members unsupported')
-        members = ordered_slide_members(original)
-        width, height = slide_size(original)
+        members, (width, height) = slide_members_and_size(original)
         pending = {member: original.read(member) for member in members}
         for index, spec in enumerate(patterns):
             objects = pattern_objects(spec, index=index, slide_count=len(members), slide_width=width, slide_height=height)

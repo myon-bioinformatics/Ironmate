@@ -15,8 +15,16 @@ def module(monkeypatch):
         return dict(repository=repo, commit=commit, source=source,
                     blob_sha='b' * 40, sha256='c' * 64)
     parent.inspect_source = inspect
+    # The parent catalog policy is real; source acquisition and low-level
+    # lock/path/hex checks belong to the separately tested vendor_sync boundary.
     parent.validate = lambda lock: lock
+    parent._path = lambda path: path
+    parent._hex = lambda value, size: value
     monkeypatch.setitem(sys.modules, 'vendor_sync', parent)
+    spec = importlib.util.spec_from_file_location('vendor_catalog', ROOT / 'vendor/vendor_catalog.py')
+    catalog = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(catalog)
+    monkeypatch.setitem(sys.modules, 'vendor_catalog', catalog)
     spec = importlib.util.spec_from_file_location('audit_under_test', ROOT / 'scripts/vendor_enrollment_audit.py')
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
@@ -27,7 +35,7 @@ def run_audit(tmp_path, monkeypatch, tools):
     audit, calls = module(monkeypatch)
     catalog = tmp_path / 'catalog.json'
     lock = tmp_path / 'lock.json'
-    catalog.write_text(json.dumps(dict(schema='vendor-catalog/1', tools=tools)))
+    catalog.write_text(json.dumps(dict(schema='vendor-catalog/1', tools=[dict(reason='test recommendation', **tool) for tool in tools])))
     lock.write_text(json.dumps(dict(schema='vendor-lock/1', files=[])))
     original = lock.read_bytes()
     rows = audit.audit(catalog, lock, tmp_path / 'out')
@@ -41,7 +49,7 @@ def test_missing_or_invalid_source_rejected_before_lookup(tmp_path, monkeypatch,
     audit, calls = module(monkeypatch)
     catalog = tmp_path / "catalog.json"
     lock = tmp_path / "lock.json"
-    tool = dict(repository="example/tool", commit="a" * 40)
+    tool = dict(repository="example/tool", commit="a" * 40, reason="test recommendation")
     if source is not None:
         tool["source"] = source
     catalog.write_text(json.dumps(dict(schema="vendor-catalog/1", tools=[tool])))
@@ -64,7 +72,8 @@ def test_retired_parent_sync_is_not_reenrolled(tmp_path, monkeypatch):
 
 def test_eligible_candidate_is_pinned_and_separate(tmp_path, monkeypatch):
     rows, proposed, calls = run_audit(tmp_path, monkeypatch, [dict(
-        repository='example/tool', source='tool.py', commit='a' * 40)])
+        repository='example/tool', source='tool.py', commit='a' * 40,
+        default_enrollment=dict(enrollment='enrolled', reason='explicit_test'))])
     assert rows[0]['status'] == 'verified_candidate'
     assert len(calls) == len(proposed['files']) == 2
     assert all(x['ref'] == x['commit'] == 'a' * 40 for x in proposed['files'])
@@ -73,9 +82,28 @@ def test_eligible_candidate_is_pinned_and_separate(tmp_path, monkeypatch):
 def test_consumer_skip_overrides_default(tmp_path, monkeypatch):
     rows, proposed, calls = run_audit(tmp_path, monkeypatch, [dict(
         repository='example/tool', source='tool.py', commit='a' * 40,
+        default_enrollment=dict(enrollment='enrolled', reason='explicit_test'),
         consumers={'myon-bioinformatics/Ironmate': dict(enrollment='skipped', reason='not_used')})])
     assert rows[0]['status'] == 'skipped_policy'
     assert proposed['files'] == [] and calls == []
+
+
+def test_unregistered_recommendation_is_not_implicitly_enrolled(tmp_path, monkeypatch):
+    rows, proposed, calls = run_audit(tmp_path, monkeypatch, [dict(
+        repository='example/tool', source='tool.py', commit='a' * 40)])
+    assert rows[0]['status'] == 'skipped_policy'
+    assert rows[0]['reason'] == 'explicit_consumer_only'
+    assert proposed['files'] == [] and calls == []
+
+
+def test_multiple_explicit_sources_share_one_verified_license(tmp_path, monkeypatch):
+    rows, proposed, calls = run_audit(tmp_path, monkeypatch, [
+        dict(repository='example/tool', source=source, commit='a' * 40,
+             default_enrollment=dict(enrollment='enrolled', reason='explicit_test'))
+        for source in ('tool.py', 'extra.py')])
+    assert [r['status'] for r in rows] == ['verified_candidate', 'verified_candidate']
+    assert [item['source'] for item in proposed['files']] == ['tool.py', 'LICENSE', 'extra.py']
+    assert len(calls) == 3
 
 
 def test_workflow_compares_adopted_lock_before_candidate_enrollment():
@@ -95,6 +123,11 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     assert 'cp build/vendor-enrollment-audit/proposed-vendor.lock.json vendor.lock.json' not in workflow_text
     assert "parent_vendor_tools_resolve.py" in workflow_text
     assert "steps.parent-vendor-tools.outputs.sha" in workflow_text
+    checkout = next(s for s in steps if s.get('with', {}).get('path') == '.vendor-audit-tools')
+    assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
+    assert {'vendor-catalog.json', 'vendor_catalog.py'} <= set(checkout['with']['sparse-checkout'].splitlines())
+    audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
+    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json'
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
     assert network_step["run"] == "uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py"
     install_step = next(s for s in steps if s.get("name") == "Install the locked Python environment")

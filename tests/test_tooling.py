@@ -586,30 +586,13 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path):
         assert hashlib.sha256(data).hexdigest() == meta["sha256"][name]
 
 
-# ═══ · vendor catalog snapshot ═══════════════════════════════════════════════════════════════════════════
-# Parent vendor catalog snapshot: visibility does not imply enrollment.
-
-def test_catalog_is_complete_and_explicit():
-    catalog = json.loads((ROOT / "vendor-catalog.json").read_text(encoding="utf-8"))
-    assert catalog["schema"] == "vendor-catalog/1"
-    tools = catalog["tools"]
-    assert len(tools) == 31
-    assert len({(item["repository"], item["source"]) for item in tools}) == len(tools)
-    assert any(item["repository"] == "myon-bioinformatics/cli_args" for item in tools)
-    assert any(item.get("default_enrollment", {}).get("enrollment") == "skipped" for item in tools)
-
-
-def test_catalog_enrollment_is_explicit_and_complete():
-    catalog = json.loads((ROOT / "vendor-catalog.json").read_text(encoding="utf-8"))
+# Parent catalog is acquired at the resolved parent SHA by the existing audit.
+def test_catalog_is_parent_owned_and_adopted_lock_is_explicit():
+    assert not (ROOT / "vendor-catalog.json").exists()
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     assert lock["schema"] == "vendor-lock/1"
-    assert lock["files"]  # Do not pin a count: safe vendor retirement must not break this contract.
+    assert lock["files"]
     locked = {(entry["repository"], entry["source"]) for entry in lock["files"]}
-    for item in catalog["tools"]:
-        if item.get("default_enrollment", {}).get("enrollment") == "skipped":
-            continue
-        source = item["source"]
-        assert (item["repository"], source) in locked
     assert ("myon-bioinformatics/cli_args", "cli_args.py") in locked
     assert len({entry["destination"].casefold() for entry in lock["files"]}) == len(lock["files"])
     retired = {"myon-bioinformatics/LINENotifyAPI_Template", "myon-bioinformatics/niconicoSearchAPI_Template",

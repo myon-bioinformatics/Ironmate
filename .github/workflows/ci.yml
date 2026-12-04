@@ -151,7 +151,7 @@ jobs:
             Install pinned pptxgenjs and ExcelJS=${{ steps.npm_packages.outcome }}
             Check out pinned test-only JUnit importer=${{ steps.junit_importer.outcome }}
             Compile all tracked Python sources before test collection=${{ steps.compile.outcome }}
-        run: python3 -S scripts/ci_setup_junit.py test build/test-results/setup.xml
+        run: python3 -S vendor/ci_setup_junit.py --suite-name test test build/test-results/setup.xml
       - name: Preserve setup JUnit before tests
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -334,7 +334,7 @@ jobs:
             Install CI fonts and UNO via CCCC nano_apt=${{ steps.apt_install.outcome }}
             Save apt downloads (main only, when changed)=${{ steps.apt_save.outcome }}
             Locate browser=${{ steps.locate_browser.outcome }}
-        run: python3 -S scripts/ci_setup_junit.py marp build/test-results/setup.xml
+        run: python3 -S vendor/ci_setup_junit.py --suite-name marp marp build/test-results/setup.xml
       - name: Preserve setup JUnit before tests
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

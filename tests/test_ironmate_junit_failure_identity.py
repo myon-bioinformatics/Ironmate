@@ -211,7 +211,7 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
 
     result = tmp_path / "setup.xml"
     completed = run_cli(
-        ROOT / "scripts/ci_setup_junit.py", "setup", str(result),
+        ROOT / "vendor/ci_setup_junit.py", "setup", str(result), "--suite-name", "setup",
         python_options=("-S",),
         env=dict(os.environ, SETUP_OUTCOMES="uv=success\nApt & fonts=failure\nbrowser=skipped\n"),
     )

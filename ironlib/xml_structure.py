@@ -605,7 +605,9 @@ def diff_xml(before, after, *, max_changes=256):
 
 
 def read_ooxml_part(source, member):
-    """Read the original bytes of one exact XML/relationship part, without parsing."""
+    """Read exact XML/relationship bytes; an open caller-owned ZIP stays open."""
+    if isinstance(source, ZipFile):
+        return _read_ooxml_member(source, member)
     with ZipFile(source) as package:
         return _read_ooxml_member(package, member)
 
@@ -622,7 +624,8 @@ def _read_ooxml_member(package, member):
             or not {"[Content_Types].xml", "_rels/.rels", member} <= set(names)):
         raise ValueError("missing or duplicate OOXML package parts")
     info = package.getinfo(member)
-    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16) or info.file_size > MAX_XML_BYTES:
+    if (info.is_dir() or info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16)
+            or info.file_size > MAX_XML_BYTES):
         raise ValueError("unsupported OOXML part")
     with package.open(info) as stream:
         raw = stream.read(MAX_XML_BYTES + 1)

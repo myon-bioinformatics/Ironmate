@@ -8,7 +8,7 @@ import json, shutil, subprocess, tempfile
 from pathlib import Path; from zipfile import ZipFile
 
 from ironlib.pptx_mapping import EMU_PER_INCH, canonical_spec, public_slide, read_slide_xml, write_slide_xml
-from ironlib.pptx_ooxml import ordered_slide_members, reorder_sld_id_lst, set_sld_sz
+from ironlib.pptx_ooxml import ordered_slide_members, reorder_sld_id_lst, set_sld_sz, slide_members_and_size
 from ironlib.xml_structure import copy_with_replacements
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,7 +85,6 @@ def write_new_package(path, spec, *, display=None):
 def read_package_spec(path):
     """Read a deck back into the public slide spec (display order, no shape ids)."""
     with ZipFile(path) as package:
-        from ironlib.pptx_ooxml import slide_size
-        cx, cy = slide_size(package)
-        slides = [public_slide(read_slide_xml(package.read(member))) for member in ordered_slide_members(package)]
+        members, (cx, cy) = slide_members_and_size(package)
+        slides = [public_slide(read_slide_xml(package.read(member))) for member in members]
     return {'width': cx / EMU_PER_INCH, 'height': cy / EMU_PER_INCH, 'slides': slides}

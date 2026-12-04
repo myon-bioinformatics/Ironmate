@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from ironlib.pptx_mapping import ANS, PNS
-from ironlib.pptx_ooxml import publish_pptx_edit, validated_slide_members
+from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
 from ironlib.xml_structure import child_element, edit_xml, element_children, parse_xml_document, serialize_xml_document
 
 
@@ -82,7 +82,8 @@ def set_slide_name(source, destination, *, slide=1, name="Diagram"):
         raise ValueError("name must be nonempty")
     source, destination = _destination(source, destination)
     with ZipFile(source) as original:
-        member = _member(validated_slide_members(original), slide)
+        parts, _ = slide_members_and_size(original)
+        member = _member(parts, slide)
         raw = original.read(member)
         replacement = edit_xml(raw, [{"operation": "set-attribute",
                                       "path": ["{" + PNS + "}sld", "{" + PNS + "}cSld"],
@@ -102,7 +103,8 @@ def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=N
         raise ValueError("bold must be boolean")
     source, destination = _destination(source, destination)
     with ZipFile(source) as original:
-        member = _member(validated_slide_members(original), slide)
+        parts, _ = slide_members_and_size(original)
+        member = _member(parts, slide)
         raw = original.read(member)
         with parse_xml_document(raw) as document:
             runs = list(document.getElementsByTagNameNS(ANS, "r"))
@@ -149,7 +151,8 @@ def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_
             geometry.append((key, value))
     source, destination = _destination(source, destination)
     with ZipFile(source) as package:
-        member = _member(validated_slide_members(package), slide)
+        parts, _ = slide_members_and_size(package)
+        member = _member(parts, slide)
         raw = package.read(member)
         with parse_xml_document(raw) as document:
             changed = _shape_changes(document, shape_name, fill=fill, line=line, geometry=geometry)
@@ -165,7 +168,7 @@ def edit_shape_fills(source, destination, rules):
         raise ValueError("nonempty rules list required")
     parsed, targets, changed = {}, set(), set()
     with ZipFile(source) as package, ExitStack() as stack:
-        parts = validated_slide_members(package)
+        parts, _ = slide_members_and_size(package)
         for rule in rules:
             if not isinstance(rule, dict) or set(rule) != {"slide", "shape_name", "fill_rgb"}:
                 raise ValueError("rule requires slide, shape_name, fill_rgb")

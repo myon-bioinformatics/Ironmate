@@ -582,7 +582,7 @@ class Presentation:
             self._load(source)
 
     def _load(self, source):
-        from ironlib.pptx_ooxml import ordered_slide_members, slide_size
+        from ironlib.pptx_ooxml import slide_members_and_size
         if hasattr(source, 'read'):
             data = source.read()
         else:
@@ -590,8 +590,7 @@ class Presentation:
             data = self._source.read_bytes()
         self._source_bytes = data
         with ZipFile(io.BytesIO(data)) as archive:
-            self.slide_width, self.slide_height = slide_size(archive)
-            members = ordered_slide_members(archive)
+            members, (self.slide_width, self.slide_height) = slide_members_and_size(archive)
             payloads = {member: archive.read(member) for member in members}
         order = sorted(payloads, key=lambda member: int(Path(member).stem.replace('slide', '')))
         for index, member in enumerate(order):

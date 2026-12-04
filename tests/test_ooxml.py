@@ -2711,3 +2711,23 @@ def test_office_order_readers_share_exact_part_and_duplicate_member_guard(tmp_pa
         with ZipFile(BytesIO(duplicated.getvalue())) as malformed:
             with pytest.raises(ValueError, match="missing or duplicate OOXML package parts"):
                 reader(malformed)
+
+def test_pptx_display_order_and_dimensions_share_one_presentation_read(tmp_path, monkeypatch):
+    from ironlib.pptx_ooxml import slide_members_and_size
+
+    path = tmp_path / "dimensions.pptx"
+    make_deck(path, reordered=True)
+    with ZipFile(path) as package:
+        open_member = package.open
+        reads = []
+
+        def track(member, *args, **kwargs):
+            if getattr(member, "filename", member) == "ppt/presentation.xml":
+                reads.append(member)
+            return open_member(member, *args, **kwargs)
+
+        monkeypatch.setattr(package, "open", track)
+        members, (width, height) = slide_members_and_size(package)
+        assert members == ["ppt/slides/slide2.xml", "ppt/slides/slide3.xml", "ppt/slides/slide1.xml"]
+        assert width > 0 and height > 0
+        assert len(reads) == 1

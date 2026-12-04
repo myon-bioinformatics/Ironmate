@@ -97,6 +97,22 @@ class WorkflowConsolidation(unittest.TestCase):
                 self.assertTrue(report["passed"], report)
                 self.assertGreater(report["detected"], 0)
 
+                if path == ".github/workflows/ci.yml":
+                    # A real reference sample may detect every selected mutant
+                    # without covering all of the declared workflow references.
+                    sampled = probe.probe_reference_mutations(
+                        source, replacements=replacements, check=check,
+                        seed=42, count=1)
+                    self.assertGreater(report["candidate_total"], 1, report)
+                    self.assertEqual(sampled["candidate_total"],
+                                     report["candidate_total"], sampled)
+                    self.assertEqual(sampled["selected_count"], 1, sampled)
+                    self.assertEqual(sampled["detected"], 1, sampled)
+                    self.assertFalse(sampled["all_candidates_selected"], sampled)
+                    self.assertFalse(sampled["passed"], sampled)
+                    self.assertEqual(sampled["status"], "incomplete", sampled)
+                    self.assertEqual((ROOT / path).read_text(encoding="utf-8"), source)
+
     def test_canonical_ci_preserves_product_and_lint_handoffs(self):
         self.assertFalse((ROOT / ".github/workflows/actionlint.yml").exists())
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

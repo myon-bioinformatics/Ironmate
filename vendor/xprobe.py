@@ -20,7 +20,7 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "mojibake_text", "restore_mojibake", "mojibake_scan", "decode_text", "readable_text",
            "python_symbols", "discover_files", "discover_python", "inspect_openxml", "xml_inventory",
            "openxml_relationship_target", "openxml_relationships",
-           "python_import_references", "discover_import_references"]
+           "python_import_references", "discover_import_references", "duplicate_python_symbols"]
 
 
 def _limit(value, name):
@@ -693,7 +693,7 @@ def search_files(root, pattern=None, *, regex=False, ignore_case=False,
     return report
 
 
-def python_symbols(source, *, pattern="*", kinds=()):
+def python_symbols(source, *, pattern="*", kinds=(), fingerprint=False):
     """Find Python definitions by shell-style name pattern, without importing.
 
     ``source`` is str or Python source bytes (encoding cookies/BOM supported).
@@ -704,7 +704,14 @@ def python_symbols(source, *, pattern="*", kinds=()):
     inherited/dynamically attached members and lambdas are not. This is source
     discovery, not unittest/pytest collection. SyntaxError is left to the caller;
     parsing follows the running interpreter's grammar and is not a sandbox.
+    With fingerprint=True, include a SHA-256 of the definition's AST (names,
+    signature, decorators, docstrings and body; no source coordinates).
+    Compare these only within the same Python AST grammar.
     """
+    from hashlib import sha256
+
+    if type(fingerprint) is not bool:
+        raise TypeError("fingerprint must be bool")
     if not isinstance(source, (str, bytes)):
         raise TypeError("source must be str or bytes")
     patterns = _globs((pattern,) if isinstance(pattern, str) else pattern)
@@ -723,8 +730,11 @@ def python_symbols(source, *, pattern="*", kinds=()):
             if (not kinds or kind in kinds) and any(
                     fnmatch.fnmatchcase(node.name, glob) or fnmatch.fnmatchcase(qualified, glob)
                     for glob in patterns):
-                rows.append({"name": node.name, "qualname": qualified,
-                             "kind": kind, "line": node.lineno})
+                row = {"name": node.name, "qualname": qualified,
+                       "kind": kind, "line": node.lineno}
+                if fingerprint:
+                    row["ast_sha256"] = sha256(ast.dump(node, include_attributes=False).encode("utf-8")).hexdigest()
+                rows.append(row)
             scope = qualified + "."
         pending.extend((child, scope) for child in ast.iter_child_nodes(node))
     return sorted(rows, key=lambda row: (row["qualname"], row["line"]))
@@ -958,7 +968,7 @@ def discover_files(root=".", *, include=("*",), exclude_dirs=_DEFAULT_EXCLUDE,
 
 def discover_python(root=".", *, include=("*.py",), patterns=("*",), kinds=(),
                     exclude_dirs=_DEFAULT_EXCLUDE, include_hidden=False,
-                    max_files=5000, max_bytes=1_000_000, max_symbols=1000):
+                    max_files=5000, max_bytes=1_000_000, max_symbols=1000, fingerprint=False):
     """Find Python definitions across files using injected filename/name rules.
 
     No test naming convention is built in. Multiple patterns are ORed; kinds
@@ -969,11 +979,58 @@ def discover_python(root=".", *, include=("*.py",), patterns=("*",), kinds=(),
     _limit(max_symbols, "max_symbols")
     # Validate filters even for empty roots; retain generator inputs once.
     patterns, kinds = _globs(patterns), _globs(kinds)
-    python_symbols("", pattern=patterns, kinds=kinds)
+    python_symbols("", pattern=patterns, kinds=kinds, fingerprint=fingerprint)
     return _discover_python_rows(root, include=include, exclude_dirs=exclude_dirs,
                                  include_hidden=include_hidden, max_files=max_files,
                                  max_bytes=max_bytes, max_rows=max_symbols, key="symbols",
-                                 reader=lambda source: python_symbols(source, pattern=patterns, kinds=kinds))
+                                 reader=lambda source: python_symbols(source, pattern=patterns, kinds=kinds,
+                                                                      fingerprint=fingerprint))
+
+
+def duplicate_python_symbols(roots=(".",), *, include=("*.py",), patterns=("*",),
+                             kinds=("function", "async_function"), exclude_dirs=_DEFAULT_EXCLUDE,
+                             include_hidden=False, max_files=5000, max_bytes=1_000_000,
+                             max_symbols=1000):
+    """Group identical definition ASTs across explicit, disjoint source roots.
+
+    Uses the same bounded discovery, not imports, execution, source-text
+    copying or a second AST traversal. Exact AST matches are review candidates:
+    enclosing scopes, globals and caller contracts can differ. File/symbol
+    limits apply per root. Empty/incomplete scans never certify absence.
+    """
+    import sys
+
+    if isinstance(roots, (str, os.PathLike)):
+        raise TypeError("roots must be a sequence of paths")
+    roots = tuple(Path(root) for root in roots)
+    if not 1 <= len(roots) <= 64:
+        raise ValueError("expected 1..64 source roots")
+    resolved = []
+    for root in roots:
+        current = root.resolve()
+        if any(current == other or current in other.parents or other in current.parents
+               for other in resolved):
+            raise ValueError("source roots must not overlap")
+        resolved.append(current)
+    include, patterns, kinds, exclude_dirs = map(_globs, (include, patterns, kinds, exclude_dirs))
+    by_hash, scans = {}, []
+    for root in roots:
+        scan = discover_python(root, include=include, patterns=patterns, kinds=kinds,
+                               exclude_dirs=exclude_dirs, include_hidden=include_hidden,
+                               max_files=max_files, max_bytes=max_bytes,
+                               max_symbols=max_symbols, fingerprint=True)
+        symbols = scan.pop("symbols")
+        scans.append({**scan, "symbol_count": len(symbols)})
+        for row in symbols:
+            digest = row.pop("ast_sha256")
+            by_hash.setdefault(digest, []).append({"root": str(root), **row})
+    groups = [{"ast_sha256": digest, "definitions": rows}
+              for digest, rows in sorted(by_hash.items()) if len(rows) > 1]
+    return {"schema": "xprobe-duplicate-python-symbols/1",
+            "python_version": list(sys.version_info[:3]),
+            "complete": all(r["scanned"] and not (r["errors"] or r["skipped"] or r["truncated"])
+                            for r in scans),
+            "scans": scans, "groups": groups}
 
 
 def discover_import_references(root=".", *, names, python_code_calls=(), include=("*.py",),
@@ -1235,8 +1292,8 @@ def case_factor_matrix():
             'rows': rows, 'uncovered_pairs': uncovered}
 
 
-# Python 3.9 retains the original exact fallback; 3.10+ avoids binary strings.
-_factor_popcount = getattr(int, 'bit_count', lambda value: bin(value).count('1'))
+# Instrumentation point for the exact greedy-selection benchmark.
+_factor_popcount = int.bit_count
 
 
 def _greedy_factor_cases(candidates, pairs, count):
@@ -1520,10 +1577,9 @@ def cases_from_junit(text, *, max_cases=1000, max_bytes=1_000_000,
 
 
 # --- structured config loading (TOML / YAML) -------------------------------
-# tomllib when the interpreter has it (3.11+); otherwise, and always for YAML,
-# Node 26+ with smol-toml / js-yaml resolved through NODE_PATH or the current
-# directory. A sibling ``vendor/njs_launch.py`` is used when that file is
-# present; a copied ``xprobe.py`` falls back to the stdlib launcher below.
+# TOML uses the standard library; YAML uses Node 26+ with js-yaml resolved
+# through NODE_PATH or the current directory, using the locked canonical
+# launcher at vendor/njs_launch.py relative to this module.
 # Text goes through stdin; the script is fixed; no input is evaluated.
 _NODE_LOADER = r"""
 const kind = process.argv[1];
@@ -1531,58 +1587,16 @@ let text = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => (text += c)).on('end', () => {
   try {
-    let value;
-    if (kind === 'toml') {
-      const toml = require('smol-toml');
-      value = toml.parse(text, {integersAsBigInt: 'asNeeded'});
-    } else {
-      const yaml = require('js-yaml');
-      const schema = kind === 'yaml-core' ? yaml.CORE_SCHEMA : yaml.FAILSAFE_SCHEMA;
-      value = yaml.load(text, {schema});
-    }
-    const tag = (v) => {
-      if (typeof v === 'bigint') return {'\u0000toml-int': v.toString()};
-      if (v && typeof v.toISOString === 'function') {
-        return {'\u0000toml-datetime': v.toISOString(), date: !!v.isDate && v.isDate(),
-          time: !!v.isTime && v.isTime(), local: !!v.isLocal && v.isLocal()};
-      }
-      if (Array.isArray(v)) return v.map(tag);
-      if (v && typeof v === 'object') {
-        const entries = Object.entries(v).map(([k, x]) => [k, tag(x)]);
-        // Quoted TOML keys can contain NUL: escape tables that resemble wire tags.
-        return ['\u0000toml-int', '\u0000toml-datetime', '\u0000toml-table'].some(k => Object.hasOwn(v, k))
-          ? {'\u0000toml-table': entries} : Object.fromEntries(entries);
-      }
-      return v;
-    };
-    process.stdout.write(JSON.stringify(kind === 'toml' ? tag(value) : (value === undefined ? null : value)));
+    const yaml = require('js-yaml');
+    const schema = kind === 'yaml-core' ? yaml.CORE_SCHEMA : yaml.FAILSAFE_SCHEMA;
+    const value = yaml.load(text, {schema});
+    process.stdout.write(JSON.stringify(value === undefined ? null : value));
   } catch (error) {
     process.stderr.write((error && error.code === 'MODULE_NOT_FOUND' ? 'missing:' : 'parse:') + String(error && error.message || error));
     process.exit(3);
   }
 });
 """
-
-
-def _from_node_toml(value):
-    import datetime
-    if isinstance(value, dict):
-        if "\u0000toml-int" in value:
-            return int(value["\u0000toml-int"])
-        if "\u0000toml-table" in value:
-            return {k: _from_node_toml(v) for k, v in value["\u0000toml-table"]}
-        if "\u0000toml-datetime" in value:
-            text = value["\u0000toml-datetime"]
-            if value.get("date"):
-                return datetime.date.fromisoformat(text[:10])
-            if value.get("time"):
-                return datetime.time.fromisoformat(text.split("T")[-1].rstrip("Z"))
-            stamp = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-            return stamp.replace(tzinfo=None) if value.get("local") else stamp
-        return {k: _from_node_toml(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_from_node_toml(v) for v in value]
-    return value
 
 
 _NJS_LAUNCH = None
@@ -1594,238 +1608,21 @@ def _sibling_njs_launch_path():
 
 
 def _njs_launch_module():
-    """Vendored launcher when it sits beside this file; otherwise stdlib.
-
-    Import and non-Node commands never call this. Only TOML-without-tomllib
-    and YAML need a launcher, and only those fail when Node itself is missing.
-    """
+    """Load the canonical launcher only when YAML is requested."""
     global _NJS_LAUNCH
     if _NJS_LAUNCH is None:
         path = _sibling_njs_launch_path()
-        if path.is_file():
-            spec = importlib.util.spec_from_file_location("_vendored_njs_launch", path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            # The vendored copy still floors at its parent's older default.
-            # xprobe's product floor is _MIN_NODE_MAJOR; enforce it here so
-            # the vendored path cannot run on a Node version below it.
-            module.MIN_NODE_MAJOR = max(module.MIN_NODE_MAJOR, _MIN_NODE_MAJOR)
-            _NJS_LAUNCH = module
-        else:
-            _NJS_LAUNCH = _stdlib_njs_launch()
+        if not path.is_file():
+            raise RuntimeError("YAML requires the canonical vendor/njs_launch.py (Node 26+)")
+        spec = importlib.util.spec_from_file_location("_vendored_njs_launch", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("cannot load canonical vendor/njs_launch.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if module.MIN_NODE_MAJOR < _MIN_NODE_MAJOR:
+            raise RuntimeError("canonical vendor/njs_launch.py must require Node 26+")
+        _NJS_LAUNCH = module
     return _NJS_LAUNCH
-
-
-def _stdlib_njs_launch():
-    """Minimal Node 26+ spawn used when ``vendor/njs_launch.py`` is absent.
-
-    Resolves like the vendored helper with ``env_var=None`` (PATH via
-    ``shutil.which``, not the ``NODE`` environment variable). Version misses
-    and launch failures use the same ``NodeNotFoundError`` / ``LaunchError``
-    shape ``_node_backend_error`` and ``_map_njs_launch_error`` already map.
-    """
-    import shutil
-    import subprocess
-    import threading
-    import types
-
-    class NodeNotFoundError(FileNotFoundError):
-        pass
-
-    class LaunchError(RuntimeError):
-        def __init__(self, message, *, code="ELAUNCHFAILURE", status=None, stdout=b"", stderr=b""):
-            super().__init__(message)
-            self.code = code
-            self.status = status
-            self.stdout = stdout
-            self.stderr = stderr
-
-    version_re = re.compile(r"(?:^|\s)v?(?P<major>\d+)(?:\.\d+)*", re.IGNORECASE)
-    probed = {}
-
-    def clear_probe_cache():
-        probed.clear()
-
-    def _reject_batch(path):
-        lowered = path.lower()
-        if lowered.endswith(".cmd") or lowered.endswith(".bat"):
-            raise NodeNotFoundError(
-                "njs_launch: node batch wrappers (.cmd/.bat) are not supported: " + path
-            )
-
-    def _probe(path, probe_timeout):
-        cached = probed.get(path)
-        if cached is not None:
-            return cached
-        _reject_batch(path)
-        try:
-            completed = subprocess.run(
-                (path, "--version"),
-                capture_output=True,
-                timeout=probe_timeout,
-                shell=False,
-                check=False,
-            )
-        except FileNotFoundError as exc:
-            raise NodeNotFoundError("njs_launch: node executable not found: " + path) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise NodeNotFoundError("njs_launch: node version probe timed out: " + path) from exc
-        except OSError as exc:
-            raise NodeNotFoundError("njs_launch: node version probe failed: " + path) from exc
-        output = _decode_node_process_bytes(completed.stdout) + _decode_node_process_bytes(completed.stderr)
-        match = version_re.search(output)
-        if completed.returncode != 0 or match is None:
-            raise NodeNotFoundError("njs_launch: node version probe failed: " + path)
-        major = int(match.group("major"))
-        if major < _MIN_NODE_MAJOR:
-            raise NodeNotFoundError(
-                f"njs_launch: node version must be {_MIN_NODE_MAJOR} or newer (found {major}): " + path
-            )
-        probed[path] = path
-        return path
-
-    def resolve_node(node=None, *, env_var=None, probe=True, probe_timeout=5.0):
-        if node is None and env_var and env_var in os.environ:
-            node = os.environ[env_var]
-        if node is not None:
-            path = os.fspath(node)
-            _reject_batch(path)
-            return _probe(path, probe_timeout) if probe else path
-        discovered = shutil.which("node")
-        if not discovered:
-            raise NodeNotFoundError("njs_launch: node executable not found")
-        _reject_batch(discovered)
-        return _probe(discovered, probe_timeout) if probe else discovered
-
-    def node_command(target, *args, node=None, env_var=None, probe=True, probe_timeout=5.0, **_ignored):
-        executable = resolve_node(node=node, env_var=env_var, probe=probe, probe_timeout=probe_timeout)
-        return [executable, os.fspath(target), *[os.fspath(value) for value in args]]
-
-    def run(target, *args, timeout=30, node=None, probe=False, env_var=None, input=None, check=False, **_ignored):
-        command = node_command(target, *args, node=node, env_var=env_var, probe=probe)
-        if input is None:
-            payload = None
-        elif isinstance(input, str):
-            payload = input.encode("utf-8")
-        else:
-            payload = input
-        try:
-            proc = subprocess.Popen(
-                command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                shell=False,
-            )
-        except OSError as exc:
-            raise LaunchError(f"njs_launch: Node process failed: {exc}", code="ELAUNCHFAILURE") from exc
-
-        stdout_chunks = []
-        stderr_chunks = []
-        stdin_closed = []
-        stdin_error = []
-
-        def read_stream(stream, sink):
-            try:
-                while True:
-                    chunk = stream.read(65536)
-                    if not chunk:
-                        break
-                    sink.append(chunk)
-            finally:
-                stream.close()
-
-        def write_stdin():
-            stream = proc.stdin
-            if stream is None:
-                return
-            try:
-                if payload:
-                    offset = 0
-                    while offset < len(payload):
-                        stream.write(payload[offset:offset + 65536])
-                        offset += 65536
-                    stream.flush()
-                stream.close()
-            except BrokenPipeError:
-                stdin_closed.append(True)
-                try:
-                    stream.close()
-                except OSError:
-                    pass
-            except OSError as exc:
-                stdin_error.append(exc)
-                try:
-                    stream.close()
-                except OSError:
-                    pass
-
-        threads = [
-            threading.Thread(target=read_stream, args=(proc.stdout, stdout_chunks), daemon=True),
-            threading.Thread(target=read_stream, args=(proc.stderr, stderr_chunks), daemon=True),
-            threading.Thread(target=write_stdin, daemon=True),
-        ]
-        for thread in threads:
-            thread.start()
-        timed_out = False
-        returncode = None
-        try:
-            returncode = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                proc.kill()
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-            returncode = proc.returncode if proc.returncode is not None else -1
-        finally:
-            for thread in threads:
-                thread.join()
-        stdout = b"".join(stdout_chunks)
-        stderr = b"".join(stderr_chunks)
-        if returncode is None:
-            returncode = -1
-        if stdin_error:
-            raise LaunchError(
-                f"njs_launch: Node process failed: {stdin_error[0]}",
-                code="ELAUNCHFAILURE",
-                stdout=stdout,
-                stderr=stderr,
-            ) from stdin_error[0]
-        if timed_out:
-            raise LaunchError(
-                "njs_launch: Node process timed out",
-                code="ELAUNCHFAILURE",
-                stdout=stdout,
-                stderr=stderr,
-            )
-        if stdin_closed:
-            raise LaunchError(
-                "njs_launch: Node stdin pipe closed unexpectedly",
-                code="ELAUNCHSTDINCLOSED",
-                status=returncode,
-                stdout=stdout,
-                stderr=stderr,
-            )
-        if check and returncode:
-            message = _decode_node_process_bytes(stderr).strip() or "Node script failed"
-            raise LaunchError(message, code="ELAUNCHFAILURE", status=returncode, stdout=stdout, stderr=stderr)
-        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
-
-    return types.SimpleNamespace(
-        NodeNotFoundError=NodeNotFoundError,
-        LaunchError=LaunchError,
-        resolve_node=resolve_node,
-        node_command=node_command,
-        run=run,
-        clear_probe_cache=clear_probe_cache,
-        subprocess=subprocess,
-        MIN_NODE_MAJOR=_MIN_NODE_MAJOR,
-    )
 
 
 def _decode_node_process_bytes(data):
@@ -1908,7 +1705,9 @@ def _xprobe_node_run(target, *args, timeout=30, **kwargs):
 def _node_load(kind, text, node, timeout):
     if not isinstance(text, str):
         raise TypeError("text must be a string")
-    package = "smol-toml" if kind == "toml" else "js-yaml"
+    if kind not in ("yaml-failsafe", "yaml-core"):
+        raise ValueError("unknown YAML reader")
+    package = "js-yaml"
     njs_launch = _njs_launch_module()
     try:
         done = _xprobe_node_run(
@@ -1928,23 +1727,13 @@ def _node_load(kind, text, node, timeout):
     return json.loads(_decode_node_process_bytes(done.stdout))
 
 
-def load_toml(text, *, node=None, timeout=30):
-    """Parse TOML: ``tomllib`` on Python 3.11+, else Node 26+ + ``smol-toml``.
-
-    Integers are lossless, including signed 64-bit values. Dates and times
-    come back as ``datetime`` objects either way. Raises
-    ValueError for invalid TOML and RuntimeError when no backend is available.
-    """
-    try:  # stdlib on 3.11+; imported by name so older interpreters do not see a non-stdlib import
-        tomllib = importlib.import_module("tomllib")
-    except ModuleNotFoundError:
-        tomllib = None
-    if tomllib is not None and node is None:
-        try:
-            return tomllib.loads(text)
-        except tomllib.TOMLDecodeError as error:
-            raise ValueError(f"invalid TOML: {error}") from error
-    return _from_node_toml(_node_load("toml", text, node, timeout))
+def load_toml(text):
+    """Parse TOML with the standard library; preserve exact integers and date/time types."""
+    import tomllib
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"invalid TOML: {error}") from error
 
 
 def load_yaml(text, *, schema="failsafe", node=None, timeout=30):
@@ -2050,11 +1839,9 @@ def explain_outcome(records, target, *, skip=(), id_field=None, top=5,
             offer(lmask | rmask, 2, f'[{left}] or [{right}]')
     labels = [str(row.get(id_field, i)) if id_field else str(i) for i, row in enumerate(rows)]
     scored = []
-    # int.bit_count was added in 3.10; retain the same bitset counts on 3.9.
-    bit_count = getattr(int, 'bit_count', lambda value: bin(value).count('1'))
     for mask, (size, expr) in best.items():
-        tp, fp = bit_count(mask & want), bit_count(mask & ~want)
-        fn = bit_count(want & ~mask)
+        tp, fp = (mask & want).bit_count(), (mask & ~want).bit_count()
+        fn = (want & ~mask).bit_count()
         tn = n - tp - fp - fn
         denom = ((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)) ** 0.5
         score = (tp * tn - fp * fn) / denom if denom else 0.0
@@ -2072,7 +1859,7 @@ def explain_outcome(records, target, *, skip=(), id_field=None, top=5,
                         'fn_ids_omitted': max(0, fn - max_ids),
                         'fp_ids_truncated': fp > max_ids,
                         'fn_ids_truncated': fn > max_ids})
-    return {'schema': 'xprobe.explain.v1', 'rows': n, 'target_rows': bit_count(want),
+    return {'schema': 'xprobe.explain.v1', 'rows': n, 'target_rows': want.bit_count(),
             'predicate_count': len(preds), 'candidate_count': len(best),
             'scope': 'in-sample description; apply to new records before trusting',
             'results': results}
@@ -3207,12 +2994,14 @@ def main(argv=None):
     modes.add_argument("--presets", action="store_true", help="List the named regexes")
     modes.add_argument("--symbols", metavar="PATH", help="Find Python definitions in a file or directory")
     modes.add_argument("--discover", action="store_true", help="Discover files under --root using --include conventions")
+    modes.add_argument("--duplicate-symbols", action="store_true",
+                       help="Group exact Python definition ASTs across --root values (0 clean, 1 candidates, 2 incomplete)")
     modes.add_argument("--retired-import", action="append", metavar="NAME",
                        help="Find explicit references to an old dotted import name; repeat for OR (0 clean, 1 findings, 2 incomplete)")
     parser.add_argument("--python-code-call", action="append", metavar="NAME",
                         help="--retired-import: inspect literal Python -c source passed to this exact callable; repeat")
     parser.add_argument("--symbol-pattern", action="append", metavar="GLOB",
-                        help="--symbols: short or lexical dotted name; repeat for OR, default '*'")
+                        help="--symbols/--duplicate-symbols: short or lexical dotted name; repeat for OR, default '*'")
     parser.add_argument("--symbol-kind", action="append", choices=("class", "function", "async_function"),help="--symbols: only this kind; repeat for OR")
     parser.add_argument("--include", action="append", metavar="GLOB", help="Discovery filename/path rule; repeat for OR")
     parser.add_argument("--exclude-dir", action="append", metavar="GLOB", help="Additional directory exclusion")
@@ -3263,7 +3052,7 @@ def main(argv=None):
     parser.add_argument("--windows-locale", action="store_true",
                         help="With --portability, also list I/O without encoding= and non-cp1252 bytes (hints; exit unaffected)")
     modes.add_argument("--load", nargs=2, metavar=("KIND", "FILE"),
-                       help="Print a toml|yaml|yaml-core file as JSON (tomllib, else Node 26+ smol-toml/js-yaml)")
+                       help="Print a toml|yaml|yaml-core file as JSON (TOML: tomllib; YAML: Node 26+ js-yaml)")
     modes.add_argument("--explain", metavar="FILE", help="Rank conditions explaining --target in a JSON array/JSONL file ('-' = stdin)")
     parser.add_argument("--target", metavar="FIELD=VALUE", help="Outcome for --explain; VALUE is a JSON literal")
     parser.add_argument("--target-differs", metavar="A,B", help="Outcome for --explain: fields A and B differ")
@@ -3306,6 +3095,29 @@ def main(argv=None):
         parser.error("--python-code-call requires --retired-import")
     roots = args.root or ["."]
     try:
+        if args.duplicate_symbols:
+            report = duplicate_python_symbols(
+                roots, patterns=args.symbol_pattern or ("*",),
+                kinds=args.symbol_kind or ("function", "async_function"),
+                include=args.include if args.include is not None else ("*.py",),
+                exclude_dirs=_DEFAULT_EXCLUDE + tuple(args.exclude_dir or ()),
+                include_hidden=args.include_hidden, max_files=args.max_files,
+                max_bytes=args.max_bytes, max_symbols=args.max_matches)
+            if args.brief:
+                for group in report["groups"]:
+                    for row in group["definitions"]:
+                        print(f"{group['ast_sha256'][:12]} {row['root']}/{row['path']}:{row['line']}: {row['qualname']}")
+                for scan in report["scans"]:
+                    for key in ("errors", "skipped"):
+                        for row in scan[key]:
+                            print(f"{key}: {scan['path']}/{row['path']} ({row['reason']})", file=sys.stderr)
+                    if scan["truncated"]:
+                        print("truncated: " + scan["path"], file=sys.stderr)
+                    if not scan["scanned"]:
+                        print("no Python sources scanned: " + scan["path"], file=sys.stderr)
+            else:
+                print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
+            return 2 if not report["complete"] else (1 if report["groups"] else 0)
         if args.retired_import:
             reports = [discover_import_references(
                 root, names=args.retired_import, python_code_calls=args.python_code_call or (),

@@ -26,7 +26,6 @@ from ironlib.vendor_loader import load_vendored
 ascii_artist = load_vendored("ironmate_ascii_artist", "vendor/ascii_artist.py")
 markdown = load_vendored("ironmate_markdown", "vendor/markdown.py")
 nvd = load_vendored("ironmate_nvd_nist_known_vulns", "vendor/nvd_nist_known_vulns.py")
-xprobe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
 
@@ -720,33 +719,7 @@ class VendorModuleIntegrationTest(unittest.TestCase):
         self.assertIn("&lt;ascii&gt;", ascii_html)
 
 
-# ═══ · vendor xprobe node floor ══════════════════════════════════════════════════════════════════════════
-# Consumer regression for the canonical single-file xprobe Node contract.
-
-@pytest.mark.parametrize("major", [24, 25])
-@pytest.mark.parametrize("explicit", [False, True])
-def test_old_node_reports_found_version_without_running_backend(monkeypatch, major, explicit):
-    path = "/fake/node"
-    probes = []
-
-    def version_probe(command, **kwargs):
-        assert tuple(command) == (path, "--version")
-        assert kwargs["shell"] is False
-        assert kwargs["timeout"] == 5.0
-        probes.append(command)
-        return subprocess.CompletedProcess(command, 0, f"v{major}.0.0\n".encode(), b"")
-
-    def unexpected_backend(*args, **kwargs):
-        pytest.fail("a rejected Node runtime must never execute the backend")
-
-    monkeypatch.setattr(shutil, "which", lambda name: path if name == "node" else None)
-    monkeypatch.setattr(subprocess, "run", version_probe)
-    monkeypatch.setattr(subprocess, "Popen", unexpected_backend)
-    monkeypatch.setattr(xprobe, "_NJS_LAUNCH", xprobe._stdlib_njs_launch())
-    with pytest.raises(RuntimeError, match=rf"Node 26\+.*found Node {major}"):
-        xprobe._node_load("yaml-failsafe", "a: 1\n", path if explicit else None, 30)
-    assert len(probes) == 1
-
+# ═══ · canonical xprobe lock ═══════════════════════════════════════════════════════════════════════════
 
 def test_xprobe_lock_follows_canonical_source_main():
     import json

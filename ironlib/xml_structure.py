@@ -637,10 +637,11 @@ def ordered_relationship_members(package, relationship_part, relationship_type, 
     xprobe owns OPC URI/relationship decoding and diagnostics; Ironmate
     supplies the format-specific required type and declared identity order.
     """
-    from vendor.xprobe import openxml_relationships
+    from ironlib.vendor_loader import load_vendored
 
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     raw = _read_ooxml_member(package, relationship_part)
-    report = openxml_relationships(raw, relationship_part)
+    report = probe.openxml_relationships(raw, relationship_part)
     if report["issues"]:
         raise ValueError("invalid OOXML relationships: " + report["issues"][0]["kind"])
     by_id = {row["id"]: row for row in report["relationships"]}

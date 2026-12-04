@@ -1,7 +1,5 @@
 """PPTX ZIP, relationship, native-object and serialization contracts."""
 import json
-import importlib.util
-import sys
 import posixpath
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
 
@@ -10,18 +8,11 @@ from ironlib.pptx_ooxml import require_package, ordered_slide_members
 from tests.test_studio import node  # 🟨 STUDIO_JS loader shared with test_studio (C, D = slides)
 
 
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+from ironlib.vendor_loader import load_vendored
 
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
-inspect_openxml = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py").inspect_openxml
+inspect_openxml = load_vendored("ironmate_xprobe", "vendor/xprobe.py").inspect_openxml
 
 ROOT = Path(__file__).resolve().parents[1]
 NS = {'p':'http://schemas.openxmlformats.org/presentationml/2006/main',

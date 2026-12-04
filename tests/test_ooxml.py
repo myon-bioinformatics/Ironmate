@@ -1,6 +1,5 @@
 """📊 Slides and sheets: Markdown/Marp to PPTX, Mermaid, Open XML patterns and shapes, layout, mapping, replace, PptxGenJS images, UNO read-back and xlsx/csv."""
 
-import importlib.util
 import base64
 import csv
 import io
@@ -24,14 +23,7 @@ from tests.fixture_pptx_layout import CASES, IDS, case_rule, make_source
 from tests.test_uno_roundtrip import CLIENT, _assert_fixture_readback
 
 
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+from ironlib.vendor_loader import load_vendored
 
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
@@ -2136,7 +2128,7 @@ def test_convert_paths_reports_detected_encoding(tmp_path):
 
 def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
     """The independent read-only probe validates both Office writer paths."""
-    probe = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py")
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     source, edited = tmp_path / "source.pptx", tmp_path / "edited.pptx"
     sample_pptx_xml_shapes(source)
     edit_shape(source, edited, shape_name="Target", fill_rgb="#112233")
@@ -2413,7 +2405,7 @@ def test_native_xml_package_edits_xlsx_and_preserves_other_parts(tmp_path):
     path[3] = {"name": ns + "c", "attributes": {"r": "A1"}}
     rule = {"operation": "set-text", "path": path, "expected": "before", "value": "更新"}
     output = tmp_path / "updated.xlsx"
-    probe = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py")
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     def verify(staged):
         assert probe.inspect_openxml(staged)["issues"] == []
         assert read_spec(staged.read_bytes())["sheets"][0]["rows"][0][0]["v"] == "更新"

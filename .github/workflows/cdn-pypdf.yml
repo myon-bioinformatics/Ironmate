@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - vendor/fetch_module.py
+      - ironlib/vendor_loader.py
       - scripts/cdn_pypdf_pages.py
       - tests/test_fetch_module.py
       - tests/test_cdn_pypdf_pages.py
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - vendor/fetch_module.py
+      - ironlib/vendor_loader.py
       - scripts/cdn_pypdf_pages.py
       - tests/test_fetch_module.py
       - tests/test_cdn_pypdf_pages.py

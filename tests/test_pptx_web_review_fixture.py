@@ -1,11 +1,12 @@
-"""Produce before/after native PPTX fixtures for PowerPoint Web visual review.
+"""Native OOXML before/after fixtures and shared observed history regression.
 
-This script does not claim that PowerPoint Web has been opened or verified.
+Structural/package verification only; no Office UI rendering is claimed.
 """
 import hashlib, json
 import os
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -17,7 +18,7 @@ from ironlib.pptx.util import Inches
 
 from ironlib.pptx_xml import edit_shape, set_run_style
 from ironlib.pptx_ooxml import ordered_slide_members, publish_pptx_edit, reorder_sld_id_lst
-from ironlib.xml_structure import diff_xml
+from ironlib.xml_structure import diff_xml, edit_ooxml_part
 
 
 def generate(directory):
@@ -88,29 +89,7 @@ def generate(directory):
         changed = sorted(name for name in names if old.read(name) != new.read(name))
         assert changed == ["ppt/presentation.xml", "ppt/slides/slide1.xml"]
         unchanged_count = len(names) - len(changed)
-    # Emit the actual producer diff contract, not a second history engine.
-    # Each chain concerns one stored XML part, independent of display position.
-    tracking = {}
-    with ZipFile(original) as old, ZipFile(text_edited) as middle, ZipFile(final) as new:
-        member = "ppt/slides/slide1.xml"
-        transitions = [
-            ("slide1-text-diff.json", member, old.read(member), middle.read(member)),
-            ("slide1-shape-diff.json", member, middle.read(member), new.read(member)),
-            ("presentation-order-diff.json", "ppt/presentation.xml",
-             old.read("ppt/presentation.xml"), new.read("ppt/presentation.xml")),
-        ]
-        for filename, part, before_xml, after_xml in transitions:
-            diff = diff_xml(before_xml, after_xml)
-            assert not diff["structure_equal"] and not diff["truncated"]
-            raw = (json.dumps(diff, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
-            with (directory / filename).open("xb") as stream:
-                stream.write(raw)
-            tracking.setdefault(part, []).append({
-                "file": filename, "sha256": hashlib.sha256(raw).hexdigest(),
-                "before_sha256": diff["before_sha256"], "after_sha256": diff["after_sha256"],
-            })
-    slide_chain = tracking["ppt/slides/slide1.xml"]
-    assert slide_chain[0]["after_sha256"] == slide_chain[1]["before_sha256"]
+    tracking = _emit_receipts(directory, _PPTX_PARTS)
     report = {
         "tracking": tracking,
         "verification": "PPTX structure only; PowerPoint Web rendering not yet observed",
@@ -144,9 +123,9 @@ def _verify_review(tmp_path, report):
     assert report["unchanged_member_count"] > 0
     assert set(report["files"]) == {"native-before.pptx", "native-after.pptx"}
     assert (tmp_path / "review-manifest.json").is_file()
-    assert set(report["tracking"]) == set(_PARTS)
-    for part, spec in _PARTS.items():
-        _checked_receipts(tmp_path, report, part, [tmp_path / row[0] for row in spec])
+    assert set(report["tracking"]) == set(_PPTX_PARTS)
+    for part, spec in _PPTX_PARTS.items():
+        _checked_receipts(tmp_path, report, part, spec, [tmp_path / row[0] for row in spec])
     for name, entry in report["files"].items():
         raw = (tmp_path / name).read_bytes()
         assert len(raw) == entry["bytes"] and _sha(raw) == entry["sha256"]
@@ -165,7 +144,7 @@ def _verify_review(tmp_path, report):
 
 
 # Fixture-specific completeness and part identities; not a second history API.
-_PARTS = {
+_PPTX_PARTS = {
     "ppt/slides/slide1.xml": (
         ("slide1-text-diff.json", "native-before.pptx", "native-text-edited.pptx"),
         ("slide1-shape-diff.json", "native-text-edited.pptx", "native-after.pptx"),
@@ -180,8 +159,26 @@ def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _checked_receipts(root, manifest, part, paths):
-    spec, entries = _PARTS[part], manifest["tracking"][part]
+def _emit_receipts(root, parts):
+    tracking = {}
+    for part, spec in parts.items():
+        chain = tracking[part] = []
+        for filename, before, after in spec:
+            with ZipFile(root / before) as left, ZipFile(root / after) as right:
+                diff = diff_xml(left.read(part), right.read(part))
+            assert not diff["structure_equal"] and not diff["truncated"]
+            raw = (json.dumps(diff, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+            with (root / filename).open("xb") as stream:
+                stream.write(raw)
+            if chain:
+                assert chain[-1]["after_sha256"] == diff["before_sha256"]
+            chain.append({"file": filename, "sha256": _sha(raw),
+                          "before_sha256": diff["before_sha256"], "after_sha256": diff["after_sha256"]})
+    return tracking
+
+
+def _checked_receipts(root, manifest, part, spec, paths):
+    entries = manifest["tracking"][part]
     names = [row[0] for row in spec]
     if [p.name for p in paths] != names or [e["file"] for e in entries] != names:
         raise ValueError("incomplete, reversed or foreign-part receipt chain")
@@ -272,7 +269,7 @@ def _roundtrip(tc, source, results, tmp_path, *, zlib_gate):
     return restored
 
 
-def test_real_pptx_tracking(tmp_path):
+def _tracking_context():
     import pytest
 
     ont_root, tc_root, out, replay = (os.environ.get(key) for key in (
@@ -285,17 +282,30 @@ def test_real_pptx_tracking(tmp_path):
     tracking = ont.parent / "examples/ironmate_tracking.py"
     tc = Path(tc_root).resolve() / "talkcompress.py"
     assert all(p.is_file() for p in (ont, tracking, tc))
+    return ont, tc, out, replay
+
+
+def test_real_pptx_tracking(tmp_path):
+    ont, tc, out, replay = _tracking_context()
     root = Path(replay or out or tmp_path / "pptx-web-review").resolve()
     if not replay:
         generate(root)
     manifest = json.loads((root / "review-manifest.json").read_bytes())
     _verify_review(root, manifest)
+    _verify_tracking(ont, tc, root, manifest, _PPTX_PARTS, tmp_path, replay=replay)
+
+
+def _verify_tracking(ont, tc, root, manifest, parts, tmp_path, *, replay):
+    import pytest
+
+    tracking = ont.parent / "examples/ironmate_tracking.py"
     results = (tmp_path if replay else root) / "tracking-results"
     results.mkdir()
-    part_paths = {part: [root / row[0] for row in spec] for part, spec in _PARTS.items()}
+    assert set(manifest["tracking"]) == set(parts)
+    part_paths = {part: [root / row[0] for row in spec] for part, spec in parts.items()}
     identities, restored_count = set(), 0
     for part, paths in part_paths.items():
-        reports = _checked_receipts(root, manifest, part, paths)
+        reports = _checked_receipts(root, manifest, part, parts[part], paths)
         graph = results / (Path(part).stem + ".history.json")
         _cli(tracking, "--document", part, *paths, "-o", graph)
         ids = _check_graph(ont, graph, part, reports, paths)
@@ -312,22 +322,187 @@ def test_real_pptx_tracking(tmp_path):
         _cli(tracking, "--document", part, *restored[:-1], "-o", rebuilt)
         assert rebuilt.read_bytes() == graph.read_bytes()
     assert restored_count, "no actual TalkCompress packet restored"
-    slide = "ppt/slides/slide1.xml"
-    text, shape = part_paths[slide]
-    order, = part_paths["ppt/presentation.xml"]
     # A hash-contiguous singleton cannot prove its own completeness or part identity.
-    for paths in ([], [text], [shape], [shape, text], [text, order], [order]):
+    primary, secondary = parts
+    first, second = part_paths[primary]
+    other, = part_paths[secondary]
+    for paths in ([], [first], [second], [second, first], [first, other], [other]):
         with pytest.raises(ValueError, match="receipt chain"):
-            _checked_receipts(root, manifest, slide, paths)
-    missing = tmp_path / text.name
+            _checked_receipts(root, manifest, primary, parts[primary], paths)
+    missing = tmp_path / first.name
     with pytest.raises(FileNotFoundError):
-        _checked_receipts(root, manifest, slide, [missing, shape])
-    foreign = tmp_path / shape.name
-    foreign.write_bytes(order.read_bytes())
+        _checked_receipts(root, manifest, primary, parts[primary], [missing, second])
+    foreign = tmp_path / second.name
+    foreign.write_bytes(other.read_bytes())
     with pytest.raises(ValueError, match="digest mismatch"):
-        _checked_receipts(root, manifest, slide, [text, foreign])
-    for paths, reason in (([missing, shape], str(missing)), ([shape, text], "noncontiguous"),
-                          ([text, order], "noncontiguous")):
+        _checked_receipts(root, manifest, primary, parts[primary], [first, foreign])
+    for paths, reason in (([missing, second], str(missing)), ([second, first], "noncontiguous"),
+                          ([first, other], "noncontiguous")):
         rejected = tmp_path / "rejected.json"
-        assert reason in _cli(tracking, "--document", slide, *paths, "-o", rejected, code=2).stderr
+        assert reason in _cli(tracking, "--document", primary, *paths, "-o", rejected, code=2).stderr
         assert not rejected.exists()
+
+
+# Only fixture construction and domain-specific readback differ by Office format.
+_X = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_CP = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+_DC = "http://purl.org/dc/elements/1.1/"
+_NATIVE_MEMBERS = {
+    "xlsx": ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"),
+    "docx": ("word/document.xml", "docProps/core.xml"),
+}
+
+
+def _native_parts(kind):
+    before, middle, after = (f"{stage}.{kind}" for stage in ("before", "middle", "after"))
+    primary, secondary = _NATIVE_MEMBERS[kind]
+    return {
+        primary: (("primary-first-diff.json", before, middle),
+                  ("primary-second-diff.json", middle, after)),
+        secondary: (("secondary-diff.json", before, after),),
+    }
+
+
+def _docx_fixture(path):
+    # Minimal native WordprocessingML test data, not a document writer or a UI claim.
+    package = "http://schemas.openxmlformats.org/package/2006/"
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+    mime = "application/vnd.openxmlformats-officedocument."
+    with ZipFile(path, "x") as archive:
+        archive.writestr("[Content_Types].xml", f'<Types xmlns="{package}content-types">'
+                         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                         '<Default Extension="xml" ContentType="application/xml"/>'
+                         f'<Override PartName="/word/document.xml" ContentType="{mime}wordprocessingml.document.main+xml"/>'
+                         '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+                         '</Types>')
+        archive.writestr("_rels/.rels", f'<Relationships xmlns="{package}relationships">'
+                         f'<Relationship Id="rId1" Type="{office}officeDocument" Target="word/document.xml"/>'
+                         f'<Relationship Id="rId2" Type="{package}relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+                         '</Relationships>')
+        archive.writestr("word/document.xml", f'<w:document xmlns:w="{_W}"><w:body>'
+                         '<w:p><w:r><w:t>before</w:t></w:r></w:p>'
+                         '<w:p><w:r><w:t>untouched</w:t></w:r></w:p><w:sectPr/>'
+                         '</w:body></w:document>')
+        archive.writestr("docProps/core.xml", f'<cp:coreProperties xmlns:cp="{_CP}" xmlns:dc="{_DC}">'
+                         '<dc:title>before</dc:title></cp:coreProperties>')
+
+
+def _native_rules(kind):
+    if kind == "xlsx":
+        ns = "{" + _X + "}"
+        path = [ns + name for name in ("worksheet", "sheetData", "row", "c", "is", "t")]
+        path[2] = {"name": ns + "row", "attributes": {"r": "2"}}
+        path[3] = {"name": ns + "c", "attributes": {"r": "A2"}}
+        pairs = (("東京,本店", "東京,支店"), ("東京,支店", "東京・確定"), ("A", "B"))
+        paths = (path, path, path)
+    else:
+        ns = "{" + _W + "}"
+        path = [ns + name for name in ("document", "body", "p", "r", "t")]
+        path[2] = {"name": ns + "p", "index": 0}
+        paths = (path, path, ["{" + _CP + "}coreProperties", "{" + _DC + "}title"])
+        pairs = (("before", "途中"), ("途中", "確定"), ("before", "title changed"))
+    return [{"operation": "set-text", "path": path, "expected": old, "value": new}
+            for path, (old, new) in zip(paths, pairs, strict=True)]
+
+
+def _package_changes(before, after):
+    with ZipFile(before) as left, ZipFile(after) as right:
+        assert left.namelist() == right.namelist()
+        assert left.testzip() is None and right.testzip() is None
+        changed = sorted(name for name in left.namelist() if left.read(name) != right.read(name))
+        return changed, len(left.namelist()) - len(changed)
+
+
+def _probe_native(path, kind):
+    from ironlib.vendor_loader import load_vendored
+
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py").inspect_openxml(path)
+    assert probe["kind"] == kind and probe["issues"] == [], probe
+
+
+def _generate_native(root, kind):
+    from ironlib.xlsx_render import write_workbook
+    from tests.test_ooxml import _book
+
+    root.mkdir(parents=True, exist_ok=True)
+    before, middle, after = (root / f"{stage}.{kind}" for stage in ("before", "middle", "after"))
+    if kind == "xlsx":
+        with before.open("xb") as stream:
+            stream.write(write_workbook(_book()))
+    else:
+        _docx_fixture(before)
+    original = _sha(before.read_bytes())
+    primary, secondary = _NATIVE_MEMBERS[kind]
+    first, second, third = _native_rules(kind)
+    validate = lambda path: _probe_native(path, kind)
+    edit_ooxml_part(before, middle, primary, [first], validate=validate)
+    with TemporaryDirectory(dir=root) as staging:
+        staged = Path(staging) / f"stage.{kind}"
+        edit_ooxml_part(middle, staged, primary, [second], validate=validate)
+        assert _package_changes(middle, staged)[0] == [primary]
+        edit_ooxml_part(staged, after, secondary, [third], validate=validate)
+        assert _package_changes(staged, after)[0] == [secondary]
+    assert _sha(before.read_bytes()) == original
+    changed, unchanged = _package_changes(before, after)
+    report = {"tracking": _emit_receipts(root, _native_parts(kind)),
+              "verification": f"{kind} package structure and readback only; Office UI not observed",
+              "changed_members": changed, "unchanged_member_count": unchanged,
+              "files": {p.name: {"sha256": _sha(p.read_bytes()), "bytes": p.stat().st_size}
+                        for p in (before, middle, after)}}
+    with (root / "review-manifest.json").open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+
+
+def _verify_native(root, kind, report):
+    from xml.etree import ElementTree as ET
+    from ironlib.xlsx_ooxml import read_spec
+
+    before, middle, after = (root / f"{stage}.{kind}" for stage in ("before", "middle", "after"))
+    primary, secondary = _NATIVE_MEMBERS[kind]
+    assert set(report["files"]) == {p.name for p in (before, middle, after)}
+    for path in (before, middle, after):
+        raw = path.read_bytes()
+        assert report["files"][path.name] == {"sha256": _sha(raw), "bytes": len(raw)}
+        _probe_native(path, kind)
+    changed, unchanged = _package_changes(before, after)
+    assert changed == sorted((primary, secondary)) == report["changed_members"]
+    assert unchanged == report["unchanged_member_count"] > 0
+    assert _package_changes(before, middle)[0] == [primary]
+    if kind == "xlsx":
+        initial = read_spec(before.read_bytes())
+        assert initial["sheets"][0]["rows"][1][0]["v"] == "東京,本店"
+        assert initial["sheets"][1]["rows"][1][0]["v"] == "A"
+        expected = deepcopy(initial)
+        expected["sheets"][0]["rows"][1][0]["v"] = "東京,支店"
+        assert read_spec(middle.read_bytes()) == expected
+        expected["sheets"][0]["rows"][1][0]["v"] = "東京・確定"
+        expected["sheets"][1]["rows"][1][0]["v"] = "B"
+        assert read_spec(after.read_bytes()) == expected
+    else:
+        for path, text, title in ((before, "before", "before"), (middle, "途中", "before"),
+                                  (after, "確定", "title changed")):
+            with ZipFile(path) as archive:
+                doc, core = (ET.fromstring(archive.read(part)) for part in (primary, secondary))
+                assert [node.text for node in doc.iter("{" + _W + "}t")] == [text, "untouched"]
+                assert core.findtext("{" + _DC + "}title") == title
+
+
+def _native_tracking(tmp_path, kind):
+    ont, tc, out, replay = _tracking_context()
+    review = Path(replay or out or tmp_path / "pptx-web-review").resolve()
+    root = review.parent / "ooxml-review" / kind
+    if not replay:
+        _generate_native(root, kind)
+    manifest = json.loads((root / "review-manifest.json").read_bytes())
+    _verify_native(root, kind, manifest)
+    _verify_tracking(ont, tc, root, manifest, _native_parts(kind), tmp_path, replay=replay)
+
+
+def test_real_xlsx_tracking(tmp_path):
+    _native_tracking(tmp_path, "xlsx")
+
+
+def test_real_docx_tracking(tmp_path):
+    _native_tracking(tmp_path, "docx")

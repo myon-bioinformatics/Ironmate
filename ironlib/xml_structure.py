@@ -605,7 +605,9 @@ def diff_xml(before, after, *, max_changes=256):
 
 
 def read_ooxml_part(source, member):
-    """Read the original bytes of one exact XML/relationship part, without parsing."""
+    """Read exact XML/relationship bytes; an open caller-owned ZIP stays open."""
+    if isinstance(source, ZipFile):
+        return _read_ooxml_member(source, member)
     with ZipFile(source) as package:
         return _read_ooxml_member(package, member)
 
@@ -622,13 +624,44 @@ def _read_ooxml_member(package, member):
             or not {"[Content_Types].xml", "_rels/.rels", member} <= set(names)):
         raise ValueError("missing or duplicate OOXML package parts")
     info = package.getinfo(member)
-    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16) or info.file_size > MAX_XML_BYTES:
+    if (info.is_dir() or info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16)
+            or info.file_size > MAX_XML_BYTES):
         raise ValueError("unsupported OOXML part")
     with package.open(info) as stream:
         raw = stream.read(MAX_XML_BYTES + 1)
     if len(raw) != info.file_size:
         raise ValueError("OOXML part size mismatch")
     return raw
+
+
+def ordered_relationship_members(package, relationship_part, relationship_type, identities):
+    """Resolve the Office-declared order using the locked xprobe decoder.
+
+    xprobe owns OPC URI/relationship decoding and diagnostics; Ironmate
+    supplies the format-specific required type and declared identity order.
+    """
+    from ironlib.vendor_loader import load_vendored
+
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
+    raw = _read_ooxml_member(package, relationship_part)
+    report = probe.openxml_relationships(raw, relationship_part)
+    if report["issues"]:
+        raise ValueError("invalid OOXML relationships: " + report["issues"][0]["kind"])
+    by_id = {row["id"]: row for row in report["relationships"]}
+    names = set(package.namelist())
+    ordered = []
+    for identity in identities:
+        row = by_id.get(identity)
+        if (row is None or row["type"] != relationship_type
+                or row["mode"] != "Internal" or row["member"] not in names):
+            raise ValueError("unresolved or unsupported Office relationship")
+        info = package.getinfo(row["member"])
+        if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 1:
+            raise ValueError("unsafe Office relationship member")
+        ordered.append(row["member"])
+    if len(ordered) != len(set(ordered)):
+        raise ValueError("duplicate Office relationship target")
+    return ordered
 
 
 def write_replaced_members(original, destination, replacements):

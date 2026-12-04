@@ -1,6 +1,5 @@
 """📊 Slides and sheets: Markdown/Marp to PPTX, Mermaid, Open XML patterns and shapes, layout, mapping, replace, PptxGenJS images, UNO read-back and xlsx/csv."""
 
-import importlib.util
 import base64
 import csv
 import io
@@ -24,14 +23,7 @@ from tests.fixture_pptx_layout import CASES, IDS, case_rule, make_source
 from tests.test_uno_roundtrip import CLIENT, _assert_fixture_readback
 
 
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+from ironlib.vendor_loader import load_vendored
 
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
@@ -2136,7 +2128,7 @@ def test_convert_paths_reports_detected_encoding(tmp_path):
 
 def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
     """The independent read-only probe validates both Office writer paths."""
-    probe = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py")
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     source, edited = tmp_path / "source.pptx", tmp_path / "edited.pptx"
     sample_pptx_xml_shapes(source)
     edit_shape(source, edited, shape_name="Target", fill_rgb="#112233")
@@ -2413,7 +2405,7 @@ def test_native_xml_package_edits_xlsx_and_preserves_other_parts(tmp_path):
     path[3] = {"name": ns + "c", "attributes": {"r": "A1"}}
     rule = {"operation": "set-text", "path": path, "expected": "before", "value": "更新"}
     output = tmp_path / "updated.xlsx"
-    probe = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py")
+    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     def verify(staged):
         assert probe.inspect_openxml(staged)["issues"] == []
         assert read_spec(staged.read_bytes())["sheets"][0]["rows"][0][0]["v"] == "更新"
@@ -2653,3 +2645,69 @@ def test_native_shape_noop_preserves_xml_bytes(tmp_path):
     with ZipFile(source) as before, ZipFile(output) as after:
         assert before.namelist() == after.namelist()
         assert all(before.read(name) == after.read(name) for name in before.namelist())
+
+
+def test_office_shared_relationship_resolution_for_display_order_and_absolute_targets(tmp_path):
+    from ironlib.pptx_ooxml import ordered_slide_members
+    from ironlib.xlsx_ooxml import _sheet_parts
+
+    pptx = tmp_path / "deck.pptx"
+    make_deck(pptx, reordered=True)
+    workbook = write_package({"sheets": [{"name": "A", "rows": [[{"v": "a"}]]},
+                                         {"name": "B", "rows": [[{"v": "b"}]]}]})
+    cases = [(pptx.read_bytes(), "ppt/_rels/presentation.xml.rels", "ppt/",
+              "slides/slide2.xml", ordered_slide_members),
+             (workbook, "xl/_rels/workbook.xml.rels", "xl/",
+              "worksheets/sheet1.xml", _sheet_parts)]
+    for payload, part, directory, relative, reader in cases:
+        with ZipFile(BytesIO(payload)) as source:
+            expected = reader(source)
+            rels = ET.fromstring(source.read(part))
+            relation = next(node for node in rels if node.get("Target", "").lstrip("/") in
+                            (relative, directory + relative))
+            relation.set("Target", "/" + directory + relative)
+            out = BytesIO()
+            with ZipFile(out, "w") as rebuilt:
+                for entry in source.infolist():
+                    rebuilt.writestr(entry, ET.tostring(rels) if entry.filename == part else source.read(entry))
+        with ZipFile(BytesIO(out.getvalue())) as changed:
+            assert reader(changed) == expected
+        # All formats fail closed when selected targets are external or missing,
+        # or a relationship URI tries to escape the package.
+        for bad, mode in (("https://example.org/x", "External"), ("../../outside.xml", "Internal"),
+                          ("missing.xml", "Internal")):
+            relation.set("Target", bad)
+            relation.set("TargetMode", mode)
+            buffer = BytesIO()
+            with ZipFile(BytesIO(payload)) as old, ZipFile(buffer, "w") as new:
+                for entry in old.infolist():
+                    new.writestr(entry, ET.tostring(rels) if entry.filename == part else old.read(entry))
+            with ZipFile(BytesIO(buffer.getvalue())) as invalid, pytest.raises(ValueError):
+                reader(invalid)
+
+
+def test_office_order_readers_share_exact_part_and_duplicate_member_guard(tmp_path):
+    from ironlib.pptx_ooxml import ordered_slide_members
+    from ironlib.xlsx_ooxml import _sheet_parts
+    from ironlib.xml_structure import read_ooxml_part
+
+    pptx = tmp_path / "order.pptx"
+    make_deck(pptx)
+    workbook = write_package({"sheets": [{"name": "A", "rows": [[{"v": "a"}]]}]})
+    for payload, part, reader in (
+        (pptx.read_bytes(), "ppt/presentation.xml", ordered_slide_members),
+        (workbook, "xl/workbook.xml", _sheet_parts),
+    ):
+        with ZipFile(BytesIO(payload)) as original:
+            assert read_ooxml_part(original, part) == original.read(part)
+            assert reader(original)
+            assert original.fp is not None  # the common reader never closes the caller's ZIP
+            duplicated = BytesIO()
+            with ZipFile(duplicated, "w") as output:
+                for entry in original.infolist():
+                    output.writestr(entry, original.read(entry))
+                with pytest.warns(UserWarning, match="Duplicate name"):
+                    output.writestr(part, original.read(part))
+        with ZipFile(BytesIO(duplicated.getvalue())) as malformed:
+            with pytest.raises(ValueError, match="missing or duplicate OOXML package parts"):
+                reader(malformed)

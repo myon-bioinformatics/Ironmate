@@ -18,7 +18,9 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "emoji_sequences", "emoji_identity", "emoji_name", "emoji_find", "emoji_inventory",
            "load_emoji_names", "hidden_text", "hidden_text_rules", "strip_hidden", "hidden_text_scan",
            "mojibake_text", "restore_mojibake", "mojibake_scan", "decode_text", "readable_text",
-           "python_symbols", "discover_files", "discover_python", "inspect_openxml"]
+           "python_symbols", "discover_files", "discover_python", "inspect_openxml", "xml_inventory",
+           "openxml_relationship_target", "openxml_relationships",
+           "python_import_references", "discover_import_references"]
 
 
 def _limit(value, name):
@@ -728,6 +730,90 @@ def python_symbols(source, *, pattern="*", kinds=()):
     return sorted(rows, key=lambda row: (row["qualname"], row["line"]))
 
 
+def _import_names(names):
+    names = _globs((names,) if isinstance(names, str) else names)
+    if not names or any(not all(part.isidentifier() for part in name.split(".")) for name in names):
+        raise ValueError("expected non-empty absolute dotted import names")
+    return tuple(dict.fromkeys(names))
+
+
+def python_import_references(source, *, names, python_code_calls=()):
+    """Locate explicit references to caller-selected absolute Python import names.
+
+    Match full dotted names or their descendants, never arbitrary substrings.
+    Includes import/from statements, literal importlib.import_module/__import__
+    calls and literal sys.modules writes/setdefault. A from-member may be an
+    attribute rather than a module. Relative imports, computed names, aliases
+    of the import functions are not resolved. For explicitly selected Python
+    launch callables, inspect a literal first '-c' argument and its following
+    literal code. Other strings are not programs. Nonliteral code in such a
+    call is incomplete (ValueError); syntax errors also remain visible.
+    This is a static candidate inventory, not an import resolver or proof of
+    reachability. Source is never executed; line numbers are one-based.
+    """
+    names = _import_names(names)
+    python_code_calls = _globs((python_code_calls,) if isinstance(python_code_calls, str) else python_code_calls)
+    if python_code_calls:
+        python_code_calls = _import_names(python_code_calls)
+    if not isinstance(source, (str, bytes)):
+        raise TypeError("source must be str or bytes")
+    rows = []
+
+    def matches(name):
+        return isinstance(name, str) and any(name == old or name.startswith(old + ".") for old in names)
+
+    def add(node, name, kind):
+        if matches(name):
+            rows.append({"name": name, "kind": kind, "line": node.lineno})
+
+    def dotted(node):
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            base = dotted(node.value)
+            return base + "." + node.attr if base else ""
+        return ""
+
+    def literal(node):
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add(node, alias.name, "import")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            if matches(node.module):
+                add(node, node.module, "from")
+            else:
+                for alias in node.names:
+                    add(node, node.module + "." + alias.name, "from_member")
+        elif isinstance(node, ast.Call):
+            func = dotted(node.func)
+            if func in python_code_calls and node.args and literal(node.args[0]) == "-c":
+                code = literal(node.args[1]) if len(node.args) > 1 else None
+                if code is None:
+                    raise ValueError("nonliteral Python command code")
+                # Scan only this explicit program, never arbitrary strings or nested launchers.
+                for row in python_import_references(code, names=names):
+                    rows.append({"name": row["name"], "kind": "embedded_" + row["kind"],
+                                 "line": node.lineno, "code_line": row["line"]})
+            value = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == "name"), None)
+            if func == "importlib.import_module":
+                add(node, literal(value), "dynamic")
+            elif func == "__import__":
+                level = node.args[4] if len(node.args) > 4 else next(
+                    (kw.value for kw in node.keywords if kw.arg == "level"), None)
+                if level is None or (isinstance(level, ast.Constant) and level.value == 0):
+                    add(node, literal(value), "dynamic")
+            elif func == "sys.modules.setdefault" and node.args:
+                add(node, literal(node.args[0]), "module_registry")
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store)
+              and dotted(node.value) == "sys.modules"):
+            add(node, literal(node.slice), "module_registry")
+    return sorted(rows, key=lambda row: (row["line"], row["name"], row["kind"]))
+
+
 def boundary_cases(kind="text"):
     """Return fresh named input values; no target function is inferred.
 
@@ -884,9 +970,38 @@ def discover_python(root=".", *, include=("*.py",), patterns=("*",), kinds=(),
     # Validate filters even for empty roots; retain generator inputs once.
     patterns, kinds = _globs(patterns), _globs(kinds)
     python_symbols("", pattern=patterns, kinds=kinds)
+    return _discover_python_rows(root, include=include, exclude_dirs=exclude_dirs,
+                                 include_hidden=include_hidden, max_files=max_files,
+                                 max_bytes=max_bytes, max_rows=max_symbols, key="symbols",
+                                 reader=lambda source: python_symbols(source, pattern=patterns, kinds=kinds))
+
+
+def discover_import_references(root=".", *, names, python_code_calls=(), include=("*.py",),
+                               exclude_dirs=_DEFAULT_EXCLUDE, include_hidden=False,
+                               max_files=5000, max_bytes=1_000_000, max_references=1000):
+    """Scan caller-selected names in Python files using the same bounded discovery.
+
+    Check errors, skipped, truncated and scanned before treating an empty
+    references list as a complete observation. Use search_files separately
+    for configuration, documentation, script paths and other literal text.
+    """
+    names = _import_names(names)
+    python_code_calls = _globs((python_code_calls,) if isinstance(python_code_calls, str) else python_code_calls)
+    python_import_references("", names=names, python_code_calls=python_code_calls)
+    _limit(max_bytes, "max_bytes")
+    _limit(max_references, "max_references")
+    return _discover_python_rows(root, include=include, exclude_dirs=exclude_dirs,
+                                 include_hidden=include_hidden, max_files=max_files,
+                                 max_bytes=max_bytes, max_rows=max_references, key="references",
+                                 reader=lambda source: python_import_references(source, names=names,
+                                                                               python_code_calls=python_code_calls))
+
+
+def _discover_python_rows(root, *, include, exclude_dirs, include_hidden, max_files,
+                          max_bytes, max_rows, key, reader):
     found = discover_files(root, include=include, exclude_dirs=exclude_dirs,
                            include_hidden=include_hidden, max_files=max_files)
-    report = {**found, "symbols": [], "scanned": 0}
+    report = {**found, key: [], "scanned": 0}
     base = Path(root)
     directory_root = base.is_dir()
     for label in found["files"]:
@@ -900,16 +1015,16 @@ def discover_python(root=".", *, include=("*.py",), patterns=("*",), kinds=(),
             if len(source) > max_bytes:
                 report["skipped"].append({"path": label, "reason": "too_large"})
                 continue
-            rows = python_symbols(source, pattern=patterns, kinds=kinds)
+            rows = reader(source)
         except (OSError, SyntaxError, ValueError, UnicodeError, RecursionError) as error:
             report["errors"].append({"path": label, "reason": type(error).__name__})
             continue
         report["scanned"] += 1
         for row in rows:
-            if len(report["symbols"]) == max_symbols:
+            if len(report[key]) == max_rows:
                 report["truncated"] = True
                 return report
-            report["symbols"].append({"path": label, **row})
+            report[key].append({"path": label, **row})
     return report
 
 
@@ -2710,9 +2825,11 @@ def hidden_text_scan(roots=(".",), *, kinds=None, min_severity="medium", max_fil
             "skipped": skipped, "truncated": truncated, "counts": counts, "findings": findings}
 
 
-def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id):
+def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id, output=None):
     """Import a local JUnit file and preserve the JSON/exit contract in both CLIs."""
+    import os
     import sys
+    import tempfile
 
     def failure(code, error, status, message=None):
         payload = {"ok": False, "code": code, "error": error, "exit": status}
@@ -2735,12 +2852,260 @@ def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id)
     except (ValueError, LookupError) as error:
         return failure("invalid_input" if isinstance(error, ValueError) else "lookup",
                        type(error).__name__, 2)
-    print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
+    encoded = json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
     if report["truncated"]:
+        if output is None:
+            sys.stdout.write(encoded)
         return failure("truncated", "truncated", 3,
-                       "JUnit case limit reached; partial report is on stdout")
+                       "JUnit case limit reached; partial report was not published" if output is not None
+                       else "JUnit case limit reached; partial report is on stdout")
+    if output is not None:
+        dest = Path(output)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f".{dest.name}.", dir=dest.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    stream.write(encoded)
+                os.replace(tmp, dest)
+            except BaseException:
+                os.unlink(tmp)
+                raise
+        except OSError as error:
+            return failure("io_error", type(error).__name__, 2)
+        return 0
+    sys.stdout.write(encoded)
     return 0
 
+
+
+
+def xml_inventory(raw, *, max_bytes=1024 * 1024, max_depth=64, max_nodes=20000):
+    """Inspect UTF-8 XML 1.0 in one bounded pass, without a DOM or value report.
+
+    Counts use expanded QNames; namespace declarations are separate. Nonempty
+    contiguous text and CDATA runs are counted across parser callbacks.
+    DTDs and custom entities are rejected before their contents are processed.
+    """
+    from collections import Counter
+    from xml.parsers import expat
+
+    for name, limit in (("max_bytes", max_bytes), ("max_depth", max_depth),
+                        ("max_nodes", max_nodes)):
+        _limit(limit, name)
+    if type(raw) is not bytes or len(raw) > max_bytes:
+        raise ValueError("XML requires bytes within the size limit")
+    raw.decode("utf-8")
+    if b"\x00" in raw:
+        raise ValueError("XML requires UTF-8 without NUL bytes")
+    separator = "\x1f"
+    parser = expat.ParserCreate(namespace_separator=separator)
+    elements, attributes, kinds = Counter(), Counter(), Counter()
+    namespaces = set()
+    stack = []
+    root = None
+    nodes = mixed = 0
+    active = None
+    cdata = False
+
+    def qualified(name):
+        if separator not in name:
+            return name
+        uri, local = name.split(separator, 1)
+        return "{" + uri + "}" + local
+
+    def declaration(version, encoding, standalone):
+        if version != "1.0" or (encoding and encoding.lower() not in ("utf-8", "utf8")):
+            raise ValueError("only XML 1.0 / UTF-8 is supported")
+
+    def reject(*args):
+        raise ValueError("DTD and entity declarations are unsupported")
+
+    def count(kind):
+        nonlocal nodes
+        nodes += 1
+        if nodes > max_nodes:
+            raise ValueError("XML node limit exceeded")
+        kinds[kind] += 1
+
+    def boundary():
+        nonlocal active
+        active = None
+
+    def namespace(prefix, uri):
+        namespaces.add(("xmlns:" + prefix if prefix else "xmlns", uri or ""))
+
+    def start(name, attrs):
+        nonlocal root
+        boundary()
+        if len(stack) >= max_depth:
+            raise ValueError("XML nesting limit exceeded")
+        count("element")
+        qname = qualified(name)
+        if root is None:
+            root = qname
+        if stack:
+            stack[-1][0] = True
+        stack.append([False, False])
+        elements[qname] += 1
+        attributes.update(qualified(key) for key in attrs)
+
+    def end(name):
+        nonlocal mixed
+        boundary()
+        has_child, has_text = stack.pop()
+        mixed += has_child and has_text
+
+    def text(data):
+        nonlocal active
+        if not stack or not data:
+            return
+        kind = "cdata" if cdata else "text"
+        if active != kind:
+            count(kind)
+            active = kind
+        if data.strip():
+            stack[-1][1] = True
+
+    def begin_cdata():
+        nonlocal cdata
+        boundary()
+        cdata = True
+
+    def end_cdata():
+        nonlocal cdata
+        boundary()
+        cdata = False
+
+    def other(kind):
+        def event(*args):
+            boundary()
+            count(kind)
+        return event
+
+    parser.XmlDeclHandler = declaration
+    parser.StartDoctypeDeclHandler = reject
+    parser.EntityDeclHandler = reject
+    parser.ExternalEntityRefHandler = reject
+    parser.StartNamespaceDeclHandler = namespace
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = text
+    parser.StartCdataSectionHandler = begin_cdata
+    parser.EndCdataSectionHandler = end_cdata
+    parser.CommentHandler = other("comment")
+    parser.ProcessingInstructionHandler = other("pi")
+    try:
+        parser.Parse(raw, True)
+    except expat.ExpatError as exc:
+        raise ValueError("invalid XML") from exc
+    return {"root": root, "bytes": len(raw),
+            "elements": dict(sorted(elements.items())),
+            "attributes": dict(sorted(attributes.items())),
+            "namespaces": [{"name": name, "uri": uri} for name, uri in sorted(namespaces)],
+            "text_nodes": kinds["text"], "cdata_nodes": kinds["cdata"],
+            "comments": kinds["comment"], "processing_instructions": kinds["pi"],
+            "mixed_content_elements": mixed}
+
+
+def _relationship_source_dir(part):
+    """Return the owning part directory for an OPC relationship member."""
+    import posixpath
+
+    if (type(part) is not str or not part or "\\" in part
+            or any(p in ("", ".", "..") for p in part.split("/"))):
+        raise ValueError("invalid_rels_path")
+    if part == "_rels/.rels":
+        return ""
+    # Root-level source parts use _rels/name.xml.rels; nested parts
+    # use directory/_rels/name.xml.rels.
+    parent, _, rel_file = part.rpartition("/")
+    if not (parent == "_rels" or parent.endswith("/_rels")):
+        raise ValueError("invalid_rels_path")
+    if not rel_file.endswith(".rels") or rel_file == ".rels":
+        raise ValueError("invalid_rels_path")
+    return posixpath.dirname(parent)
+
+
+def openxml_relationship_target(part, target):
+    """Resolve an internal OPC relationship URI to a ZIP member, without I/O.
+
+    The part is the relationship member, not the owning document. Relative
+    and package-absolute paths are supported; escaping the package, external
+    URLs, invalid percent encoding, backslashes and query strings are rejected.
+    A fragment is not part of the target member name.
+    """
+    import posixpath
+    from urllib.parse import unquote, urlsplit
+
+    directory = _relationship_source_dir(part)
+    if (type(target) is not str or not target or len(target) > 16384
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in target)
+            or "\\" in target or re.search(r"%(?![0-9a-fA-F]{2})", target)):
+        raise ValueError("invalid_target")
+    try:
+        url = urlsplit(target)
+        path = unquote(url.path, errors="strict")
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("invalid_target") from exc
+    if (url.scheme or url.netloc or url.query or not path or "\\" in path
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)):
+        raise ValueError("invalid_target")
+    # Keep package-absolute paths relative until after normalization so
+    # '/../../x' cannot be silently clamped to '/x'.
+    resolved = posixpath.normpath(
+        path[1:] if path.startswith("/") else posixpath.join(directory, path))
+    if (resolved in (".", "..") or resolved.startswith(("../", "/"))
+            or path.endswith("/")):
+        raise ValueError("invalid_target")
+    return resolved
+
+
+def _relationship_rows(root, part):
+    """Shared relationship decoder; issues have the existing probe vocabulary."""
+    ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    rows, issues = [], []
+    if root.tag != ns + "Relationships":
+        return rows, [{"kind": "invalid_relationships_root", "part": part}]
+    try:
+        _relationship_source_dir(part)
+    except ValueError:
+        return rows, [{"kind": "invalid_rels_path", "part": part}]
+    seen = set()
+    for rel in root:
+        if rel.tag != ns + "Relationship":
+            issues.append({"kind": "invalid_relationship", "part": part})
+            continue
+        identity = rel.get("Id")
+        if not identity or identity in seen:
+            issues.append({"kind": "duplicate_or_empty_id", "part": part})
+        seen.add(identity)
+        mode, target = rel.get("TargetMode", "Internal"), rel.get("Target", "")
+        row = {"id": identity, "type": rel.get("Type"), "mode": mode, "member": None}
+        rows.append(row)
+        if mode == "External":
+            continue
+        try:
+            if mode != "Internal":
+                raise ValueError("invalid_target")
+            row["member"] = openxml_relationship_target(part, target)
+        except ValueError:
+            issues.append({"kind": "invalid_target", "part": part})
+    return rows, issues
+
+
+def openxml_relationships(raw, part, *, max_bytes=1024 * 1024):
+    """Return ordered relationship identities/types/resolved members and findings.
+
+    Use this read-only decoder in editing consumers; no target is fetched or
+    extracted. External target text is omitted. Consumers choose allowed types,
+    require findings to be empty, and check selected members against their ZIP.
+    """
+    _limit(max_bytes, "max_bytes")
+    xml_inventory(raw, max_bytes=max_bytes)
+    root = ET.fromstring(raw)
+    rows, issues = _relationship_rows(root, part)
+    return {"relationships": rows, "issues": issues}
 
 
 def inspect_openxml(source, *, max_members=2000, max_xml_bytes=2_000_000,
@@ -2751,15 +3116,12 @@ def inspect_openxml(source, *, max_members=2000, max_xml_bytes=2_000_000,
     No text/cell contents are returned. Accept a path or bytes, without extracting.
     """
     import io
-    import posixpath
-    from urllib.parse import unquote, urlsplit
     from zipfile import ZipFile, BadZipFile
 
     for name, limit in (("max_members", max_members), ("max_xml_bytes", max_xml_bytes),
                         ("max_total_bytes", max_total_bytes)):
         _limit(limit, name)
     package = io.BytesIO(bytes(source)) if isinstance(source, (bytes, bytearray, memoryview)) else source
-    rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
     issues, parts, relationships = [], [], 0
     try:
         with ZipFile(package) as archive:
@@ -2808,47 +3170,12 @@ def inspect_openxml(source, *, max_members=2000, max_xml_bytes=2_000_000,
                     issues.append({"kind": "invalid_content_types_root", "part": name})
                 if not name.endswith(".rels"):
                     continue
-                if root.tag != rel_ns + "Relationships":
-                    issues.append({"kind": "invalid_relationships_root", "part": name})
-                    continue
-                if name == "_rels/.rels":
-                    source_dir = ""
-                elif "/_rels/" in name:
-                    parent, rel_file = name.rsplit("/_rels/", 1)
-                    if not rel_file.endswith(".rels"):
-                        issues.append({"kind": "invalid_rels_path", "part": name})
-                        continue
-                    source_dir = posixpath.dirname(parent + "/" + rel_file[:-5])
-                else:
-                    issues.append({"kind": "invalid_rels_path", "part": name})
-                    continue
-                seen_ids = set()
-                for rel in root:
-                    if rel.tag != rel_ns + "Relationship":
-                        issues.append({"kind": "invalid_relationship", "part": name})
-                        continue
-                    relationships += 1
-                    rel_id = rel.get("Id")
-                    if not rel_id or rel_id in seen_ids:
-                        issues.append({"kind": "duplicate_or_empty_id", "part": name})
-                    seen_ids.add(rel_id)
-                    mode, target = rel.get("TargetMode", "Internal"), rel.get("Target", "")
-                    if mode == "External":
-                        continue
-                    if mode != "Internal" or not target:
-                        issues.append({"kind": "invalid_target", "part": name})
-                        continue
-                    url = urlsplit(target)
-                    decoded = unquote(url.path)
-                    if url.scheme or url.netloc or "\\" in decoded or not decoded:
-                        issues.append({"kind": "invalid_target", "part": name})
-                        continue
-                    resolved = posixpath.normpath(
-                        decoded.lstrip("/") if decoded.startswith("/")
-                        else posixpath.join(source_dir, decoded))
-                    if resolved in (".", "..") or resolved.startswith("../"):
-                        issues.append({"kind": "invalid_target", "part": name})
-                    elif resolved not in names:
+                rows, findings = _relationship_rows(root, name)
+                relationships += len(rows)
+                issues.extend(findings)
+                for row in rows:
+                    resolved = row["member"]
+                    if resolved is not None and resolved not in names:
                         issues.append({"kind": "missing_target", "part": name, "target": resolved})
             return {"kind": kind, "members": len(names), "xml_parts": parts,
                     "relationships": relationships, "issues": issues}
@@ -2880,6 +3207,10 @@ def main(argv=None):
     modes.add_argument("--presets", action="store_true", help="List the named regexes")
     modes.add_argument("--symbols", metavar="PATH", help="Find Python definitions in a file or directory")
     modes.add_argument("--discover", action="store_true", help="Discover files under --root using --include conventions")
+    modes.add_argument("--retired-import", action="append", metavar="NAME",
+                       help="Find explicit references to an old dotted import name; repeat for OR (0 clean, 1 findings, 2 incomplete)")
+    parser.add_argument("--python-code-call", action="append", metavar="NAME",
+                        help="--retired-import: inspect literal Python -c source passed to this exact callable; repeat")
     parser.add_argument("--symbol-pattern", action="append", metavar="GLOB",
                         help="--symbols: short or lexical dotted name; repeat for OR, default '*'")
     parser.add_argument("--symbol-kind", action="append", choices=("class", "function", "async_function"),help="--symbols: only this kind; repeat for OR")
@@ -2902,18 +3233,21 @@ def main(argv=None):
                         help="Output format for search, configuration, environment or factor reports")
     modes.add_argument("--corpus", action="store_true", help="Show existing explained regression inputs")
     modes.add_argument("--openxml", metavar="FILE", help="Inspect a PPTX/XLSX/DOCX ZIP without extracting; 0 valid, 1 findings, 2 invalid")
+    modes.add_argument("--xml-inventory", metavar="FILE", help="Count XML structure without text or attribute values; - reads stdin")
     modes.add_argument("--junit", metavar="FILE",
                        help="Read JUnit failure identities as JSON; 0 complete, 2 invalid, 3 partial")
     parser.add_argument("--repository", help="Explicit owner/name for --junit provenance")
     parser.add_argument("--commit-sha", help="Full commit SHA for --junit provenance")
     parser.add_argument("--report-id", help="Unique job/report identity for --junit (default: junit)")
+    parser.add_argument("--output", metavar="FILE",
+                        help="Atomically write complete --junit JSON to FILE on exit 0 only (never on error/truncation)")
     modes.add_argument("--annotate-junit", metavar="FILE", help="Print ::error workflow commands for failed JUnit testcases")
     modes.add_argument("--emoji", action="store_true", help="Emoji used under --root: counts, spellings, files")
     modes.add_argument("--emoji-find", metavar="WORDS", help="Emoji whose Unicode name has these words (e.g. 'house', 'flag jp')")
     modes.add_argument("--emoji-explain", metavar="TEXT", help="Split TEXT into emoji sequences with names and code points")
     parser.add_argument("--emoji-names", metavar="FILE", help="Names table for --emoji/--emoji-explain (QueRyu emoji_names.json)")
     modes.add_argument("--mojibake", action="store_true", help="Scan --root for Japanese mojibake findings; 1 if any")
-    modes.add_argument("--read-text", "--restore-mojibake", dest="restore_mojibake", metavar="FILE",
+    modes.add_argument("--read-text", dest="read_text_file", metavar="FILE",
                        help="Auto-decode FILE ('-' = stdin), repair known mojibake, and print readable UTF-8")
     parser.add_argument("--text-report", action="store_true",
                         help="With --read-text, return JSON with text, original decoded view and diagnostics")
@@ -2937,8 +3271,22 @@ def main(argv=None):
     parser.add_argument("--skip", action="append", default=[], help="Field not used as a condition")
     parser.add_argument("--top", type=int, default=5,help="--explain: conditions ranked (default: %(default)s)")
     args = parser.parse_args(argv)
-    if args.text_report and args.restore_mojibake is None:
-        parser.error("--text-report requires --read-text or --restore-mojibake")
+    if args.text_report and args.read_text_file is None:
+        parser.error("--text-report requires --read-text")
+    if args.xml_inventory is not None:
+        try:
+            _limit(args.max_bytes, "max_bytes")
+            if args.xml_inventory == "-":
+                raw = sys.stdin.buffer.read(args.max_bytes + 1)
+            else:
+                with open(args.xml_inventory, "rb") as stream:
+                    raw = stream.read(args.max_bytes + 1)
+            report = xml_inventory(raw, max_bytes=args.max_bytes)
+        except (OSError, ValueError) as error:
+            print(type(error).__name__, file=sys.stderr)
+            return 2
+        _print_cli_report(report, args.format)
+        return 0
     if args.openxml is not None:
         try:
             report = inspect_openxml(args.openxml, max_xml_bytes=args.max_bytes)
@@ -2950,11 +3298,39 @@ def main(argv=None):
     if args.junit is not None:
         return _junit_cli(args.junit, max_bytes=args.max_bytes, max_cases=args.max_matches,
                           repository=args.repository, commit_sha=args.commit_sha,
-                          report_id=args.report_id if args.report_id is not None else "junit")
-    if any(v is not None for v in (args.repository, args.commit_sha, args.report_id)):
-        parser.error("--repository, --commit-sha and --report-id require --junit")
+                          report_id=args.report_id if args.report_id is not None else "junit",
+                          output=args.output)
+    if any(v is not None for v in (args.repository, args.commit_sha, args.report_id, args.output)):
+        parser.error("--repository, --commit-sha, --report-id and --output require --junit")
+    if args.python_code_call and not args.retired_import:
+        parser.error("--python-code-call requires --retired-import")
     roots = args.root or ["."]
     try:
+        if args.retired_import:
+            reports = [discover_import_references(
+                root, names=args.retired_import, python_code_calls=args.python_code_call or (),
+                include=args.include if args.include is not None else ("*.py",),
+                exclude_dirs=_DEFAULT_EXCLUDE + tuple(args.exclude_dir or ()),
+                include_hidden=args.include_hidden, max_files=args.max_files,
+                max_bytes=args.max_bytes, max_references=args.max_matches) for root in roots]
+            if args.brief:
+                for report in reports:
+                    prefix = report["path"] + "/" if len(reports) > 1 else ""
+                    for row in report["references"]:
+                        print(f"{prefix}{row['path']}:{row['line']}: {row['kind']} {row['name']}")
+                    for key in ("errors", "skipped"):
+                        for row in report[key]:
+                            print(f"{key}: {prefix}{row['path']} ({row['reason']})", file=sys.stderr)
+                    if report["truncated"]:
+                        print("truncated: " + report["path"], file=sys.stderr)
+                    if not report["scanned"]:
+                        print("no Python sources scanned: " + report["path"], file=sys.stderr)
+            else:
+                print(json.dumps(reports[0] if len(reports) == 1 else reports,
+                                 ensure_ascii=True, sort_keys=True, indent=2))
+            if any(r["errors"] or r["skipped"] or r["truncated"] or not r["scanned"] for r in reports):
+                return 2
+            return 1 if any(r["references"] for r in reports) else 0
         if args.discover or (args.symbols is not None and Path(args.symbols).is_dir()):
             if args.discover and len(roots) != 1:
                 raise ValueError("file discovery takes one root")
@@ -3023,12 +3399,12 @@ def main(argv=None):
             else:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
-        if args.restore_mojibake is not None:
+        if args.read_text_file is not None:
             _limit(args.max_bytes, "max_bytes")
-            if args.restore_mojibake == "-":
+            if args.read_text_file == "-":
                 raw = sys.stdin.buffer.read(args.max_bytes + 1)
             else:
-                with Path(args.restore_mojibake).open("rb") as stream:
+                with Path(args.read_text_file).open("rb") as stream:
                     raw = stream.read(args.max_bytes + 1)
             if len(raw) > args.max_bytes:
                 print("input exceeds --max-bytes", file=sys.stderr)

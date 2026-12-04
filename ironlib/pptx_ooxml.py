@@ -1,5 +1,4 @@
 """Tolerant PPTX package helpers. Surgical edits copy every untouched member."""
-from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from xml.dom import Node
 from zipfile import ZipFile
@@ -7,40 +6,19 @@ from zipfile import ZipFile
 from ironlib.pptx_mapping import ANS, PNS, RNS, _q
 from ironlib import xml_structure
 
-REL = '{http://schemas.openxmlformats.org/package/2006/relationships}'
-
-
 def ordered_slide_members(package):
-    """Map display order to stored ZIP members."""
-    presentation = ET.fromstring(package.read('ppt/presentation.xml'))
-    rels = ET.fromstring(package.read('ppt/_rels/presentation.xml.rels'))
-    mapping = {}
-    for rel in rels.findall(REL + 'Relationship'):
-        if rel.get('Type', '').endswith('/slide'):
-            if rel.get('TargetMode', 'Internal') != 'Internal':
-                raise ValueError('external slide relationships are unsupported')
-            rid, target = rel.get('Id'), rel.get('Target', '')
-            if not rid or not target or '..' in PurePosixPath(target).parts or target.startswith('/'):
-                raise ValueError('invalid slide relationship target')
-            if rid in mapping:
-                raise ValueError('duplicate slide relationship')
-            mapping[rid] = 'ppt/' + str(PurePosixPath(target))
+    """Map declared display order to stored ZIP members via the shared decoder."""
+    presentation = ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
     ids = presentation.find(_q('p', 'sldIdLst'))
     if ids is None:
         raise ValueError('slide order list missing')
-    ordered = []
-    for slide in ids.findall(_q('p', 'sldId')):
-        rid = slide.get(_q('r', 'id'))
-        if rid not in mapping:
-            raise ValueError('unresolved slide relationship')
-        ordered.append(mapping[rid])
-    if len(ordered) != len(set(ordered)):
-        raise ValueError('duplicate slide target')
-    return ordered
+    return xml_structure.ordered_relationship_members(
+        package, 'ppt/_rels/presentation.xml.rels', RNS + '/slide',
+        [slide.get(_q('r', 'id')) for slide in ids.findall(_q('p', 'sldId'))])
 
 
 def slide_size(package):
-    root = ET.fromstring(package.read('ppt/presentation.xml'))
+    root = ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
     size = root.find(_q('p', 'sldSz'))
     if size is None:
         raise ValueError('slide size missing')
@@ -50,10 +28,6 @@ def slide_size(package):
 def validated_slide_members(package):
     """Return the display order after checking members and slide dimensions."""
     members = ordered_slide_members(package)
-    names = package.namelist()
-    unique_names = set(names)
-    if len(names) != len(unique_names) or any(member not in unique_names for member in members):
-        raise ValueError('invalid slide package members')
     slide_size(package)
     return members
 

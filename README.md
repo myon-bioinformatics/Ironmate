@@ -22,9 +22,9 @@ Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX con
 ```sh
 # Inspect the package with the already-enrolled independent probe.
 python -S vendor/xprobe.py --openxml slides.pptx
-# Extract the exact XML part; use the canonical xprobe checkout for XML inventory.
+# Extract the exact XML part; use the locked xprobe for XML inventory.
 python -S ironmate.py xml extract slides.pptx --part ppt/presentation.xml -o presentation.xml
-python -S ../xprobe/xprobe.py --xml-inventory presentation.xml
+python -S vendor/xprobe.py --xml-inventory presentation.xml
 python -S ironmate.py xml to-json input.xml -o tree.json
 python -S ironmate.py xml from-json tree.json -o restored.xml
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
@@ -45,7 +45,10 @@ and `xml_to_structure` is only an optional projection. XML is never routed throu
 sanitization or Markdown. Read-only XML inventory is owned by xprobe
 (`--xml-inventory`, introduced in [xprobe #109](https://github.com/myon-bioinformatics/xprobe/pull/109);
 use a checkout containing that change). Existing xprobe.inspect_openxml owns package-level
-inspection and dangling-relationship diagnostics. Ironmate does not duplicate these probes;
+inspection and dangling-relationship diagnostics. PPTX display order and XLSX sheet order now
+also use its locked `openxml_relationships` decoder (xprobe #110). Ironmate supplies
+only the format-specific identities and relationship type, and checks the actual members.
+Ironmate does not duplicate these probes;
 validation needed for safe extraction, transformation and writing remains local.
 
 An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads

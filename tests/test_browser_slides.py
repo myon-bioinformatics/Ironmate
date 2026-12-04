@@ -21,6 +21,7 @@ def load_vendored(name, relpath):
 
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
+inspect_openxml = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py").inspect_openxml
 
 ROOT = Path(__file__).resolve().parents[1]
 NS = {'p':'http://schemas.openxmlformats.org/presentationml/2006/main',
@@ -30,20 +31,16 @@ NS = {'p':'http://schemas.openxmlformats.org/presentationml/2006/main',
 
 def verify_package(path, expected_slides):
     assert require_package(path) == expected_slides
+    report = inspect_openxml(path)
+    assert report["kind"] == "pptx" and report["issues"] == [], report["issues"]
     with ZipFile(path) as archive:
         names = archive.namelist()
         assert len(names) == len(set(names)) and archive.testzip() is None
         roots = {name:ET.fromstring(archive.read(name)) for name in names if name.endswith(('.xml','.rels'))}
-        for name, root in roots.items():
-            if not name.endswith('.rels'):
-                continue
-            base = '' if name == '_rels/.rels' else name.rsplit('/_rels/',1)[0]+'/'
-            ids = []
-            for rel in root:
-                ids.append(rel.get('Id'))
-                assert rel.get('TargetMode') != 'External'
-                assert posixpath.normpath(base+rel.get('Target')) in names
-            assert len(ids) == len(set(ids))
+        # The shared probe owns dangling targets, XML roots and duplicate relationship IDs.
+        # This fixture additionally forbids external links and checks type declarations.
+        assert all(rel.get('TargetMode') != 'External'
+                   for name, root in roots.items() if name.endswith('.rels') for rel in root)
         types=roots['[Content_Types].xml']
         keys=[(e.tag,e.get('Extension') or e.get('PartName')) for e in types]
         assert len(keys)==len(set(keys))

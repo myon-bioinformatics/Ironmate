@@ -401,6 +401,40 @@ def _verify_tracking(ont, tc, dw, root, manifest, parts, tmp_path, *, replay):
         assert reason in _cli(tracking, "--document", primary, *paths, "-o", rejected, code=2).stderr
         assert not rejected.exists()
 
+    # A self-consistent receipt/manifest forgery must still fail the original
+    # package check: neither a receipt digest nor a continuous chain proves
+    # that its reported XML bytes actually existed.
+    forged_dir = tmp_path / "forged-chain"
+    forged_dir.mkdir()
+    forged_manifest = deepcopy(manifest)
+    forged_entries = forged_manifest["tracking"][primary]
+    original_middle = forged_entries[0]["after_sha256"]
+    assert original_middle == forged_entries[1]["before_sha256"]
+    fake_middle = _sha(b"verification-only: unobserved intermediate XML")
+    assert fake_middle not in {
+        forged_entries[0]["before_sha256"], original_middle,
+        forged_entries[1]["after_sha256"],
+    }
+    forged_paths = []
+    for source, entry, field in zip(
+        (first, second), forged_entries,
+        ("after_sha256", "before_sha256"), strict=True,
+    ):
+        data = json.loads(source.read_bytes())
+        data[field] = entry[field] = fake_middle
+        raw = (json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+        entry["sha256"] = _sha(raw)
+        target = forged_dir / source.name
+        target.write_bytes(raw)
+        forged_paths.append(target)
+    assert forged_entries[0]["after_sha256"] == forged_entries[1]["before_sha256"]
+    assert all(_sha(p.read_bytes()) == e["sha256"]
+               for p, e in zip(forged_paths, forged_entries, strict=True))
+    with pytest.raises(ValueError, match="original XML digest mismatch"):
+        _checked_receipts(root, forged_manifest, primary, parts[primary], forged_paths)
+    # The original fixture remains valid and unmodified after negative tests.
+    _checked_receipts(root, manifest, primary, parts[primary], [first, second])
+
 
 # Only fixture construction and domain-specific readback differ by Office format.
 _X = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"

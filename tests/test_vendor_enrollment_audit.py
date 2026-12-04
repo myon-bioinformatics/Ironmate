@@ -190,3 +190,10 @@ def test_retired_archived_vendor_sources_are_absent():
     assert not (ROOT / "vendor/HelpYouBuildServer-LICENSE").exists()
     assert not (ROOT / "vendor/oci-cost-analysis.py").exists()
     assert not (ROOT / "vendor/oci-cost-analysis-LICENSE").exists()
+
+def test_unconsumed_environment_inventory_vendor_is_absent():
+    """Environment diagnostics remain with yourself, not the Office consumer."""
+    lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
+    assert not any(row["repository"] == "myon-bioinformatics/yourself" for row in lock["files"])
+    assert not (ROOT / "vendor/yourself.py").exists()
+    assert not (ROOT / "vendor/yourself-LICENSE").exists()

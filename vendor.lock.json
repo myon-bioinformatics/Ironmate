@@ -155,24 +155,6 @@
       "sha256": "d9245b5eefc63345a9ac9574a2214718adc8f2ec8239ed17302e592cac1c11bb"
     },
     {
-      "repository": "myon-bioinformatics/yourself",
-      "source": "yourself.py",
-      "destination": "vendor/yourself.py",
-      "ref": "main",
-      "commit": "3415304f7d4c747a319c85559dc92779cb395a6d",
-      "blob_sha": "7e5abcf2b1085d750543d17ffa737074cc5f8288",
-      "sha256": "29b200da394c869971b50e4f8137c4a5f0b53b571a99dda3d0f1e6fdb1c000ed"
-    },
-    {
-      "repository": "myon-bioinformatics/yourself",
-      "source": "LICENSE",
-      "destination": "vendor/yourself-LICENSE",
-      "ref": "main",
-      "commit": "3415304f7d4c747a319c85559dc92779cb395a6d",
-      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
-      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
-    },
-    {
       "repository": "myon-bioinformatics/cli_args",
       "source": "cli_args.py",
       "destination": "vendor/cli_args.py",

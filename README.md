@@ -104,6 +104,48 @@ digital signatures, and independent validation. The generic editor does not
 invent an OOXML semantic validator. Limits: 2,000 archive members, 64 MB
 uncompressed package, and the existing XML limits.
 
+### Native subtree transfer and structural changes
+
+Use `move` and `copy` rules with `path`, `destination` (another exact selector),
+and `index` (zero-based element position **after removal** for a move). `import`
+copies a selected subtree from a separately named XML input, not from a path
+embedded in a rule:
+
+```toml
+[[rules]]
+operation = "import"
+path = ["root"]
+source = "extra"
+source_path = ["document", "item"]
+index = 0
+```
+
+```sh
+python -S ironmate.py xml edit input.xml --rules edits.toml --import-source extra=extra.xml -o combined.xml
+python -S ironmate.py xml diff input.xml --against combined.xml
+python -S ironmate.py xml diff before.xlsx --part xl/worksheets/sheet1.xml --against after.xlsx
+```
+
+Transfers preserve the source's namespace bindings, including explicit empty
+default namespaces, when the destination differs. Reject moving/copying into
+the source's own subtree, mixed-content parent reordering by transfer, and
+differing inherited xml:lang/space/base contexts. Source documents remain
+unchanged; at most eight named XML inputs are accepted. Do not infer schema
+meaning, QName-valued string semantics beyond existing bindings, uniqueness of
+domain IDs, external base URIs or Office package relationship remapping.
+An XML import is not an arbitrary multi-package OOXML merge.
+
+`diff_xml` compares native ordered signatures; lexical-only changes (attribute
+order, quote spelling, empty-element syntax) are distinguished from structural
+changes. Report paths use zero-based positions among all children, with adjacent
+text coalesced, not selectors for an executable patch. Exact reorder is reported
+when the child signatures form the same multiset; a permutation is emitted only
+for unique signatures. Other unmatched ranges are reported without guessing
+moves/identities. Values are summarized by SHA-256, not printed; the API caps
+the number of changes (default 256) and reports truncation. This is an
+edit-oriented comparison, not xprobe validation, RDF inference, or a reversible
+byte delta. TalkCompress remains the owner of exact byte transport.
+
 ## Reproducibility and tests
 
 [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle) owns the apt setup (`ci/nano_apt.py`, locked here as `vendor/nano_apt.py`); the parent repository owns only cross-repository vendor-lock auditing. CI retains Python 3.15 with Python 3.12 differential checks and tests the genuine PPTX/UNO/Mermaid paths.

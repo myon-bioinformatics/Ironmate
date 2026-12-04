@@ -5,13 +5,16 @@ ordered children and mixed text. It is not a byte-preserving XML archive.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
 import tomllib
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import ExitStack, contextmanager
 from copy import copy
 from pathlib import Path
 from xml.dom import Node, minidom
@@ -24,6 +27,7 @@ MAX_XML_BYTES = 1024 * 1024
 MAX_JSON_BYTES = 8 * MAX_XML_BYTES
 MAX_DEPTH = 64
 MAX_NODES = 20000
+MAX_IMPORT_SOURCES = 8
 
 
 def _validate_xml(raw):
@@ -323,11 +327,82 @@ def _fragment(document, text):
         return document.importNode(parsed.documentElement, True)
 
 
-def _apply_xml_rule(document, rule):
+def _namespace_scope(node):
+    """In-scope bindings, including the implicit empty default namespace."""
+    scope = {"xmlns": ""}
+    ancestors = []
+    while node is not None and node.nodeType == Node.ELEMENT_NODE:
+        ancestors.append(node)
+        node = node.parentNode
+    for element in reversed(ancestors):
+        for attribute in element.attributes.values():
+            if attribute.name == "xmlns" or attribute.prefix == "xmlns":
+                scope[attribute.name] = attribute.value or ""
+    return scope
+
+
+def _inherited_xml_context(node):
+    """Conservative check of inherited XML context; do not rewrite xml:base."""
+    language = space = None
+    bases = []
+    while node is not None and node.nodeType == Node.ELEMENT_NODE:
+        if language is None and node.hasAttribute("xml:lang"):
+            language = node.getAttribute("xml:lang")
+        if space is None and node.hasAttribute("xml:space"):
+            space = node.getAttribute("xml:space")
+        if node.hasAttribute("xml:base"):
+            bases.append(node.getAttribute("xml:base"))
+        node = node.parentNode
+    return language, space, tuple(reversed(bases))
+
+
+def _insert_at(parent, element, index):
+    children = _element_children(parent)
+    if type(index) is not int or not 0 <= index <= len(children):
+        raise ValueError("insertion index out of range")
+    parent.insertBefore(element, children[index] if index < len(children) else None)
+
+
+def _require_element_content(parent):
+    if any(c.nodeType == Node.CDATA_SECTION_NODE or
+           (c.nodeType == Node.TEXT_NODE and c.data.strip()) for c in parent.childNodes):
+        raise ValueError("cannot transfer elements through mixed-content parents")
+
+
+def _transfer_subtree(document, source, destination, index, *, move=False):
+    """Copy/move native nodes, retaining source bindings at the new root."""
+    if move and source is source.ownerDocument.documentElement:
+        raise ValueError("cannot move the document root")
+    ancestor = destination
+    while ancestor is not None:
+        if ancestor is source:
+            raise ValueError("cannot transfer an element into its own subtree")
+        ancestor = ancestor.parentNode
+    _require_element_content(destination)
+    if move:
+        _require_element_content(source.parentNode)
+    if _inherited_xml_context(source.parentNode) != _inherited_xml_context(destination):
+        raise ValueError("inherited xml:lang/space/base context differs")
+    scope = _namespace_scope(source)
+    destination_scope = _namespace_scope(destination)
+    element = source if move else document.importNode(source, True)
+    # Do not guess which strings are QName-valued. Preserve all source bindings,
+    # including an empty default namespace, when changing scope.
+    for name, uri in scope.items():
+        if not element.hasAttribute(name) and destination_scope.get(name, "") != uri:
+            element.setAttributeNS("http://www.w3.org/2000/xmlns/", name, uri)
+    if move:
+        source.parentNode.removeChild(source)
+    _insert_at(destination, element, index)
+
+
+def _apply_xml_rule(document, rule, imported):
     required = {
         "set-attribute": {"name", "value"}, "remove-attribute": {"name"},
         "set-text": {"value"}, "insert": {"index", "xml"},
         "remove": set(), "replace": {"xml"}, "reorder": {"order"},
+        "move": {"destination", "index"}, "copy": {"destination", "index"},
+        "import": {"source", "source_path", "index"},
     }
     if type(rule) is not dict or type(rule.get("operation")) is not str:
         raise ValueError("invalid XML edit rule")
@@ -375,12 +450,17 @@ def _apply_xml_rule(document, rule):
         elif value:
             node.appendChild(document.createTextNode(value))
     elif operation == "insert":
-        children = _element_children(node)
-        index = rule["index"]
-        if type(index) is not int or not 0 <= index <= len(children):
-            raise ValueError("insertion index out of range")
-        fragment = _fragment(document, rule["xml"])
-        node.insertBefore(fragment, children[index] if index < len(children) else None)
+        _insert_at(node, _fragment(document, rule["xml"]), rule["index"])
+    elif operation in ("move", "copy"):
+        destination = select_element(document, rule["destination"])
+        _transfer_subtree(document, node, destination, rule["index"],
+                          move=operation == "move")
+    elif operation == "import":
+        name = rule["source"]
+        if type(name) is not str or name not in imported:
+            raise ValueError("unknown XML import source")
+        source = select_element(imported[name], rule["source_path"])
+        _transfer_subtree(document, source, node, rule["index"])
     elif operation in ("remove", "replace"):
         if node is document.documentElement:
             raise ValueError("cannot remove or replace the document root")
@@ -405,24 +485,123 @@ def _apply_xml_rule(document, rule):
             node.appendChild(next(reordered) if child.nodeType == Node.ELEMENT_NODE else child)
 
 
-def edit_xml(raw, rules):
-    """Apply a bounded sequential edit batch to XML, never through the JSON tree.
+def edit_xml(raw, rules, *, sources=None):
+    """Apply a bounded sequential native edit batch; import named XML bytes.
 
-    All rules must succeed before bytes are returned. The source is immutable;
-    no-op edits return the original bytes, including its lexical spelling.
+    Source documents are immutable. All rules must succeed before bytes are
+    returned. No-op edits return the original bytes.
     """
     if type(rules) is not list or not 1 <= len(rules) <= 64:
         raise ValueError("expected 1–64 XML edit rules")
-    with parse_xml_document(raw) as document:
+    if sources is None:
+        sources = {}
+    if (type(sources) is not dict or len(sources) > MAX_IMPORT_SOURCES
+            or any(type(name) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name)
+                   or type(data) is not bytes or len(data) > MAX_XML_BYTES
+                   for name, data in sources.items())):
+        raise ValueError("expected at most eight named bounded XML source documents")
+    with ExitStack() as stack:
+        document = stack.enter_context(parse_xml_document(raw))
+        imported = {name: stack.enter_context(parse_xml_document(data))
+                    for name, data in sources.items()}
         before = _native_signature(document.childNodes)
         for rule in rules:
-            _apply_xml_rule(document, rule)
+            _apply_xml_rule(document, rule, imported)
             # Bound every intermediate document and reject accidental namespace
             # rebinding/injection, not just the final result.
             result = serialize_xml_document(document)
         if _native_signature(document.childNodes) == before:
             return raw
         return result
+
+
+def diff_xml(before, after, *, max_changes=256):
+    """Bounded structural edit report, not an executable patch or identity guess.
+
+    Compare ordered native signatures. Paths are zero-based positions of
+    all children (adjacent text coalesced), not edit selectors. Values are
+    summarized by hashes; exact reorder is recognized without inventing
+    identities. An unmatched range is reported as a range, not a guessed move.
+    """
+    if type(max_changes) is not int or not 1 <= max_changes <= 1024:
+        raise ValueError("max_changes must be between 1 and 1024")
+    with parse_xml_document(before) as first, parse_xml_document(after) as second:
+        old, new = (_native_signature(doc.childNodes) for doc in (first, second))
+    changes = []
+    truncated = False
+
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, ensure_ascii=False,
+                            separators=(",", ":")).encode("utf-8")).hexdigest()
+
+    def record(kind, old_path, new_path, left, right, **detail):
+        nonlocal truncated
+        if len(changes) == max_changes:
+            truncated = True
+            return
+        changes.append({"kind": kind, "before_path": list(old_path),
+                        "after_path": list(new_path), "before_sha256": digest(left),
+                        "after_sha256": digest(right), **detail})
+
+    def shape(node):
+        if node[0] == "element":
+            return node[:3]
+        if node[0] == "pi":
+            return node[:2]
+        return node[:1]
+
+    def compare_node(left, right, old_path, new_path):
+        if left == right or truncated:
+            return
+        if shape(left) != shape(right):
+            record("node-changed", old_path, new_path, left, right)
+        elif left[0] == "element":
+            if left[3] != right[3]:
+                old_attrs = {(name, ns): value for name, ns, value in left[3]}
+                new_attrs = {(name, ns): value for name, ns, value in right[3]}
+                names = [{"name": name, "namespace": ns}
+                         for name, ns in sorted(old_attrs.keys() | new_attrs.keys())
+                         if old_attrs.get((name, ns)) != new_attrs.get((name, ns))]
+                record("attributes-changed", old_path, new_path, left[3], right[3],
+                       attributes=names, element=left[1])
+            compare_children(left[4], right[4], old_path, new_path)
+        else:
+            record(left[0] + "-changed", old_path, new_path, left, right)
+
+    def compare_children(left, right, old_path, new_path):
+        if left == right or truncated:
+            return
+        if len(left) == len(right) and Counter(left) == Counter(right):
+            # Duplicates are not stable identities. Only report a permutation
+            # when every exact child signature is unique.
+            detail = {"count": len(left)}
+            if len(set(left)) == len(left):
+                positions = {node: index for index, node in enumerate(left)}
+                detail["order"] = [positions[node] for node in right]
+            record("children-reordered", old_path, new_path, left, right, **detail)
+            return
+        start = 0
+        while start < min(len(left), len(right)) and left[start] == right[start]:
+            start += 1
+        old_end, new_end = len(left), len(right)
+        while old_end > start and new_end > start and left[old_end - 1] == right[new_end - 1]:
+            old_end -= 1
+            new_end -= 1
+        a, b = left[start:old_end], right[start:new_end]
+        if len(a) == len(b) and all(shape(x) == shape(y) for x, y in zip(a, b)):
+            for index, (x, y) in enumerate(zip(a, b), start):
+                if truncated:
+                    break
+                compare_node(x, y, (*old_path, index), (*new_path, index))
+        else:
+            record("children-changed", old_path, new_path, a, b,
+                   before_range=[start, old_end], after_range=[start, new_end])
+
+    compare_children(old, new, (), ())
+    return {"schema": "ironmate-xml-diff/1", "bytes_equal": before == after,
+            "structure_equal": old == new, "before_sha256": hashlib.sha256(before).hexdigest(),
+            "after_sha256": hashlib.sha256(after).hexdigest(),
+            "changes": changes, "truncated": truncated}
 
 
 def read_ooxml_part(source, member):
@@ -491,7 +670,7 @@ def stage_new_package(destination):
         os.link(staged, destination)
 
 
-def edit_ooxml_part(source, destination, member, rules, *, validate=None):
+def edit_ooxml_part(source, destination, member, rules, *, validate=None, sources=None):
     """Edit one XML part and atomically publish a new package.
 
     Control/relationship parts require specialized Office operations.
@@ -509,7 +688,7 @@ def edit_ooxml_part(source, destination, member, rules, *, validate=None):
                     or any(p in ("", ".", "..") for p in info.filename.rstrip("/").split("/"))):
                 raise ValueError("unsafe OOXML package member")
         raw = _read_ooxml_member(original, member)
-        result = edit_xml(raw, rules)
+        result = edit_xml(raw, rules, sources=sources)
         with stage_new_package(destination) as staged:
             write_replaced_members(original, staged, {member: result})
             if validate is not None:
@@ -529,16 +708,22 @@ def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
 
     parser = ToolParser(prog="ironmate.py xml", tool="ironmate.py xml", description=__doc__)
-    parser.add_argument("mode", choices=("extract", "edit", "to-json", "from-json"))
+    parser.add_argument("mode", choices=("extract", "edit", "diff", "to-json", "from-json"))
     parser.add_argument("source", help="input file or - for stdin")
     parser.add_argument("--part", help="exact XML member of an OOXML package (not from-json)")
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--rules", type=Path, help="edit: TOML file with [[rules]]")
+    parser.add_argument("--import-source", action="append", default=[], metavar="NAME=FILE",
+                        help="edit: named XML document for import rules (repeat up to eight)")
+    parser.add_argument("--against", type=Path, help="diff: compare against a second XML/package file")
     parser.add_argument("--package-output", action="store_true", help="edit: write new OOXML package instead of XML part")
     parser.add_json_flag()
     args = parser.parse_args(argv)
 
     def work():
+        if (args.mode == "diff") != (args.against is not None):
+            raise ValueError("--against is required for diff only")
+        sources = {}
         if args.mode == "edit":
             if args.rules is None:
                 raise ValueError("edit requires --rules")
@@ -550,13 +735,24 @@ def main(argv=None):
             if set(rules) != {"rules"}:
                 raise ValueError("expected TOML [[rules]]")
             rules = rules["rules"]
+            if len(args.import_source) > MAX_IMPORT_SOURCES:
+                raise ValueError("too many XML import sources")
+            for item in args.import_source:
+                name, separator, path = item.partition("=")
+                if (not separator or not path or name in sources
+                        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name)):
+                    raise ValueError("expected unique NAME=FILE import sources")
+                with Path(path).open("rb") as stream:
+                    sources[name] = stream.read(MAX_XML_BYTES + 1)
+                if len(sources[name]) > MAX_XML_BYTES:
+                    raise ValueError("XML import source exceeds size limit")
             if args.package_output:
                 if args.part is None or args.source == "-" or args.output is None:
                     raise ValueError("package output requires --part, OOXML input and --output")
-                edit_ooxml_part(args.source, args.output, args.part, rules)
+                edit_ooxml_part(args.source, args.output, args.part, rules, sources=sources)
                 return 0
-        elif args.rules is not None or args.package_output:
-            raise ValueError("--rules and --package-output require edit")
+        elif args.rules is not None or args.package_output or args.import_source:
+            raise ValueError("--rules, --package-output and --import-source require edit")
         if args.part is not None:
             if args.mode == "from-json" or args.source == "-":
                 raise ValueError("--part requires an OOXML file and a read operation")
@@ -575,7 +771,15 @@ def main(argv=None):
         if args.mode == "extract":
             result = raw
         elif args.mode == "edit":
-            result = edit_xml(raw, rules)
+            result = edit_xml(raw, rules, sources=sources)
+        elif args.mode == "diff":
+            if args.part is not None:
+                other = read_ooxml_part(args.against, args.part)
+            else:
+                with args.against.open("rb") as stream:
+                    other = stream.read(MAX_XML_BYTES + 1)
+            result = (json.dumps(diff_xml(raw, other), ensure_ascii=False,
+                                 separators=(",", ":")) + "\n").encode("utf-8")
         elif args.mode == "from-json":
             try:
                 tree = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)

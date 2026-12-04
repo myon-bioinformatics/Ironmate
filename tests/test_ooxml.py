@@ -2452,3 +2452,140 @@ def test_native_xml_edit_cli_reads_toml_without_json_conversion(tmp_path):
     assert ET.fromstring(output.read_bytes()).find("x").text == "after"
     assert source.read_bytes() == b'<r><x id="1">before</x></r>'
     assert run("edit", str(source), "--rules", str(rules), "-o", str(output)).returncode == 2
+
+
+def test_xml_move_copy_and_import_preserve_native_namespace_context(monkeypatch):
+    from ironlib import xml_structure as xml
+
+    raw = (b'<r><left xmlns:x="urn:source"><x:item id="a" type="x:Type"><x:value>text</x:value></x:item>'
+           b'<plain id="p"/></left><right xmlns="urn:dest" xmlns:x="urn:other"/></r>')
+    left = ["r", "left"]
+    right = ["r", "{urn:dest}right"]
+    item = [*left, "{urn:source}item"]
+    first = b'<external xmlns:q="urn:extra"><q:node id="b" type="q:Name"/></external>'
+    second = b'<external><entry id="c"/></external>'
+    rules = [
+        {"operation": "copy", "path": item, "destination": right, "index": 0},
+        {"operation": "move", "path": [*left, "plain"], "destination": right, "index": 1},
+        {"operation": "import", "path": right, "source": "first",
+         "source_path": ["external", "{urn:extra}node"], "index": 2},
+        {"operation": "import", "path": right, "source": "second",
+         "source_path": ["external", "entry"], "index": 3},
+        {"operation": "set-attribute", "path": [*right, "{urn:source}item"],
+         "name": "id", "expected": "a", "value": "a-copy"},
+    ]
+    def unavailable(*args):
+        raise AssertionError("native editing must not project through JSON")
+    monkeypatch.setattr(xml, "xml_to_structure", unavailable)
+    result = xml.edit_xml(raw, rules, sources={"first": first, "second": second})
+    with xml.parse_xml_document(result) as document:
+        l = xml.select_element(document, left)
+        assert l.firstChild.getAttribute("id") == "a"
+        children = [n for n in xml.select_element(document, right).childNodes if n.nodeType == n.ELEMENT_NODE]
+        assert [n.getAttribute("id") for n in children] == ["a-copy", "p", "b", "c"]
+        assert [n.namespaceURI for n in children] == ["urn:source", None, "urn:extra", None]
+        assert children[0].getAttribute("xmlns:x") == "urn:source"
+        assert children[0].getAttribute("type") == "x:Type"
+        assert children[0].firstChild.namespaceURI == "urn:source"
+        assert children[1].hasAttribute("xmlns")
+        assert children[2].getAttribute("xmlns:q") == "urn:extra"
+        assert children[3].hasAttribute("xmlns")
+    assert b'id="a"' in raw and b'id="a-copy"' not in raw
+    assert b'xmlns:q="urn:extra"' in first
+
+
+def test_xml_move_same_parent_uses_post_removal_element_index():
+    from ironlib.xml_structure import edit_xml, parse_xml_document
+
+    raw = b'<r><x id="1"/><!--keep--><x id="2"/><x id="3"/></r>'
+    result = edit_xml(raw, [{"operation": "move",
+                            "path": ["r", {"name": "x", "attributes": {"id": "1"}}],
+                            "destination": ["r"], "index": 2}])
+    with parse_xml_document(result) as document:
+        assert [n.getAttribute("id") for n in document.getElementsByTagName("x")] == ["2", "3", "1"]
+        assert document.documentElement.firstChild.data == "keep"
+
+
+@pytest.mark.parametrize(("raw", "rule", "message"), [
+    (b'<r><a><b/></a></r>', {"operation": "move", "path": ["r", "a"],
+     "destination": ["r", "a", "b"], "index": 0}, "own subtree"),
+    (b'<r><a/></r>', {"operation": "copy", "path": ["r"],
+     "destination": ["r", "a"], "index": 0}, "own subtree"),
+    (b'<r><a/></r>', {"operation": "move", "path": ["r"],
+     "destination": ["r", "a"], "index": 0}, "document root"),
+    (b'<r><a>mixed<b/></a><c/></r>', {"operation": "move", "path": ["r", "a", "b"],
+     "destination": ["r", "c"], "index": 0}, "mixed-content"),
+    (b'<r><a xml:base="old/"><b/></a><c xml:base="new/"/></r>',
+     {"operation": "move", "path": ["r", "a", "b"], "destination": ["r", "c"], "index": 0},
+     "xml:lang/space/base"),
+    (b'<r/>', {"operation": "import", "path": ["r"], "source": "missing",
+     "source_path": ["external"], "index": 0}, "unknown XML import"),
+    (b'<r><a/><b/></r>', {"operation": "move", "path": ["r", "a"],
+     "destination": ["r"], "index": 2}, "index out of range"),
+])
+def test_xml_subtree_transfer_rejects_unsafe_or_ambiguous_operation(raw, rule, message):
+    from ironlib.xml_structure import edit_xml
+    with pytest.raises(ValueError, match=message):
+        edit_xml(raw, [rule])
+
+
+def test_xml_structural_diff_distinguishes_lexical_changes_and_exact_reorder():
+    from ironlib.xml_structure import diff_xml
+
+    lexical = diff_xml(b'<r a="1" b="2"><x/></r>', b"<r b='2' a='1'><x></x></r>")
+    assert lexical["structure_equal"] and not lexical["bytes_equal"]
+    assert lexical["changes"] == []
+    report = diff_xml(b'<r><a id="1"/><a id="2"/><b/></r>',
+                      b'<r><b/><a id="1"/><a id="2"/></r>')
+    assert not report["structure_equal"]
+    assert [c["kind"] for c in report["changes"]] == ["children-reordered"]
+    assert report["changes"][0]["order"] == [2, 0, 1]
+    assert report["changes"][0]["before_path"] == [0]
+    repeated = diff_xml(b'<r><a/><b/><a/></r>', b'<r><a/><a/><b/></r>')
+    assert repeated["changes"][0]["kind"] == "children-reordered"
+    assert "order" not in repeated["changes"][0]
+
+
+def test_xml_structural_diff_reports_fields_unmatched_ranges_and_bounds():
+    from ironlib.xml_structure import diff_xml
+
+    report = diff_xml(b'<r><a id="secret-old">secret-text</a><b/></r>',
+                      b'<r><a id="secret-new">changed-text</a><b/></r>')
+    assert [c["kind"] for c in report["changes"]] == ["attributes-changed", "text-changed"]
+    assert report["changes"][0]["attributes"] == [{"name": "id", "namespace": ""}]
+    assert report["changes"][0]["before_path"] == [0, 0]
+    assert report["changes"][1]["before_path"] == [0, 0, 0]
+    assert "secret-old" not in json.dumps(report)
+    assert "secret-text" not in json.dumps(report)
+    truncated = diff_xml(b'<r><a>1</a><b>2</b></r>',
+                         b'<r><a>3</a><b>4</b></r>', max_changes=1)
+    assert truncated["truncated"] and len(truncated["changes"]) == 1
+    inserted = diff_xml(b'<r><a/><b/></r>', b'<r><a/><x/><b/></r>')
+    assert inserted["changes"][0]["kind"] == "children-changed"
+    assert inserted["changes"][0]["before_range"] == [1, 1]
+    assert inserted["changes"][0]["after_range"] == [1, 2]
+
+
+def test_xml_import_and_diff_cli_uses_explicit_named_sources(tmp_path):
+    source, incoming, rules, output = (tmp_path / name for name in
+                                      ("source.xml", "incoming.xml", "rules.toml", "out.xml"))
+    source.write_bytes(b'<r><keep/></r>')
+    incoming.write_bytes(b'<doc><entry>value</entry></doc>')
+    rules.write_text('[[rules]]\noperation = "import"\npath = ["r"]\n'
+                     'source = "incoming"\nsource_path = ["doc", "entry"]\n'
+                     'index = 1\n', encoding="utf-8")
+    def run(*args):
+        return subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"), "xml", *args],
+                              cwd=tmp_path, capture_output=True, timeout=15)
+    args = ("edit", str(source), "--rules", str(rules), "--import-source", f"incoming={incoming}")
+    result = run(*args, "-o", str(output))
+    assert result.returncode == 0, result.stderr
+    assert ET.fromstring(output.read_bytes()).find("entry").text == "value"
+    result = run("diff", str(source), "--against", str(output))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["changes"][0]["after_range"] == [1, 2]
+    failed = tmp_path / "not-created.xml"
+    assert run(*args, "--import-source", f"incoming={incoming}", "-o", str(failed)).returncode == 2
+    assert not failed.exists()
+    assert source.read_bytes() == b'<r><keep/></r>'
+    assert incoming.read_bytes() == b'<doc><entry>value</entry></doc>'

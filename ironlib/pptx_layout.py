@@ -1,9 +1,10 @@
 """Reproduce row, column and grid spacing of existing native PPTX objects."""
-import json, math, os, tomllib
+import json, math, tomllib
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
 
 from ironlib.pptx_mapping import RNS
 from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
+from ironlib.xml_structure import new_package_destination
 
 P = '{http://schemas.openxmlformats.org/presentationml/2006/main}'
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
@@ -25,9 +26,8 @@ def arrange(source, rules, *, destination=None, dry_run=False):
     """
     if not isinstance(rules, list) or not rules:
         raise ValueError('at least one layout rule required')
-    if not dry_run and (destination is None or Path(destination).resolve() == Path(source).resolve()
-                        or os.path.lexists(destination)):
-        raise ValueError('destination must be a new file distinct from source')
+    if not dry_run:
+        destination = new_package_destination(source, destination)
     changes, roots = [], {}
     with ZipFile(source) as original:
         if len(original.namelist()) != len(set(original.namelist())):

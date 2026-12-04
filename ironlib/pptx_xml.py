@@ -1,20 +1,15 @@
 """Native Open XML slide edits in display order, preserving unrelated parts."""
 
 from contextlib import ExitStack
-from os.path import lexists
 from pathlib import Path
 from zipfile import ZipFile
 
 from ironlib.pptx_mapping import ANS, PNS, canon_color
 from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
-from ironlib.xml_structure import child_element, edit_xml, element_children, parse_xml_document, read_ooxml_part, serialize_xml_document
-
-
-def _destination(source, destination):
-    source, destination = Path(source), Path(destination)
-    if source.resolve() == destination.resolve() or lexists(destination):
-        raise ValueError("destination must be a new file distinct from source")
-    return source, destination
+from ironlib.xml_structure import (
+    child_element, edit_xml, element_children, new_package_destination,
+    parse_xml_document, read_ooxml_part, serialize_xml_document,
+)
 
 
 def _member(parts, slide):
@@ -90,7 +85,8 @@ def set_slide_name(source, destination, *, slide=1, name="Diagram"):
     """Edit p:cSld/@name in a new PPTX, using the 1-based display index."""
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name must be nonempty")
-    source, destination = _destination(source, destination)
+    source = Path(source)
+    destination = new_package_destination(source, destination)
     with ZipFile(source) as original:
         parts, _ = slide_members_and_size(original)
         member = _member(parts, slide)
@@ -162,24 +158,6 @@ def apply_run_style(run, values):
     return changed
 
 
-def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=None):
-    """Edit explicit native run properties on the selected displayed slide."""
-    values = run_style_values(rgb=rgb, points=points, bold=bold)
-    source, destination = _destination(source, destination)
-    with ZipFile(source) as original:
-        parts, _ = slide_members_and_size(original)
-        member = _member(parts, slide)
-        raw = read_ooxml_part(original, member)
-        with parse_xml_document(raw) as document:
-            runs = list(document.getElementsByTagNameNS(ANS, "r"))
-            if not runs:
-                raise ValueError("no editable native text runs")
-            changed = any([apply_run_style(run, values) for run in runs])
-            replacement = serialize_xml_document(document) if changed else raw
-        publish_pptx_edit(original, destination, {member: replacement})
-    return {"output": str(destination), "member": member, "runs": len(runs)}
-
-
 def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_rgb=None,
                left=None, top=None, width=None, height=None):
     """Edit a named shape on the 1-based displayed slide, not a file suffix."""
@@ -195,7 +173,7 @@ def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_
             if not isinstance(value, int) or isinstance(value, bool) or (key in ("cx", "cy") and value <= 0):
                 raise ValueError("geometry must be integer EMUs with positive size")
             geometry.append((key, value))
-    source, destination = _destination(source, destination)
+    destination = new_package_destination(source, destination)
     with ZipFile(source) as package:
         parts, _ = slide_members_and_size(package)
         member = _member(parts, slide)
@@ -209,7 +187,7 @@ def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_
 
 def edit_shape_fills(source, destination, rules):
     """Rules: list of {slide: 1-based display index, shape_name: str, fill_rgb: #RRGGBB}."""
-    source, destination = _destination(source, destination)
+    destination = new_package_destination(source, destination)
     if not isinstance(rules, list) or not rules:
         raise ValueError("nonempty rules list required")
     parsed, targets, changed = {}, set(), set()

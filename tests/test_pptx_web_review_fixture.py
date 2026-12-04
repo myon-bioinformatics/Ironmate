@@ -16,7 +16,8 @@ from tests.pptx_fixture_model.dml.color import RGBColor
 from tests.pptx_fixture_model.enum.shapes import MSO_SHAPE
 from tests.pptx_fixture_model.util import Inches
 
-from ironlib.pptx_xml import edit_shape, set_run_style
+from ironlib.pptx_replace import transform
+from ironlib.pptx_xml import edit_shape
 from ironlib.pptx_ooxml import ordered_slide_members, publish_pptx_edit, reorder_sld_id_lst
 from ironlib.xml_structure import diff_xml, edit_ooxml_part
 
@@ -50,7 +51,11 @@ def generate(directory):
     presentation.save(original)
     original_sha = hashlib.sha256(original.read_bytes()).hexdigest()
 
-    set_run_style(original, text_edited, rgb="#FFFFFF", points=22, bold=True)
+    transform(original, [
+        {"operation": "text_color", "slide": 1, "color": "#FFFFFF"},
+        {"operation": "font_size", "slide": 1, "points": 22},
+        {"operation": "bold", "slide": 1, "value": True},
+    ], destination=text_edited)
     # Update only the native target; reorder through the canonical OOXML list.
     with TemporaryDirectory(dir=directory) as staging:
         updated = Path(staging) / "updated.pptx"

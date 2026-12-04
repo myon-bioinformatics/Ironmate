@@ -1,11 +1,14 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
-import io, json, os, tomllib
+import io, json, tomllib
 from contextlib import ExitStack
 from pathlib import Path
 from xml.dom import Node
 from zipfile import ZipFile
 
-from ironlib.xml_structure import child_element, element_children, parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
+from ironlib.xml_structure import (
+    child_element, element_children, new_package_destination, parse_xml_document,
+    publish_replaced_members, read_ooxml_part, serialize_xml_document, stage_new_package,
+)
 from ironlib.pptx_xml import _color, _rgb_element, apply_run_style, run_style_values
 from ironlib.pptx_mapping import ANS as _DRAWING, PNS as _PRESENTATION
 
@@ -225,35 +228,25 @@ def _native_rules(source_bytes, rules):
         return changes, {member: serialize_xml_document(documents[member]) for member in sorted(touched)}
 
 
-def _save_native(source_bytes, destination, replacements):
-    if not replacements:
-        destination.write(source_bytes)
-        return
-    with ZipFile(io.BytesIO(source_bytes)) as incoming:
-        write_replaced_members(incoming, destination, replacements)
-
-
-def _publish(destination, save):
-    if destination is None:
-        raise ValueError("destination is required unless dry-run")
-    with stage_new_package(destination) as staged:
-        with staged.open("xb") as output:
-            save(output)
-
-
 def transform(source, rules, *, dry_run=False, destination=None):
     if not isinstance(rules, list) or not rules:
         raise ValueError("at least one rule is required")
     if destination is not None and not dry_run:
-        src, dst = Path(source), Path(destination)
-        if src.resolve() == dst.resolve() or os.path.lexists(dst):
-            raise ValueError("destination must be a new file distinct from source")
+        destination = new_package_destination(source, destination)
     if not all(isinstance(rule, dict) for rule in rules):
         raise ValueError("each rule must be a table")
     source_bytes = Path(source).read_bytes()
     changes, replacements = _native_rules(source_bytes, rules)
     if not dry_run:
-        _publish(destination, lambda output: _save_native(source_bytes, output, replacements))
+        if destination is None:
+            raise ValueError("destination is required unless dry-run")
+        if replacements:
+            with ZipFile(io.BytesIO(source_bytes)) as original:
+                publish_replaced_members(original, destination, replacements)
+        else:
+            with stage_new_package(destination) as staged:
+                with staged.open("xb") as output:
+                    output.write(source_bytes)
     return {"dry_run": dry_run, "changes": changes, "change_count": sum(row.get("count", 1) for row in changes)}
 
 def main(argv=None):

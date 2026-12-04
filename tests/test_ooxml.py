@@ -29,7 +29,7 @@ from ironlib.vendor_loader import load_vendored
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
-from ironlib import mermaid_svg, pptx_pipeline, pptx_replace, xlsx_render, xlsx_spec
+from ironlib import mermaid_svg, pptx_pipeline, pptx_replace, xlsx_render, xlsx_spec, xml_structure
 from ironlib.pptx_mapping import NOT_REVERSIBLE, canonical_spec, normalized_xml, public_slide, read_slide_xml, write_slide_xml, xml_round_trip
 from ironlib.pptx_render import read_package_spec, render_bytes
 from ironlib.pptx_spec import arrow_geometry, expand_connector, sample_deck_spec
@@ -1165,22 +1165,26 @@ def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, in
     assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
+@pytest.mark.parametrize("edit", ["replace", "rename"])
 @pytest.mark.parametrize("concurrent_creation", [False, True])
 def test_partial_save_failure_never_publishes_or_deletes_output(
-    tmp_path, monkeypatch, concurrent_creation
+    tmp_path, monkeypatch, concurrent_creation, edit
 ):
     src = fixture(tmp_path)
     source_bytes = src.read_bytes()
     destination = tmp_path / "output.pptx"
     def interrupted_save(incoming, output, replacements):
-        output.write(b"incomplete archive")
+        output.write_bytes(b"incomplete archive")
         if concurrent_creation:
             destination.write_bytes(b"competing writer")
         raise OSError("injected PPTX write failure")
 
-    monkeypatch.setattr(pptx_replace, "write_replaced_members", interrupted_save)
+    monkeypatch.setattr(xml_structure, "write_replaced_members", interrupted_save)
     with pytest.raises(OSError, match="injected PPTX write failure"):
-        transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
+        if edit == "rename":
+            set_slide_name(src, destination, name="Final")
+        else:
+            transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
     assert src.read_bytes() == source_bytes
     if concurrent_creation:
         assert destination.read_bytes() == b"competing writer"
@@ -1313,7 +1317,8 @@ new = "Approved"
         pytest.fail("dry-run must never call save")
 
     with monkeypatch.context() as patch:
-        patch.setattr(pptx_replace, "_publish", no_save)
+        patch.setattr(xml_structure, "stage_new_package", no_save)
+        patch.setattr(pptx_replace, "stage_new_package", no_save)
         pptx_replace.main([*arguments, "--dry-run"])
         preview = json.loads(capsys.readouterr().out)
         # Even an output aliasing the source must leave the original untouched.
@@ -1507,9 +1512,6 @@ def test_xml_edit_rejects_overwrite(tmp_path):
 
 
 def test_xml_native_run_style_roundtrip(tmp_path):
-    from tests.pptx_fixture_model.dml.color import RGBColor
-    from tests.pptx_fixture_model.util import Inches
-    from ironlib.pptx_xml import set_run_style
     src, dst = tmp_path / "source.pptx", tmp_path / "style.pptx"
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[6])
@@ -1518,8 +1520,13 @@ def test_xml_native_run_style_roundtrip(tmp_path):
     run.text = "Editable"
     run.font.color.rgb = RGBColor(100, 100, 100)
     prs.save(src)
-    report = set_run_style(src, dst, rgb="#112233", points=24, bold=True)
-    assert report["runs"] == 1
+    report = transform(src, [
+        {"operation": "text_color", "color": "#112233"},
+        {"operation": "font_size", "points": 24},
+        {"operation": "bold", "value": True},
+    ], destination=dst)
+    locations = {(row["slide"], row["shape"], row["paragraph"], row["run"]) for row in report["changes"]}
+    assert locations == {(1, 1, 1, 1)}
     actual = Presentation(dst).slides[0].shapes[0].text_frame.paragraphs[0].runs[0]
     assert actual.font.color.rgb == RGBColor(17, 34, 51)
     assert actual.font.size.pt == 24
@@ -1532,25 +1539,28 @@ def test_xml_native_run_style_roundtrip(tmp_path):
 
 
 def test_xml_style_rejects_inherited_rgb_without_output(tmp_path):
-    from tests.pptx_fixture_model.util import Inches
-    from ironlib.pptx_xml import set_run_style
     src, dst = tmp_path / "source.pptx", tmp_path / "style.pptx"
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1)).text = "Inherited"
     prs.save(src)
     with pytest.raises(ValueError, match="explicit RGB"):
-        set_run_style(src, dst, rgb="#000000")
+        transform(src, [{"operation": "text_color", "color": "#000000"}], destination=dst)
     assert not dst.exists()
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"rgb": "#xyzxyz"}, {"points": 0}, {"bold": "true"}, {}
+@pytest.mark.parametrize("rules", [
+    [{"operation": "text_color", "color": "#xyzxyz"}],
+    [{"operation": "font_size", "points": 0}],
+    [{"operation": "bold", "value": "true"}],
+    [],
 ])
-def test_xml_style_invalid_rules_fail_closed(tmp_path, kwargs):
-    from ironlib.pptx_xml import set_run_style
+def test_xml_style_invalid_rules_fail_closed(tmp_path, rules):
+    source = fixture(tmp_path)
+    destination = tmp_path / "out.pptx"
     with pytest.raises(ValueError):
-        set_run_style(tmp_path / "missing.pptx", tmp_path / "out.pptx", **kwargs)
+        transform(source, rules, destination=destination)
+    assert not destination.exists()
 
 
 # ═══ · pptx xml shapes ═══════════════════════════════════════════════════════════════════════════════════
@@ -2581,7 +2591,6 @@ def test_xml_import_and_diff_cli_uses_explicit_named_sources(tmp_path):
 
 @pytest.mark.parametrize("operation", ["name", "run", "shape", "batch"])
 def test_all_native_slide_edits_follow_display_order_and_keep_unknown_xml(tmp_path, operation):
-    from ironlib.pptx_xml import set_run_style
     from ironlib.xml_structure import parse_xml_document
 
     original, source, output = (tmp_path / name for name in ("deck.pptx", "source.pptx", "out.pptx"))
@@ -2606,7 +2615,10 @@ def test_all_native_slide_edits_follow_display_order_and_keep_unknown_xml(tmp_pa
     if operation == "name":
         assert set_slide_name(source, output, slide=1, name="Displayed first")["member"] == member
     elif operation == "run":
-        assert set_run_style(source, output, slide=1, points=27, bold=True)["member"] == member
+        transform(source, [
+            {"operation": "font_size", "slide": 1, "points": 27},
+            {"operation": "bold", "slide": 1, "value": True},
+        ], destination=output)
     elif operation == "shape":
         edit_shape(source, output, slide=1, shape_name="Shared", fill_rgb="#ABCDEF")
     else:

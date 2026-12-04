@@ -1867,9 +1867,10 @@ def test_safe_formulas_remain_formulas(raw, source):
                                  'INDIRECT(A2)', 'FUTUREFUNCTION(A2)', '', None])
 def test_canonical_spec_cannot_bypass_formula_policy(engine, raw, monkeypatch):
     spec = {'sheets': [{'name': 'S', 'rows': [[{'v': 'https://example.invalid/pixel.png'}, {'f': raw}]]}]}
-    def unexpected_writer(*args):
-        pytest.fail('rejected formula reached the Node writer')
-    monkeypatch.setattr('ironlib.xlsx_render._run', unexpected_writer)
+    def unexpected_writer(*args, **kwargs):
+        pytest.fail('rejected formula reached an Office writer')
+    monkeypatch.setattr(xlsx_render, 'run_office_node', unexpected_writer)
+    monkeypatch.setattr(xlsx_render, 'write_package', unexpected_writer)
     with pytest.raises(ValueError, match='formula is outside'):
         write_workbook(spec, engine)
 

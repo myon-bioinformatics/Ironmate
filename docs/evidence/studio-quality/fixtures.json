@@ -34,7 +34,7 @@
     {
       "name": "studio-demo",
       "seed": null,
-      "file": "studio-demo.png"
+      "file": "../image-studio/demo.png"
     }
   ]
 }

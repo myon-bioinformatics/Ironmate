@@ -68,7 +68,7 @@ class WorkflowConsolidation(unittest.TestCase):
             (".github/workflows/actionlint.yml", (False, True)),
             (".github/workflows/ci.yml", (True, True)),
             ("docs/evidence/pr97-layout/source.pptx", (True, False)),
-            ("ironlib/pptx/layout.py", (True, False)),
+            ("ironlib/pptx_layout.py", (True, False)),
             ("docs/nested.py", (False, False)),
             ("ironmate.py", (True, False)),
         ):

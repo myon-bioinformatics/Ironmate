@@ -7,7 +7,8 @@ Source: `myon-bioinformatics/Ironmate` main commit `39933dee3d442b55efd56a126423
 | Placement | Current owner responsibility | Action |
 | --- | --- | --- |
 | `ironmate.py` | One canonical Office CLI; `inspect`, `layout`, `pipeline`, `replace`, `xlsx`, `tests` | **Retain** as CLI; no root compatibility scripts |
-| `ironlib/pptx_*.py`, `ironlib/pptx/` | Real OOXML validation, editing, mapping, rendering and local python-pptx subset | **Retain** with corrupt-input, native-shape and roundtrip tests |
+| `ironlib/pptx_*.py` | Real OOXML validation, editing, mapping and rendering | **Retain** with corrupt-input, native-shape and roundtrip tests |
+| `tests/pptx_fixture_model/` | Test-only fixture construction and readback; not a product compatibility API | **Retire fixture helpers as tests move to canonical native OOXML** |
 | `ironlib/xlsx_*.py` | CSV/spec → XLSX and native workbook roundtrip | **Retain**; ExcelJS/Node is explicit testing/feature integration |
 | `ironlib/studio_model.cjs` + `ironlib/slide_shell.json` | Native editable PPTX serialization; tests still load these bytes | **Retain**: native Office writer, validation, layout and rasterization; browser pixel-grid and workspace history are owned by PSWB |
 | `scripts/marp-tools/`, `scripts/pptxgen_render.mjs`, `scripts/xlsx_io.mjs` | Marp/PptxGenJS/ExcelJS-specific commands for real document creation/validation | **Retain while called**; different entry prerequisites are not duplication |

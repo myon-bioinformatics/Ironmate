@@ -14,7 +14,8 @@ on:
       - ironlib/pptx_spec.py
       - ironlib/pptx_ooxml.py
       - ironlib/pptx_render.py
-      - ironlib/pptx/**
+      - tests/pptx_fixture_model/**
+      - tests/fixture_pptx.py
       - package.json
       - package-lock.json
       - scripts/pptxgen_render.mjs
@@ -34,7 +35,8 @@ on:
       - ironlib/pptx_spec.py
       - ironlib/pptx_ooxml.py
       - ironlib/pptx_render.py
-      - ironlib/pptx/**
+      - tests/pptx_fixture_model/**
+      - tests/fixture_pptx.py
       - package.json
       - package-lock.json
       - scripts/pptxgen_render.mjs

@@ -1,6 +1,6 @@
 import pytest
 from pathlib import Path
-from ironlib.pptx import Presentation
+from tests.pptx_fixture_model import Presentation
 from ironlib.pptx_pipeline import convert
 
 

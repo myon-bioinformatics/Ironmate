@@ -1,16 +1,15 @@
 """Test-only fixture: generate a small editable PPTX from limited Markdown.
 
 Python 3.11+. This is only a test helper, not a general-purpose Markdown or
-MarP parser. The local ``ironlib.pptx`` package stands in for the old python-pptx API.
+MarP parser. It uses the canonical native slide specification and renderer.
 """
 import argparse, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ironlib.pptx import Presentation
-from ironlib.pptx.dml.color import RGBColor
-from ironlib.pptx.util import Inches, Pt
+from ironlib.pptx_render import render_bytes
+from ironlib.xml_structure import stage_new_package
 
 
 def parse_blocks(text):
@@ -43,26 +42,20 @@ def generate(source, output):
     if src.resolve() == dst.resolve() or dst.exists():
         raise ValueError("output must be a new file distinct from input")
     blocks = parse_blocks(src.read_text(encoding="utf-8"))
-    prs = Presentation()
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    objects = []
     manifest = []
     for index, block in enumerate(blocks):
-        shape = slide.shapes.add_textbox(Inches(0.7), Inches(0.45 + index * 0.8), Inches(11.5), Inches(0.65))
-        shape.name = f"markdown:{block['id']}:{block['kind']}"
-        run = shape.text_frame.paragraphs[0].add_run()
-        run.text = block["text"]
-        run.font.size = Pt(28 if block["kind"] == "title" else 21 if block["kind"] == "heading" else 16)
-        run.font.color.rgb = RGBColor(0, 0, 0)
-        manifest.append({**block, "shape_name": shape.name})
-    try:
-        with dst.open("xb") as stream:
-            prs.save(stream)
-    except Exception:
-        # Only remove the file if this process successfully created it.
-        # The caller must not concurrently reuse the output path.
-        if dst.exists():
-            dst.unlink()
-        raise
+        name = f"markdown:{block['id']}:{block['kind']}"
+        objects.append({"op": "text", "name": name,
+                        "options": {"x": 0.7, "y": 0.45 + index * 0.8, "w": 11.5, "h": 0.65},
+                        "paragraphs": [{"runs": [{"text": block["text"],
+                                                  "fontSize": 28 if block["kind"] == "title" else 21 if block["kind"] == "heading" else 16,
+                                                  "color": "000000"}]}]})
+        manifest.append({**block, "shape_name": name})
+    data = render_bytes({"width": 10, "height": 7.5, "slides": [{"objects": objects}]})
+
+    with stage_new_package(dst) as staged:
+        staged.write_bytes(data)
     return {"output": str(dst), "blocks": manifest}
 
 

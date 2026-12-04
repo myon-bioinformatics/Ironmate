@@ -20,7 +20,101 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "mojibake_text", "restore_mojibake", "mojibake_scan", "decode_text", "readable_text",
            "python_symbols", "discover_files", "discover_python", "inspect_openxml", "xml_inventory",
            "openxml_relationship_target", "openxml_relationships",
-           "python_import_references", "discover_import_references", "duplicate_python_symbols"]
+           "python_import_references", "discover_import_references", "duplicate_python_symbols",
+           "probe_reference_mutations", "relocation_probe"]
+
+
+def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024):
+    """Compare observations of a declared file set at two physical placements.
+
+    files maps original POSIX-relative file names to relocated names.
+    observe(workspace, placements) receives a fresh temporary directory and
+    original-name -> absolute staged Path mapping; return comparable bytes.
+    A raised Exception denotes a failed execution. A baseline failure is not
+    evidence of relocation failure. The caller owns process/env isolation,
+    timeouts, exit-code checks and domain-specific output normalization.
+    This is not a sandbox. Only trusted source trees/callables are supported.
+    """
+    import hashlib
+    import tempfile
+
+    _limit(max_bytes, "max_bytes")
+    if not isinstance(files, dict) or not files:
+        raise ValueError("files must be a nonempty original-to-relocated mapping")
+    if not callable(observe):
+        raise TypeError("observe must be callable")
+
+    def parts(name):
+        if not isinstance(name, str) or "\\" in name or ":" in name or "\x00" in name:
+            raise ValueError("expected POSIX-relative file name")
+        result = tuple(name.split("/"))
+        if any(part in ("", ".", "..") for part in result):
+            raise ValueError("expected POSIX-relative file name")
+        return result
+
+    def validate_layout(names):
+        seen = set()
+        for name in names:
+            key = tuple(part.casefold() for part in parts(name))
+            if key in seen:
+                raise ValueError("duplicate file placement")
+            seen.add(key)
+        if any(key[:i] in seen for key in seen for i in range(1, len(key))):
+            raise ValueError("file placement conflicts with a directory")
+
+    validate_layout(files)
+    validate_layout(files.values())
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("root must be a directory")
+    snapshots = {}
+    remaining = max_bytes
+    for name in files:
+        source = root
+        for part in parts(name):
+            source = source / part
+            if source.is_symlink():
+                raise ValueError("symlink in declared source path")
+        if not source.is_file():
+            raise ValueError("declared source is not a regular file: " + name)
+        with source.open("rb") as stream:
+            data = stream.read(remaining + 1)
+        if len(data) > remaining:
+            raise ValueError("declared source bytes exceed max_bytes")
+        remaining -= len(data)
+        snapshots[name] = (data, stat.S_IMODE(source.stat().st_mode))
+
+    def run(layout, prefix):
+        with tempfile.TemporaryDirectory(prefix=prefix) as directory:
+            workspace = Path(directory)
+            placements = {}
+            for name, destination in layout.items():
+                target = workspace.joinpath(*parts(destination))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data, mode = snapshots[name]
+                target.write_bytes(data)
+                target.chmod(mode)
+                placements[name] = target
+            try:
+                value = observe(workspace, placements)
+            except Exception as exc:
+                return None, type(exc).__name__
+            if not isinstance(value, bytes):
+                raise TypeError("observe must return bytes")
+            return hashlib.sha256(value).hexdigest(), None
+
+    baseline, error = run({name: name for name in files}, "xprobe-baseline-")
+    result = {"schema": "xprobe-relocation/1", "status": "baseline_failed",
+              "files": len(files), "baseline_sha256": baseline,
+              "relocated_sha256": None, "error_type": error}
+    if error is not None:
+        return result
+    relocated, error = run(files, "xprobe-relocated 日本語 ")
+    result.update(relocated_sha256=relocated, error_type=error)
+    result["status"] = ("relocated_failed" if error is not None else
+                        "pass" if baseline == relocated else "output_changed")
+    return result
+
 
 
 def _limit(value, name):
@@ -883,6 +977,103 @@ def run_cases(function, cases):
                 result["passed"] = bool(value == case["expected"])
         results.append(result)
     return {"passed": all(r["passed"] for r in results), "results": results}
+
+
+def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
+                              max_bytes=1_000_000, max_candidates=10000):
+    """Replay single-site literal reference mutations against a caller's check.
+
+    Each (current, replacement) pair is an explicit fault hypothesis, not an
+    inferred rename. The check must return True for acceptance and False for
+    rejection. Exceptions are incomplete evidence, never a detected mutant.
+    The original source is immutable; no checkout writes or execution by this
+    function. The caller owns the check's effects and runtime.
+    """
+    from hashlib import sha256
+
+    if not isinstance(source, str) or not callable(check):
+        raise TypeError("expected source text and a callable check")
+    if type(seed) is not int or type(count) is not int or not 1 <= count <= 1000:
+        raise ValueError("expected integer seed and count in 1..1000")
+    _limit(max_bytes, "max_bytes")
+    _limit(max_candidates, "max_candidates")
+    raw = source.encode("utf-8")
+    if len(raw) > max_bytes:
+        raise ValueError("source exceeds byte limit")
+    if not isinstance(replacements, (list, tuple)) or not replacements:
+        raise ValueError("expected explicit nonempty replacement pairs")
+    rules = []
+    candidates = []
+    missing = []
+    for index, pair in enumerate(replacements):
+        if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                or any(not isinstance(x, str) or not x for x in pair)
+                or pair[0] == pair[1] or tuple(pair) in rules):
+            raise ValueError("invalid or duplicate replacement pair")
+        current, replacement = pair
+        rules.append(tuple(pair))
+        if max(len(current.encode("utf-8")), len(replacement.encode("utf-8"))) > max_bytes:
+            raise ValueError("replacement exceeds byte limit")
+        pos = source.find(current)
+        if pos < 0:
+            missing.append(index)
+        while pos >= 0:
+            if len(candidates) >= max_candidates:
+                raise ValueError("mutation candidate limit exceeded")
+            if len(raw) - len(current.encode("utf-8")) + len(replacement.encode("utf-8")) > max_bytes:
+                raise ValueError("mutant exceeds byte limit")
+            candidates.append((index, pos))
+            pos = source.find(current, pos + len(current))
+
+    def checked(value):
+        outcome = check(value)
+        if type(outcome) is not bool:
+            raise TypeError("check must return a bool")
+        return outcome
+
+    def observe(name, value, expected):
+        result = run_cases(checked, [{"name": name, "value": value, "expected": expected}])
+        return result["results"][0]
+
+    def digest(text):
+        return sha256(text.encode("utf-8")).hexdigest()
+
+    baseline = observe("baseline", source, True)
+    report = {"schema": "xprobe.reference-mutations/1", "seed": seed,
+              "source_sha256": sha256(raw).hexdigest(),
+              "candidate_total": len(candidates), "missing_rules": missing,
+              "selected_count": 0, "all_candidates_selected": False,
+              "baseline": {"accepted": baseline["value"], "error_type": baseline["error_type"]},
+              "detected": 0, "survived": 0, "errors": 0, "mutations": [],
+              "passed": False}
+    if not baseline["passed"]:
+        report["status"] = "incomplete" if baseline["error_type"] else "baseline_rejected"
+        return report
+    if not candidates or missing:
+        report["status"] = "missing_reference"
+        return report
+
+    random.Random(seed).shuffle(candidates)
+    selected = candidates[:count]
+    for index, pos in selected:
+        current, replacement = rules[index]
+        mutant = source[:pos] + replacement + source[pos + len(current):]
+        result = observe(f"{index}:{pos}", mutant, False)
+        status = ("error" if result["error_type"] else
+                  "detected" if result["passed"] else "survived")
+        report["mutations"].append({
+            "rule": index, "offset": pos, "line": source.count("\n", 0, pos) + 1,
+            "column": pos - source.rfind("\n", 0, pos),
+            "mutant_sha256": digest(mutant), "status": status,
+            "error_type": result["error_type"],
+        })
+        report["errors" if status == "error" else status] += 1
+    report["selected_count"] = len(selected)
+    report["all_candidates_selected"] = len(selected) == len(candidates)
+    report["passed"] = report["detected"] == len(selected)
+    report["status"] = ("incomplete" if report["errors"] else
+                        "survived" if report["survived"] else "detected")
+    return report
 
 
 # Discovery reports deliberately contain key names and locations, never input

@@ -75,6 +75,28 @@ class WorkflowConsolidation(unittest.TestCase):
         self.assertIn("needs.ci-scope.outputs.run_all", job)
         self.assertIn("needs.ci-scope.outputs.selected_suites", job)
 
+    def test_live_references_reject_seeded_reintroduction_of_retired_names(self):
+        probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
+        contracts = (
+            (".github/workflows/ci.yml",
+             (("needs.ci-scope.outputs.product_changed", "needs.ci-scope.outputs.product"),
+              ("needs.ci-scope.outputs.workflow_changed", "needs.ci-scope.outputs.lint")),
+             r"needs\.ci-scope\.outputs\.(?:product|lint)(?![\w.])"),
+            ("tests/test_ironmate_junit_failure_identity.py",
+             (("vendor/xprobe.py", "build/shared/xprobe.py"),),
+             r"build/shared(?:/|\b)"),
+        )
+        for path, replacements, retired in contracts:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            def check(value):
+                return not probe.search_text(value, retired, regex=True, max_matches=1)
+            report = probe.probe_reference_mutations(
+                source, replacements=replacements, check=check, seed=42, count=128)
+            with self.subTest(path=path):
+                self.assertTrue(report["all_candidates_selected"], report)
+                self.assertTrue(report["passed"], report)
+                self.assertGreater(report["detected"], 0)
+
     def test_canonical_ci_preserves_product_and_lint_handoffs(self):
         self.assertFalse((ROOT / ".github/workflows/actionlint.yml").exists())
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

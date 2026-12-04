@@ -116,16 +116,6 @@ jobs:
       - name: Install pinned pptxgenjs and ExcelJS
         id: npm_packages
         run: npm ci
-      - name: Check out pinned test-only JUnit importer
-        id: junit_importer
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/xprobe
-          ref: main
-          path: build/shared
-          persist-credentials: false
-          sparse-checkout: xprobe.py
-          sparse-checkout-cone-mode: false
       - name: Compile all tracked Python sources before test collection
         id: compile
         run: python -S scripts/ci_checks.py compile-tracked
@@ -141,7 +131,6 @@ jobs:
             Fetch shared vendor tool at resolved parent main=${{ steps.vendor_tool.outcome }}
             Recreate locked vendor files from GitHub=${{ steps.recreate_vendor.outcome }}
             Install pinned pptxgenjs and ExcelJS=${{ steps.npm_packages.outcome }}
-            Check out pinned test-only JUnit importer=${{ steps.junit_importer.outcome }}
             Compile all tracked Python sources before test collection=${{ steps.compile.outcome }}
         run: python3 -S vendor/ci_setup_junit.py --suite-name test test build/test-results/setup.xml
       - name: Preserve setup JUnit before tests

@@ -25,8 +25,10 @@ In the normal lane, `junit-controlled-py3.15` holds `junit.xml`,
 `child-exit.json` and locally checked `failures.jsonl`. Raw XML contains synthetic
 message, setup, stdout/stderr and parameter sentinels. Compact identity retains
 only test/class and failure/error; pass/skip and sentinels are absent.
-The test and collector use xprobe 🔁 main. The checkout is
-under ignored `build/shared`, a test-only dependency outside the vendor lock.
+The local tests use the same verified `vendor/xprobe.py` as the Open XML tests.
+The recorded commit and digest in `vendor.lock.json` identify the actual bytes;
+the parent collector continues to use its separately declared shared provider.
+The duplicate CI checkout is retired.
 
 The canonical reusable collector is
 `myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main` (🔁 own sources follow main, 2026-11-28).
@@ -42,7 +44,6 @@ Collector success does not change a failed test job's conclusion.
 Install the locked test tools, then from the checkout:
 
 ```sh
-git clone --depth 1 https://github.com/myon-bioinformatics/xprobe.git build/shared
 uv run --locked pytest -q tests/test_ironmate_junit_failure_identity.py
 ```
 
@@ -56,3 +57,12 @@ Measured run/head evidence is recorded in the PR. This covers JUnit integration;
 automated learning, replay and source-chat linkage remain outside this change.
 The controlled failure does not call provider APIs;
 #57 remains a separate identity migration.
+
+## Reference mutation regression
+
+The existing fleet test reads the real CI workflow and the JUnit fixture source,
+then xprobe reintroduces one retired output name or importer path at a time.
+The unchanged input must be accepted and every selected mutation rejected;
+seed 42 and the full observed candidate count make the test reproducible.
+No source checkout is changed by the mutation probe. Surviving cases signal
+an incomplete reference guard, not evidence that a production path is safe to delete.

@@ -4,11 +4,6 @@ import sys
 from io import BytesIO
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
 
-if __package__ in (None, ""):
-    _root = str(Path(__file__).resolve().parents[1])
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
-
 from ironlib.pptx_ooxml import ordered_slide_members
 
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -55,7 +50,7 @@ def inspect(path):
 
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
-    parser = ToolParser(description=__doc__, tool="pptx_inspect.py")
+    parser = ToolParser(description=__doc__, prog="ironmate.py inspect", tool="ironmate.py inspect")
     parser.add_argument("source", help="PPTX path or - for raw PPTX bytes on stdin")
     parser.add_argument("-o", "--output", type=Path,help="new file for the JSON report (default: stdout)")
     parser.add_json_flag()
@@ -71,8 +66,5 @@ def main(argv=None):
             print(report, end="")
         return 0
 
-    return guard("pptx_inspect.py", work, json_mode=args.json)
+    return guard("ironmate.py inspect", work, json_mode=args.json)
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

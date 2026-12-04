@@ -73,3 +73,7 @@ The canonical owner is [PySaiyanWeBoo's pinned implementation](https://github.co
 ## 2026-12-04 — retire unconsumed environment diagnostics copy
 
 The tracked `vendor/yourself.py` and its paired license had enrollment records but no identified Office runtime, workflow or test caller. The tool's canonical repository remains [yourself](https://github.com/myon-bioinformatics/yourself); other actual consumers are unaffected. Remove the two tracked files and lock entries (81,870 bytes), update the parent's consumer topology, and guard against accidental re-enrollment. The parent recommendation remains available for future substantive consumers; a recommendation alone is not adoption.
+
+## 2026-12-04 — retire direct execution of Office implementation modules
+
+The only Office command entry is `python -S ironmate.py <command>`. Six internal modules retained direct-file bootstraps and executable guards even after the root CLI consolidation. Remove those paths, report canonical subcommand names in help/errors, and test every public command through the root dispatcher. Internal Python APIs and all native Office processing remain in place. Historical evidence is unchanged.

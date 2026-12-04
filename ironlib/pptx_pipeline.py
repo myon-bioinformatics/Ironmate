@@ -5,11 +5,6 @@ No promise of Mermaid rendering unless a configured Marp renderer supports it.
 import csv, json, os, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path; from zipfile import ZipFile
 
-if __package__ in (None, ""):
-    _root = str(Path(__file__).resolve().parents[1])
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
-
 from ironlib.mermaid_svg import render_mermaid
 from ironlib.pptx_inspect import inspect
 from ironlib.pptx_ooxml import append_objects, publish_pptx_edit, require_package, slide_members_and_size
@@ -284,9 +279,9 @@ def main(argv=None):
         Argument(("--table-columns",), {"type": int}),
         Argument(("--enrich",), {"type": Path, "help": "TOML patterns applied as native OOXML shapes after Marp"}),
         Argument(("--json",), {"action": "store_true", "help": "on a fixable failure, write one JSON object to stderr"}),
-    ], description=__doc__)
+    ], prog="ironmate.py pipeline", description=__doc__)
     from ironlib.ironmate_cli import bind_json_errors, guard
-    bind_json_errors(parser, argv, "pptx_pipeline.py")
+    bind_json_errors(parser, argv, "ironmate.py pipeline")
     args = parser.parse_args(argv)
     if (args.source is None) == (args.text is None):
         parser.error("provide exactly one of source or --text")
@@ -318,9 +313,6 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
 
-    return guard("pptx_pipeline.py", work, json_mode=args.json,
+    return guard("ironmate.py pipeline", work, json_mode=args.json,
                  extra=(RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired))
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

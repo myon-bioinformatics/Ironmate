@@ -136,9 +136,10 @@ def test_help_exits_zero_and_names_json():
         [PY, '-S', 'ironmate.py', 'pipeline', '--help'],
         [PY, '-S', 'ironmate.py', 'inspect', '--help'],
         [PY, '-S', 'ironmate.py', 'tests', '--help'],
-        [PY, '-S', 'ironlib/pptx_pipeline.py', '--help'],
-        [PY, '-S', 'ironlib/pptx_inspect.py', '--help'],
-        [PY, '-S', 'ironlib/ironmate_tests.py', '--help'],
+        [PY, '-S', 'ironmate.py', 'layout', '--help'],
+        [PY, '-S', 'ironmate.py', 'replace', '--help'],
+        [PY, '-S', 'ironmate.py', 'xlsx', '--help'],
+        [PY, '-S', 'ironmate.py', 'xml', '--help'],
     ]
     for argv in commands:
         completed = run(argv)
@@ -153,10 +154,10 @@ def test_fixable_failures_exit_2_without_a_traceback():
     cases = [
         ([PY, '-S', 'ironmate.py'], b'ironmate.py:'),
         ([PY, '-S', 'ironmate.py', '--json'], b'"ok": false'),
-        ([PY, '-S', 'ironmate.py', 'inspect', str(missing)], b'pptx_inspect.py:'),
+        ([PY, '-S', 'ironmate.py', 'inspect', str(missing)], b'ironmate.py inspect:'),
         ([PY, '-S', 'ironmate.py', 'inspect', '--json', str(missing)], b'"ok": false'),
-        ([PY, '-S', 'ironmate.py', 'replace', str(missing)], b'pptx_replace.py:'),
-        ([PY, '-S', 'ironmate.py', 'xlsx', '-o', 'out.xlsx', 'missing.csv'], b'xlsx_csv.py:'),
+        ([PY, '-S', 'ironmate.py', 'replace', str(missing)], b'ironmate.py replace:'),
+        ([PY, '-S', 'ironmate.py', 'xlsx', '-o', 'out.xlsx', 'missing.csv'], b'ironmate.py xlsx:'),
         ([PY, '-S', 'ironmate.py', 'pipeline'], b'provide exactly one'),
         ([PY, '-S', 'ironmate.py', 'pipeline', '--json'], b'"exit": 2'),
     ]
@@ -739,3 +740,18 @@ def test_vendor_loader_delegates_exact_source_and_failure_cleanup(tmp_path, monk
         assert name not in sys.modules
     finally:
         sys.modules.pop(name, None)
+
+def test_office_has_one_executable_cli_entry():
+    import ast
+    from ironmate import SUBCOMMANDS
+
+    for command, (module, _description) in SUBCOMMANDS.items():
+        path = ROOT / (module.replace(".", "/") + ".py")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.If):
+                assert "__package__" not in ast.unparse(node.test)
+                assert "__main__" not in ast.unparse(node.test)
+        result = run([PY, "-S", "ironmate.py", command, "--help"])
+        assert result.returncode == 0, result.stderr
+        assert f"ironmate.py {command}".encode() in result.stdout

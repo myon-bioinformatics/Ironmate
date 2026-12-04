@@ -1,16 +1,11 @@
 """Convert one or more CSV files into an xlsx workbook.
 
 Usage:
-  python xlsx_csv.py -o book.xlsx --border --autofilter 売上=costs.csv メモ=notes.csv
-  python xlsx_csv.py --spec book.json -o book.xlsx
+  python -S ironmate.py xlsx -o book.xlsx --border --autofilter 売上=costs.csv メモ=notes.csv
+  python -S ironmate.py xlsx --spec book.json -o book.xlsx
 """
-import json, os, sys
+import json, os
 from pathlib import Path
-
-if __package__ in (None, ""):
-    _root = str(Path(__file__).resolve().parents[1])
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
 
 from ironlib.xlsx_render import write_workbook
 from ironlib.xlsx_spec import sheet_from_csv, workbook_from_sheets, workbook_from_spec
@@ -52,7 +47,7 @@ def _sheet_arg(value):
 
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
-    parser = ToolParser(description='Convert CSV files into an xlsx workbook.', tool='xlsx_csv.py')
+    parser = ToolParser(description='Convert CSV files into an xlsx workbook.', prog="ironmate.py xlsx", tool="ironmate.py xlsx")
     parser.add_argument('sheets', nargs='*', type=_sheet_arg, help='SheetName=file.csv, or a csv path')
     parser.add_argument('-o', '--output', type=Path, required=True,help="xlsx file to write")
     parser.add_argument('--spec', type=Path, help='JSON workbook spec; csv paths are relative to the spec file')
@@ -75,8 +70,5 @@ def main(argv=None):
         print(json.dumps({'output': str(args.output), 'sheets': report}, ensure_ascii=False))
         return 0
 
-    return guard('xlsx_csv.py', work, json_mode=args.json, extra=(RuntimeError,))
+    return guard('ironmate.py xlsx', work, json_mode=args.json, extra=(RuntimeError,))
 
-
-if __name__ == '__main__':
-    raise SystemExit(main())

@@ -9,13 +9,6 @@ Node-based PPTX model tests run *inside* pytest; a deleted browser runner is not
 from __future__ import annotations
 
 import json
-from pathlib import Path
-import sys
-
-if __package__ in (None, ""):
-    _root = str(Path(__file__).resolve().parents[1])
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
 
 from ironlib.ironmate_cli import ToolParser, guard
 from ironlib.vendor_loader import load_vendored
@@ -41,9 +34,9 @@ def catalog():
 
 
 def main(argv=None):
-    parser = ToolParser(prog='ironmate_tests.py', description=__doc__.splitlines()[0])
+    parser = ToolParser(prog='ironmate.py tests', description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest='command', required=True)
-    listed = commands.add_parser('list', help='print python and node test commands')
+    listed = commands.add_parser('list', help='print Python pytest commands')
     listed.add_argument('--json', action='store_true', help='print the catalog as JSON (this is the default)')
     listed.add_argument('--text', action='store_true', help='print one argv per line')
     args = parser.parse_args(argv)
@@ -59,8 +52,5 @@ def main(argv=None):
             print(json.dumps(data, ensure_ascii=False, indent=2))
         return 0
 
-    return guard('ironmate_tests.py', work, json_mode=False)
+    return guard('ironmate.py tests', work, json_mode=False)
 
-
-if __name__ == '__main__':
-    raise SystemExit(main())

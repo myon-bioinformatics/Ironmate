@@ -1,14 +1,9 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
-import io, json, os, sys, tomllib
+import io, json, os, tomllib
 from contextlib import ExitStack
 from pathlib import Path
 from xml.dom import Node
 from zipfile import ZipFile
-
-if __package__ in (None, ""):
-    _root = str(Path(__file__).resolve().parents[1])
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
 
 from ironlib.xml_structure import child_element, element_children, parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
 from ironlib.pptx_xml import _color, _rgb_element, apply_run_style, run_style_values
@@ -263,7 +258,7 @@ def transform(source, rules, *, dry_run=False, destination=None):
 
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
-    parser = ToolParser(description=__doc__, tool="pptx_replace.py")
+    parser = ToolParser(description=__doc__, prog="ironmate.py replace", tool="ironmate.py replace")
     parser.add_argument("source", type=Path,help="PPTX to read")
     parser.add_argument("--rules", type=Path,help="TOML file with [[rules]] (not with the inline options)")
     parser.add_argument("--replace", nargs=2, metavar=("OLD", "NEW"),help="replace text OLD with NEW")
@@ -305,8 +300,5 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
 
-    return guard("pptx_replace.py", work, json_mode=args.json)
+    return guard("ironmate.py replace", work, json_mode=args.json)
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

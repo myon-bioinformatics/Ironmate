@@ -1,11 +1,6 @@
 """Reproduce row, column and grid spacing of existing native PPTX objects."""
-import json, math, os, sys, tomllib
+import json, math, os, tomllib
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
-
-if __package__ in (None, ""):
-    _root = str(Path(__file__).resolve().parents[1])
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
 
 from ironlib.pptx_mapping import RNS
 from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
@@ -104,7 +99,7 @@ def arrange(source, rules, *, destination=None, dry_run=False):
 
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
-    parser = ToolParser(description=__doc__, tool='pptx_layout.py')
+    parser = ToolParser(description=__doc__, prog="ironmate.py layout", tool="ironmate.py layout")
     parser.add_argument('source', type=Path,help="PPTX to read")
     parser.add_argument('--rules', type=Path, required=True,help="TOML file with [[rules]] for rows, columns and grids")
     parser.add_argument('--output', type=Path,help="PPTX to write")
@@ -118,8 +113,5 @@ def main(argv=None):
         print(json.dumps(arrange(args.source, rules, destination=args.output, dry_run=args.dry_run), indent=2))
         return 0
 
-    return guard('pptx_layout.py', work, json_mode=args.json)
+    return guard('ironmate.py layout', work, json_mode=args.json)
 
-
-if __name__ == '__main__':
-    raise SystemExit(main())

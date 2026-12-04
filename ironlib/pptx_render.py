@@ -75,13 +75,6 @@ def render_bytes(spec, *, display=None):
     return _package_bytes(shell, payloads, display=display)
 
 
-def write_new_package(path, spec, *, display=None):
-    path = Path(path)
-    data = render_bytes(spec, display=display)
-    path.write_bytes(data)
-    return path
-
-
 def read_package_spec(path):
     """Read a deck back into the public slide spec (display order, no shape ids)."""
     with ZipFile(path) as package:

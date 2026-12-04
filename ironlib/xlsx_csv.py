@@ -4,10 +4,11 @@ Usage:
   python -S ironmate.py xlsx -o book.xlsx --border --autofilter 売上=costs.csv メモ=notes.csv
   python -S ironmate.py xlsx --spec book.json -o book.xlsx
 """
-import json, os
+import json
 from pathlib import Path
 
 from ironlib.xlsx_render import write_workbook
+from ironlib.xml_structure import stage_new_package
 from ironlib.xlsx_spec import sheet_from_csv, workbook_from_sheets, workbook_from_spec
 
 
@@ -31,9 +32,8 @@ def write_csv_workbook(path, spec):
     path = Path(path)
     if path.suffix.lower() != '.xlsx':
         raise ValueError('output must be a .xlsx file')
-    if os.path.lexists(path):
-        raise ValueError('output must be a new file')
-    path.write_bytes(write_workbook(spec))
+    with stage_new_package(path) as staged:
+        staged.write_bytes(write_workbook(spec))
     return path
 
 

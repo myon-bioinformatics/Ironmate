@@ -1125,19 +1125,22 @@ def test_output_symlink_is_rejected_before_reading_source(tmp_path, target_exist
         assert not target.exists()
 
 
-@pytest.mark.parametrize("edit", ["replace", "rename"])
+@pytest.mark.parametrize("edit", ["replace", "rename", "xlsx"])
 @pytest.mark.parametrize("intruder", ["file", "symlink", "dangling-symlink"])
 def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, intruder, edit):
     src = fixture(tmp_path)
     source_bytes = src.read_bytes()
-    destination = tmp_path / "output.pptx"
-    target = tmp_path / "other.pptx"
+    suffix = ".xlsx" if edit == "xlsx" else ".pptx"
+    destination = tmp_path / ("output" + suffix)
+    target = tmp_path / ("other" + suffix)
     if intruder == "symlink":
         target.write_bytes(b"another process")
     real_link = os.link
 
     def race_before_publish(staged, output, *args, **kwargs):
-        assert Path(staged).is_file()  # A complete staged PPTX already exists.
+        assert Path(staged).is_file()  # A complete staged Office package already exists.
+        if edit == "xlsx":
+            assert read_spec(Path(staged).read_bytes()) == _book()
         if intruder == "file":
             Path(output).write_bytes(b"another process")
         else:
@@ -1149,7 +1152,9 @@ def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, in
 
     monkeypatch.setattr(os, "link", race_before_publish)
     with pytest.raises(FileExistsError):
-        if edit == "rename":
+        if edit == "xlsx":
+            write_csv_workbook(destination, _book())
+        elif edit == "rename":
             set_slide_name(src, destination, name="Final")
         else:
             transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
@@ -2108,6 +2113,8 @@ def test_cli_writes_shift_jis_csv(tmp_path):
     output.write_bytes(b'exists')
     with pytest.raises(ValueError, match='new file'):
         write_csv_workbook(output, spec)
+    assert output.read_bytes() == b'exists'
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 def test_spec_file_resolves_csv_encoding(tmp_path):

@@ -721,6 +721,8 @@ def new_package_destination(source, destination):
 def stage_new_package(destination):
     """Publish a completed new OOXML package exclusively."""
     destination = Path(destination)
+    if os.path.lexists(destination):
+        raise ValueError("destination must be a new file")
     with tempfile.TemporaryDirectory(prefix=".ooxml-edit-", dir=destination.parent) as staging:
         staged = Path(staging) / ("complete" + destination.suffix)
         yield staged

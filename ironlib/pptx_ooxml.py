@@ -52,9 +52,7 @@ def require_package(path):
 
 def publish_pptx_edit(original, destination, replacements):
     """Write and validate an edited package before publishing it exclusively."""
-    with xml_structure.stage_new_package(destination) as staged:
-        xml_structure.write_replaced_members(original, staged, replacements)
-        require_package(staged)
+    xml_structure.publish_replaced_members(original, destination, replacements, validate=require_package)
 
 
 def shape_ids(payload):

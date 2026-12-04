@@ -52,7 +52,7 @@ class RepositoryLayout(unittest.TestCase):
         for name in MOVED_MODULES:
             self.assertTrue((ROOT / "ironlib" / name).is_file(), f"missing ironlib/{name}")
             self.assertFalse((ROOT / name).exists(), f"unexpected root shim {name}")
-        self.assertTrue((ROOT / "ironlib" / "pptx" / "__init__.py").is_file())
+        self.assertFalse((ROOT / "ironlib" / "pptx").exists())
 
 
 

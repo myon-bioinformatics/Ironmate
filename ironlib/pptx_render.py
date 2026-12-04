@@ -4,28 +4,15 @@ The Node script is allowlisted and does not edit OOXML. Ironmate owns the
 JSON ↔ XML mapping, so the slide parts written here are the reversible subset
 rather than PptxGenJS's extra run properties.
 """
-import json, shutil, subprocess, tempfile
+import json, tempfile
 from pathlib import Path; from zipfile import ZipFile
 
+from ironlib.ironmate_cli import run_office_node
 from ironlib.pptx_mapping import EMU_PER_INCH, canonical_spec, public_slide, read_slide_xml, write_slide_xml
 from ironlib.pptx_ooxml import ordered_slide_members, reorder_sld_id_lst, set_sld_sz, slide_members_and_size
 from ironlib.xml_structure import write_replaced_members
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _renderer():
-    script = (ROOT / 'scripts' / 'pptxgen_render.mjs').resolve()
-    allow = json.loads((ROOT / 'scripts' / 'pptxgen_allowlist.json').read_text(encoding='utf-8'))
-    relative = script.relative_to(ROOT).as_posix()
-    if relative not in allow.get('scripts', []) or not script.is_file():
-        raise RuntimeError('pptxgenjs renderer is not allowlisted')
-    if not (ROOT / 'node_modules' / 'pptxgenjs' / 'package.json').is_file():
-        raise RuntimeError('pinned pptxgenjs is not installed; run npm ci from the repository root')
-    node = shutil.which('node')
-    if node is None:
-        raise RuntimeError('Node.js is required to create a PPTX; install Node.js 26 and run npm ci. Ironmate does not auto-install it.')
-    return node, script
 
 
 def _package_bytes(spec, slide_payloads, *, display=None):
@@ -34,16 +21,15 @@ def _package_bytes(spec, slide_payloads, *, display=None):
     ``spec`` is what Node sees (slide count, size, background). ``slide_payloads``
     are the OOXML slide parts Ironmate owns, in creation order.
     """
-    node, script = _renderer()
     with tempfile.TemporaryDirectory(prefix='pptxgen-') as directory:
         directory = Path(directory)
         spec_path, package = directory / 'spec.json', directory / 'deck.pptx'
         spec_path.write_text(json.dumps(spec), encoding='utf-8')
-        result = subprocess.run([node, str(script), str(spec_path), str(package)], cwd=ROOT,
-                                capture_output=True, text=True, check=False, timeout=60)
-        if result.returncode != 0 or not package.is_file():
+        result = run_office_node(ROOT, "pptxgenjs", spec_path, package,
+                                 operation="PptxGenJS render")
+        if not package.is_file():
             detail = (result.stderr or result.stdout).strip()
-            raise RuntimeError(f'PptxGenJS render failed (exit {result.returncode}): {detail}')
+            raise RuntimeError(f"PptxGenJS produced no package: {detail}")
         cx = int(round(float(spec['width']) * EMU_PER_INCH))
         cy = int(round(float(spec['height']) * EMU_PER_INCH))
         replacements = {}

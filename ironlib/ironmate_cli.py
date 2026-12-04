@@ -14,6 +14,41 @@ Humans and non-human callers share one contract:
 from __future__ import annotations
 
 import argparse, json, sys, zipfile
+from pathlib import Path
+
+from ironlib.vendor_loader import load_vendored
+
+
+_OFFICE_NODE_SCRIPTS = {
+    "pptxgenjs": ("scripts/pptxgen_render.mjs", "scripts/pptxgen_allowlist.json"),
+    "exceljs": ("scripts/xlsx_io.mjs", "scripts/xlsx_allowlist.json"),
+}
+
+
+def run_office_node(root, package, *args, operation):
+    """Apply the Office script/package policy, then delegate execution to cli_args."""
+    root = Path(root).resolve()
+    entry, allowlist = _OFFICE_NODE_SCRIPTS[package]
+    script = (root / entry).resolve()
+    allowed = json.loads((root / allowlist).read_text(encoding="utf-8"))
+    if (not script.is_relative_to(root)
+            or script.relative_to(root).as_posix() not in allowed.get("scripts", [])
+            or not script.is_file()):
+        raise RuntimeError(f"{package} renderer is not allowlisted")
+    if not (root / "node_modules" / package / "package.json").is_file():
+        raise RuntimeError(f"pinned {package} is not installed; run npm ci from the repository root")
+    cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py")
+    try:
+        result = cli.run_node(script, *args, cwd=root, timeout=60)
+    except cli.NodeNotFoundError as exc:
+        raise RuntimeError(f"Node.js 26 or newer is required for {package}; run npm ci: {exc}") from exc
+    detail = (result.stderr or result.stdout).strip()
+    if result.timed_out:
+        raise RuntimeError(f"{operation} timed out: {detail}")
+    if result.returncode != 0:
+        raise RuntimeError(f"{operation} failed (exit {result.returncode}): {detail}")
+    return result
+
 
 EXIT_OK = 0
 EXIT_BUG = 1

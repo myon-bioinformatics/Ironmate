@@ -2080,15 +2080,68 @@ def test_min_writer_needs_neither_node_nor_npm_packages(tmp_path, monkeypatch):
     for name in ('xlsx_io.mjs', 'xlsx_allowlist.json'):
         shutil.copy(Path(xlsx_render.ROOT) / 'scripts' / name, tmp_path / 'scripts' / name)
     monkeypatch.setattr(xlsx_render, 'ROOT', tmp_path)
-    monkeypatch.setattr(xlsx_render.shutil, 'which', lambda *_args, **_kwargs: None)
+    from ironlib import ironmate_cli
 
     def unexpected_node(*_args, **_kwargs):
-        pytest.fail('the min writer started a Node process')
-    monkeypatch.setattr(xlsx_render.subprocess, 'run', unexpected_node)
+        pytest.fail("the min writer reached the Node execution provider")
+    monkeypatch.setattr(ironmate_cli, "load_vendored", unexpected_node)
     spec = _book()
     assert read_spec(write_workbook(spec)) == spec
     with pytest.raises(RuntimeError, match='exceljs is not installed'):
         write_workbook(spec, 'exceljs')
+
+
+@pytest.mark.parametrize("package,entry,allowlist", [
+    ("pptxgenjs", "pptxgen_render.mjs", "pptxgen_allowlist.json"),
+    ("exceljs", "xlsx_io.mjs", "xlsx_allowlist.json"),
+])
+def test_office_node_delegates_only_after_package_and_script_checks(
+    tmp_path, monkeypatch, package, entry, allowlist
+):
+    from types import SimpleNamespace
+    from ironlib import ironmate_cli
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    script = scripts / entry
+    script.write_text("// test fixture", encoding="utf-8")
+    policy = scripts / allowlist
+    policy.write_text('{"scripts":[]}', encoding="utf-8")
+    calls = []
+
+    class MissingNode(FileNotFoundError):
+        pass
+
+    def delegated(target, *args, **kwargs):
+        calls.append((target, args, kwargs))
+        return SimpleNamespace(returncode=0, timed_out=False, stdout="", stderr="")
+
+    cli = SimpleNamespace(run_node=delegated, NodeNotFoundError=MissingNode)
+    monkeypatch.setattr(ironmate_cli, "load_vendored", lambda *_: cli)
+    with pytest.raises(RuntimeError, match="not allowlisted"):
+        ironmate_cli.run_office_node(tmp_path, package, "arg with spaces", operation="test")
+    policy.write_text(json.dumps({"scripts": ["scripts/" + entry]}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="not installed"):
+        ironmate_cli.run_office_node(tmp_path, package, "arg with spaces", operation="test")
+    assert calls == []
+    dependency = tmp_path / "node_modules" / package
+    dependency.mkdir(parents=True)
+    (dependency / "package.json").write_text("{}", encoding="utf-8")
+    ironmate_cli.run_office_node(tmp_path, package, "arg with spaces", operation="test")
+    assert calls == [(script.resolve(), ("arg with spaces",),
+                      {"cwd": tmp_path.resolve(), "timeout": 60})]
+
+    def unavailable(*args, **kwargs):
+        raise MissingNode("no supported Node")
+    cli.run_node = unavailable
+    with pytest.raises(RuntimeError, match="Node.js 26 or newer"):
+        ironmate_cli.run_office_node(tmp_path, package, operation="test")
+    cli.run_node = lambda *a, **kw: SimpleNamespace(returncode=None, timed_out=True, stdout="", stderr="late")
+    with pytest.raises(RuntimeError, match="timed out"):
+        ironmate_cli.run_office_node(tmp_path, package, operation="test")
+    cli.run_node = lambda *a, **kw: SimpleNamespace(returncode=7, timed_out=False, stdout="", stderr="bad")
+    with pytest.raises(RuntimeError, match=r"exit 7.*bad"):
+        ironmate_cli.run_office_node(tmp_path, package, operation="test")
 
 
 def test_unknown_engines_are_rejected():

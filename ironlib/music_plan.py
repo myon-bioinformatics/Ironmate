@@ -54,7 +54,7 @@ def studio_audio_plan(text: str, bpm: int = 120, note_unit: int = 8) -> list[dic
 def song_arrangement(parts_text: str, order_text: str) -> list[dict[str, Any]]:
     """🎵 A song's parts in playing order. ``parts_text`` names each part's chords, one part a line (``Aメロ = I V vi IV``);
     ``order_text`` lists part names (``Aメロ サビ サビ``). At most 32 chords in all. Returns ``[{"name", "chords"}]``; the messages
-    are the ones the composer shows. JS: ``arrangeSong`` (studio-audio.js), the same rows."""
+    are the ones the composer shows. JS: ``arrangeSong`` (music_plan.mjs), the same rows."""
     parts: dict[str, list[str]] = {}
     for line in (line for line in parts_text.split("\n") if line.strip()):
         match = re.fullmatch(r"\s*([^\s=]+)\s*=\s*([^=]+)", line)
@@ -77,16 +77,21 @@ def song_arrangement(parts_text: str, order_text: str) -> list[dict[str, Any]]:
 def song_audio_plan(parts: list[dict[str, Any]], key: str, bpm: int) -> dict[str, Any]:
     """🎵 ``song_arrangement``'s parts arpeggiated in the major ``key`` (C D E F G A B) at ``bpm`` (30–300), one chord tone each
     eighth note from middle C: roman numerals (``I``–``VII`` major, ``i``–``vii`` minor, ``dim`` / ``°``, ``7``). Returns
-    ``{"notes": [{"hz", "start", "duration"}], "starts": [...]}`` in seconds (``starts``: where each part begins, to light it
-    while it plays). JS: ``planSong`` (studio-audio.js), the same numbers."""
+    ``{"notes": [{"note", "start_us", "duration_us"}], "starts_us": [...]}`` in integer microseconds (``note`` is frequency
+    in Hz; ``starts_us`` marks each part). Start times are rounded from the absolute beat index, not accumulated rounded steps.
+    The 85% articulation is applied before rounding. JS: ``planSong`` (music_plan.mjs), the same contract."""
     tonic = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}.get(key) if isinstance(key, str) else None
     if tonic is None or type(bpm) is not int or not 30 <= bpm <= 300:
         raise ValueError("キーまたはBPMを確認してください。")
-    scale, degrees, interval = (0, 2, 4, 5, 7, 9, 11), ("I", "II", "III", "IV", "V", "VI", "VII"), 30 / bpm
-    notes: list[dict[str, float]] = []
-    starts = []
+    scale, degrees = (0, 2, 4, 5, 7, 9, 11), ("I", "II", "III", "IV", "V", "VI", "VII")
+    notes: list[dict[str, int | float]] = []
+    starts_us = []
+    duration_us = (25_500_000 + bpm // 2) // bpm
+
+    def start_us(index: int) -> int:
+        return (index * 30_000_000 + bpm // 2) // bpm
     for part in parts:
-        starts.append(len(notes) * interval)
+        starts_us.append(start_us(len(notes)))
         for chord in part["chords"]:
             match = re.fullmatch(r"([IViv]+)(dim|°)?(7)?", chord)
             roman = match[1] if match else ""
@@ -98,5 +103,6 @@ def song_audio_plan(parts: list[dict[str, Any]], key: str, bpm: int) -> dict[str
                 intervals.append(9 if diminished else 10)
             for semitones in intervals:
                 midi = 60 + tonic + scale[degrees.index(roman.upper())] + semitones
-                notes.append({"hz": 440 * 2 ** ((midi - 69) / 12), "start": len(notes) * interval, "duration": interval * 0.85})
-    return {"notes": notes, "starts": starts}
+                notes.append({"note": 440 * 2 ** ((midi - 69) / 12), "start_us": start_us(len(notes)),
+                              "duration_us": duration_us})
+    return {"notes": notes, "starts_us": starts_us}

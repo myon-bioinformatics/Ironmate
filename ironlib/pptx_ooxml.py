@@ -8,7 +8,7 @@ from ironlib import xml_structure
 
 def ordered_slide_members(package):
     """Map declared display order to stored ZIP members via the shared decoder."""
-    presentation = ET.fromstring(package.read('ppt/presentation.xml'))
+    presentation = ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
     ids = presentation.find(_q('p', 'sldIdLst'))
     if ids is None:
         raise ValueError('slide order list missing')
@@ -18,7 +18,7 @@ def ordered_slide_members(package):
 
 
 def slide_size(package):
-    root = ET.fromstring(package.read('ppt/presentation.xml'))
+    root = ET.fromstring(xml_structure.read_ooxml_part(package, 'ppt/presentation.xml'))
     size = root.find(_q('p', 'sldSz'))
     if size is None:
         raise ValueError('slide size missing')

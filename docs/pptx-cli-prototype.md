@@ -347,6 +347,13 @@ workflow or independent compression implementation is needed.
 
 ## Multi-slide Open XML experiment
 
+All native edit entry points (`set_slide_name`, `set_run_style`, `edit_shape`,
+`edit_shape_fills`) resolve the 1-based **display order** through the existing
+validated relationship mapping, not the numeric suffix of a stored ZIP part.
+They use the common native XML parser/serializer and one shape-property updater;
+namespace declarations, comments and processing instructions survive. For a
+no-op shape fill batch, no XML part is changed and the receipt lists no changes.
+
 `ironlib/pptx_xml.py` (`edit_shape_fills`) applies a list of `{slide, shape_name, fill_rgb}` rules to native shape fills in a new PPTX. `slide` is the 1-based **presentation order**, resolved from the stored `ppt/presentation.xml` slide order (`r:id`) and `ppt/_rels/presentation.xml.rels` relationship targets. `python-pptx` may normalize its in-memory `partname` values, so those must not be used as raw ZIP member locators. The package contains one slide XML part per slide, plus presentation order/relationships, layouts, masters and media. Reordering may change presentation relationships without renaming slide XML members. The test suite covers a 3-slide deck, targeted second-slide edits, a batch covering all slides, reordered slides, unchanged unrelated ZIP members and fail-closed invalid batches. This is deliberately a narrow RGB-fill prototype: it does not yet apply every font/shape property in one batch or claim Web PowerPoint fidelity.
 
 

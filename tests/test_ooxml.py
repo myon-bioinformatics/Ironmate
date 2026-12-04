@@ -2589,3 +2589,67 @@ def test_xml_import_and_diff_cli_uses_explicit_named_sources(tmp_path):
     assert not failed.exists()
     assert source.read_bytes() == b'<r><keep/></r>'
     assert incoming.read_bytes() == b'<doc><entry>value</entry></doc>'
+
+
+@pytest.mark.parametrize("operation", ["name", "run", "shape", "batch"])
+def test_all_native_slide_edits_follow_display_order_and_keep_unknown_xml(tmp_path, operation):
+    from ironlib.pptx_xml import set_run_style
+    from ironlib.xml_structure import parse_xml_document
+
+    original, source, output = (tmp_path / name for name in ("deck.pptx", "source.pptx", "out.pptx"))
+    make_deck(original, reordered=True)
+    member = "ppt/slides/slide2.xml"
+    with ZipFile(original) as old, ZipFile(source, "w") as new:
+        for entry in old.infolist():
+            payload = old.read(entry)
+            if entry.filename == member:
+                with parse_xml_document(payload) as doc:
+                    root = doc.documentElement
+                    root.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:custom", "urn:extension")
+                    root.setAttributeNS("http://schemas.openxmlformats.org/markup-compatibility/2006",
+                                        "mc:Ignorable", "custom")
+                    root.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:mc",
+                                        "http://schemas.openxmlformats.org/markup-compatibility/2006")
+                    root.appendChild(doc.createComment("keep comment"))
+                    root.appendChild(doc.createProcessingInstruction("keep", "metadata"))
+                    payload = doc.toxml(encoding="utf-8")
+            new.writestr(entry, payload)
+    before = source.read_bytes()
+    if operation == "name":
+        assert set_slide_name(source, output, slide=1, name="Displayed first")["member"] == member
+    elif operation == "run":
+        assert set_run_style(source, output, slide=1, points=27, bold=True)["member"] == member
+    elif operation == "shape":
+        edit_shape(source, output, slide=1, shape_name="Shared", fill_rgb="#ABCDEF")
+    else:
+        assert edit_shape_fills(source, output, [{"slide": 1, "shape_name": "Shared",
+                                                 "fill_rgb": "#ABCDEF"}])["changed_members"] == [member]
+    assert source.read_bytes() == before
+    with ZipFile(source) as old, ZipFile(output) as new:
+        assert old.namelist() == new.namelist()
+        assert [name for name in old.namelist() if old.read(name) != new.read(name)] == [member]
+        with parse_xml_document(new.read(member)) as doc:
+            root = doc.documentElement
+            assert root.getAttribute("xmlns:custom") == "urn:extension"
+            assert root.getAttribute("mc:Ignorable") == "custom"
+            assert root.childNodes[-2].data == "keep comment"
+            assert root.childNodes[-1].target == "keep"
+            if operation == "name":
+                assert root.getElementsByTagNameNS("http://schemas.openxmlformats.org/presentationml/2006/main",
+                                                  "cSld")[0].getAttribute("name") == "Displayed first"
+    result = Presentation(output)
+    assert [s.shapes[0].text for s in result.slides] == ["Slide 2", "Slide 3", "Slide 1"]
+    if operation == "run":
+        assert result.slides[0].shapes[0].text_frame.paragraphs[0].runs[0].font.size.pt == 27
+    elif operation in ("shape", "batch"):
+        assert rgb(output, 0) == RGBColor(171, 205, 239)
+
+
+def test_native_shape_noop_preserves_xml_bytes(tmp_path):
+    source, output = tmp_path / "source.pptx", tmp_path / "output.pptx"
+    make_deck(source)
+    report = edit_shape_fills(source, output, [{"slide": 1, "shape_name": "Shared", "fill_rgb": "#0A141E"}])
+    assert report["changed_members"] == report["changed_slides"] == []
+    with ZipFile(source) as before, ZipFile(output) as after:
+        assert before.namelist() == after.namelist()
+        assert all(before.read(name) == after.read(name) for name in before.namelist())

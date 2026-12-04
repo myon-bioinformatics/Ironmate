@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import stat
+from collections import Counter
+from copy import copy
 import sys
 from pathlib import Path
 from xml.dom import Node, minidom
@@ -68,20 +70,66 @@ def _validate_xml(raw):
         raise ValueError("invalid XML") from exc
 
 
-def xml_to_structure(raw):
-    """Read the XML document tree without losing prefixes or mixed content."""
+def parse_xml_document(raw):
+    """Return a bounded native DOM; caller owns the document (use with/unlink)."""
     _validate_xml(raw)
     try:
         document = minidom.parseString(raw)
     except expat.ExpatError as exc:
         raise ValueError("invalid XML document") from exc
-    nodes = 0
+    if sum(1 for _ in _walk(document)) > MAX_NODES:
+        document.unlink()
+        raise ValueError("XML node limit exceeded")
+    return document
 
+
+def _walk(node):
+    """Preorder traversal; no sorting, dropping or namespace normalization."""
+    yield node
+    for child in node.childNodes:
+        yield from _walk(child)
+
+
+def xml_inventory(raw):
+    """Describe native XML before projection to JSON; do not return text values."""
+    with parse_xml_document(raw) as document:
+        elements = Counter()
+        attributes = Counter()
+        namespaces = set()
+        kinds = Counter()
+        mixed = 0
+
+        def qualified(node):
+            return ("{" + node.namespaceURI + "}" + node.localName
+                    if node.namespaceURI else node.nodeName)
+
+        for node in _walk(document):
+            kinds[node.nodeType] += 1
+            if node.nodeType != Node.ELEMENT_NODE:
+                continue
+            elements[qualified(node)] += 1
+            for index in range(node.attributes.length):
+                attr = node.attributes.item(index)
+                if attr.name == "xmlns" or attr.prefix == "xmlns":
+                    namespaces.add((attr.name, attr.value or ""))
+                else:
+                    attributes[qualified(attr)] += 1
+            if (any(c.nodeType == Node.ELEMENT_NODE for c in node.childNodes)
+                    and any(c.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
+                            and c.data.strip() for c in node.childNodes)):
+                mixed += 1
+        return {"root": qualified(document.documentElement),
+                "bytes": len(raw), "elements": dict(sorted(elements.items())),
+                "attributes": dict(sorted(attributes.items())),
+                "namespaces": [{"name": name, "uri": uri} for name, uri in sorted(namespaces)],
+                "text_nodes": kinds[Node.TEXT_NODE], "cdata_nodes": kinds[Node.CDATA_SECTION_NODE],
+                "comments": kinds[Node.COMMENT_NODE], "processing_instructions": kinds[Node.PROCESSING_INSTRUCTION_NODE],
+                "mixed_content_elements": mixed}
+
+
+def xml_to_structure(raw):
+    """Project the native document to JSON without losing prefixes or mixed content."""
     def convert(node):
-        nonlocal nodes
-        nodes += 1
-        if nodes > MAX_NODES:
-            raise ValueError("XML node limit exceeded")
         if node.nodeType == Node.ELEMENT_NODE:
             return {"kind": "element", "name": node.tagName,
                     "attributes": {key: "" if key == "xmlns" and value is None else value
@@ -95,10 +143,8 @@ def xml_to_structure(raw):
             raise ValueError("unsupported XML node")
         return {"kind": kinds[node.nodeType], "text": node.data}
 
-    try:
+    with parse_xml_document(raw) as document:
         return {"schema": SCHEMA, "children": [convert(node) for node in document.childNodes]}
-    finally:
-        document.unlink()
 
 
 def structure_to_xml(tree):
@@ -169,7 +215,7 @@ def structure_to_xml(tree):
 
 
 def read_ooxml_part(source, member):
-    """Read one exact XML/relationship part, never extract archive paths."""
+    """Read the original bytes of one exact XML/relationship part, without parsing."""
     if (type(member) is not str or "\\" in member or not member.endswith((".xml", ".rels"))
             or any(p in ("", ".", "..") for p in member.split("/"))):
         raise ValueError("expected an exact OOXML XML part name")
@@ -188,7 +234,36 @@ def read_ooxml_part(source, member):
             raw = stream.read(MAX_XML_BYTES + 1)
         if len(raw) != info.file_size:
             raise ValueError("OOXML part size mismatch")
-        return xml_to_structure(raw)
+        return raw
+
+
+def write_replaced_members(original, destination, replacements):
+    """Common OOXML package update: keep member order, metadata and untouched bytes.
+
+    Domain-specific validation and atomic publication remain the caller's job.
+    """
+    names = original.namelist()
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate ZIP members unsupported")
+    if not set(replacements) <= set(names):
+        raise ValueError("replacement member not found")
+    if any(type(value) is not bytes for value in replacements.values()):
+        raise ValueError("replacement payloads must be bytes")
+    # All current path-based callers publish to new files, buffer callers own
+    # their output buffers. Never truncate an existing input package.
+    mode = "x" if isinstance(destination, (str, Path)) else "w"
+    with ZipFile(destination, mode) as output:
+        output.comment = original.comment
+        for entry in original.infolist():
+            payload = (replacements[entry.filename] if entry.filename in replacements
+                       else original.read(entry))
+            output.writestr(copy(entry), payload)
+
+
+def copy_with_replacements(source, destination, replacements):
+    """Write a new package using the common member writer; no extraction."""
+    with ZipFile(source) as original:
+        write_replaced_members(original, destination, replacements)
 
 
 def _unique(pairs):
@@ -204,20 +279,22 @@ def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
 
     parser = ToolParser(prog="ironmate.py xml", tool="ironmate.py xml", description=__doc__)
-    parser.add_argument("mode", choices=("to-json", "from-json"))
+    parser.add_argument("mode", choices=("inventory", "extract", "to-json", "from-json"))
     parser.add_argument("source", help="input file or - for stdin")
-    parser.add_argument("--part", help="to-json only: exact XML member of an OOXML package")
+    parser.add_argument("--part", help="exact XML member of an OOXML package (not from-json)")
     parser.add_argument("-o", "--output", type=Path)
     parser.add_json_flag()
     args = parser.parse_args(argv)
 
     def work():
         if args.part is not None:
-            if args.mode != "to-json" or args.source == "-":
-                raise ValueError("--part requires to-json and an OOXML file")
-            tree = read_ooxml_part(args.source, args.part)
+            if args.mode == "from-json" or args.source == "-":
+                raise ValueError("--part requires an OOXML file and a read operation")
+            raw = read_ooxml_part(args.source, args.part)
         else:
-            limit = MAX_XML_BYTES if args.mode == "to-json" else MAX_JSON_BYTES
+            if args.mode == "extract":
+                raise ValueError("extract requires --part")
+            limit = MAX_JSON_BYTES if args.mode == "from-json" else MAX_XML_BYTES
             if args.source == "-":
                 raw = sys.stdin.buffer.read(limit + 1)
             else:
@@ -225,15 +302,17 @@ def main(argv=None):
                     raw = stream.read(limit + 1)
             if len(raw) > limit:
                 raise ValueError("input size limit exceeded")
-            if args.mode == "to-json":
-                tree = xml_to_structure(raw)
-            else:
-                try:
-                    tree = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
-                except RecursionError as exc:
-                    raise ValueError("JSON nesting limit exceeded") from exc
-        result = ((json.dumps(tree, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-                  if args.mode == "to-json" else structure_to_xml(tree))
+        if args.mode == "extract":
+            result = raw
+        elif args.mode == "from-json":
+            try:
+                tree = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+            except RecursionError as exc:
+                raise ValueError("JSON nesting limit exceeded") from exc
+            result = structure_to_xml(tree)
+        else:
+            report = xml_inventory(raw) if args.mode == "inventory" else xml_to_structure(raw)
+            result = (json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         if len(result) > MAX_JSON_BYTES:
             raise ValueError("output size limit exceeded")
         if args.output is None:

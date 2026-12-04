@@ -2,12 +2,12 @@
 import os
 import tempfile
 from contextlib import contextmanager
-from copy import copy
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from ironlib.pptx_mapping import ANS, PNS, RNS, _q
+from ironlib import xml_structure
 
 REL = '{http://schemas.openxmlformats.org/package/2006/relationships}'
 
@@ -66,25 +66,6 @@ def require_package(path):
         return len(validated_slide_members(package))
 
 
-def write_replaced_members(original, destination, replacements):
-    """Write a ZIP from an open source archive, preserving order and metadata."""
-    with ZipFile(destination, 'w') as output:
-        output.comment = original.comment
-        for entry in original.infolist():
-            name = entry.filename
-            payload = replacements[name] if name in replacements else original.read(entry)
-            output.writestr(copy(entry), payload)
-
-
-def copy_with_replacements(source, destination, replacements):
-    """Write a new ZIP. ``replacements`` maps member name to replacement bytes."""
-    with ZipFile(source) as original:
-        names = original.namelist()
-        if len(names) != len(set(names)):
-            raise ValueError('duplicate ZIP members unsupported')
-        write_replaced_members(original, destination, replacements)
-
-
 @contextmanager
 def stage_new_pptx(destination):
     """Publish the staged file only after the caller finishes writing it."""
@@ -98,7 +79,7 @@ def stage_new_pptx(destination):
 def publish_pptx_edit(original, destination, replacements):
     """Write and validate an edited package before publishing it exclusively."""
     with stage_new_pptx(destination) as staged:
-        write_replaced_members(original, staged, replacements)
+        xml_structure.write_replaced_members(original, staged, replacements)
         require_package(staged)
 
 

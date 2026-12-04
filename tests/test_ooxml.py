@@ -2222,17 +2222,18 @@ def test_xml_structure_rejects_untrusted_json_nodes():
 
 
 def test_xml_structure_roundtrip_existing_pptx_and_xlsx_parts(tmp_path):
-    from ironlib.pptx_ooxml import copy_with_replacements
-    from ironlib.xml_structure import xml_to_structure, structure_to_xml, read_ooxml_part
+    from ironlib.xml_structure import copy_with_replacements, xml_to_structure, structure_to_xml, read_ooxml_part
 
     pptx = ROOT / "docs/evidence/pr97-layout/source.pptx"
     xlsx = tmp_path / "workbook.xlsx"
     xlsx.write_bytes(write_package({"sheets": [{"name": "日本語", "rows": [[{"v": "値"}, {"f": "1+2"}]]}]}))
     for package, member in ((pptx, "ppt/presentation.xml"), (xlsx, "xl/worksheets/sheet1.xml")):
-        tree = read_ooxml_part(package, member)
+        raw = read_ooxml_part(package, member)
+        tree = xml_to_structure(raw)
         restored = structure_to_xml(tree)
         assert xml_to_structure(restored) == tree
         with ZipFile(package) as old:
+            assert old.read(member) == raw
             assert xml_to_structure(old.read(member)) == tree
         output = tmp_path / ("rebuilt" + package.suffix)
         copy_with_replacements(package, output, {member: restored})
@@ -2262,3 +2263,79 @@ def test_xml_structure_unified_cli_is_exclusive_and_dependency_free(tmp_path):
     assert source.read_bytes() == b'<r><item id="1"/><item id="2"/></r>'
     tree.write_text('{"schema":1,"schema":2}', encoding="utf-8")
     assert run("from-json", str(tree), "--json").returncode == 2
+
+
+def test_xml_native_inventory_and_namespace_lookup_before_projection():
+    from ironlib.xml_structure import parse_xml_document, xml_inventory
+
+    raw = ('<?before ok?><r xmlns="urn:r" xmlns:a="urn:a">'
+           '<a:item id="1"/>前<a:item id="2"><![CDATA[中]]></a:item>'
+           '<item xmlns="urn:other"/>後<!--note--></r>').encode("utf-8")
+    with parse_xml_document(raw) as document:
+        items = document.getElementsByTagNameNS("urn:a", "item")
+        assert [node.getAttribute("id") for node in items] == ["1", "2"]
+        assert document.documentElement.namespaceURI == "urn:r"
+    report = xml_inventory(raw)
+    assert report["root"] == "{urn:r}r"
+    assert report["elements"] == {"{urn:a}item": 2, "{urn:other}item": 1, "{urn:r}r": 1}
+    assert report["attributes"] == {"id": 2}
+    assert report["mixed_content_elements"] == 1
+    assert report["cdata_nodes"] == report["comments"] == report["processing_instructions"] == 1
+    assert "note" not in json.dumps(report)
+
+
+def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
+    from ironlib.xml_structure import copy_with_replacements, read_ooxml_part
+    from zipfile import ZipInfo, ZIP_DEFLATED
+
+    source, output = tmp_path / "source.xlsx", tmp_path / "updated.xlsx"
+    source.write_bytes(write_package({"sheets": [{"name": "S", "rows": [[{"v": "値"}]]}]}))
+    raw = source.read_bytes()
+    member = "xl/worksheets/sheet1.xml"
+    replacement = read_ooxml_part(source, member).replace("値".encode(), "更新".encode())
+    copy_with_replacements(source, output, {member: replacement})
+    assert source.read_bytes() == raw
+    with ZipFile(source) as old, ZipFile(output) as new:
+        assert old.namelist() == new.namelist()
+        assert old.comment == new.comment
+        for a, b in zip(old.infolist(), new.infolist(), strict=True):
+            assert (a.filename, a.date_time, a.compress_type, a.external_attr, a.comment) == (
+                b.filename, b.date_time, b.compress_type, b.external_attr, b.comment)
+            if a.filename != member:
+                assert old.read(a) == new.read(b)
+        assert new.read(member) == replacement
+    with pytest.raises(FileExistsError):
+        copy_with_replacements(source, output, {})
+    with pytest.raises(ValueError, match="not found"):
+        copy_with_replacements(source, tmp_path / "missing.xlsx", {"missing.xml": b"<x/>"})
+    assert not (tmp_path / "missing.xlsx").exists()
+
+    # A package with duplicate entries is rejected before creating output.
+    broken = tmp_path / "duplicate.xlsx"
+    with ZipFile(broken, "w") as archive:
+        info = ZipInfo("duplicate.xml")
+        info.compress_type = ZIP_DEFLATED
+        archive.writestr(info, b"<x/>")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("duplicate.xml", b"<y/>")
+    with pytest.raises(ValueError, match="duplicate"):
+        copy_with_replacements(broken, tmp_path / "rejected.xlsx", {})
+    assert not (tmp_path / "rejected.xlsx").exists()
+
+
+def test_xml_native_extract_and_inventory_cli(tmp_path):
+    package = ROOT / "docs/evidence/pr97-layout/source.pptx"
+    member = "ppt/presentation.xml"
+    extracted = tmp_path / "presentation.xml"
+    def run(*args):
+        return subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"), "xml", *args],
+                              cwd=tmp_path, capture_output=True, timeout=15)
+    result = run("extract", str(package), "--part", member, "-o", str(extracted))
+    assert result.returncode == 0, result.stderr
+    with ZipFile(package) as original:
+        assert extracted.read_bytes() == original.read(member)
+    result = run("inventory", str(package), "--part", member)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["root"].endswith("}presentation")
+    assert run("inventory", str(extracted)).stdout == result.stdout
+    assert run("extract", str(package), "--part", "../presentation.xml").returncode == 2

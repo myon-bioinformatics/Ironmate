@@ -20,6 +20,12 @@ Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX con
 ### Generic XML and OOXML structure interchange
 
 ```sh
+# Inspect the package with the already-enrolled independent probe.
+python -S vendor/xprobe.py --openxml slides.pptx
+# Inventory or extract XML before any JSON-tree conversion.
+python -S ironmate.py xml inventory input.xml
+python -S ironmate.py xml inventory slides.pptx --part ppt/presentation.xml
+python -S ironmate.py xml extract slides.pptx --part ppt/presentation.xml -o presentation.xml
 python -S ironmate.py xml to-json input.xml -o tree.json
 python -S ironmate.py xml from-json tree.json -o restored.xml
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
@@ -34,10 +40,22 @@ and QName-valued attribute strings remain available. The original XML declaratio
 lexical whitespace outside the root, quote choices, entity spelling and empty-element
 syntax are not byte-preserved. Use TalkCompress for exact byte transport.
 
+Following markdown.py's independent inventory/native DOM/projection approach,
+`parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
+`xml_inventory` counts namespace-qualified elements and attributes without text values,
+and `xml_to_structure` is only an optional projection. XML is never routed through HTML
+sanitization or Markdown. The existing xprobe.inspect_openxml owns package-level inspection
+and dangling-relationship diagnostics; it is not duplicated.
+
 An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
-one explicitly named XML or relationship part without extracting paths. The resulting
-tree can be converted back to XML, and the existing package replacement APIs can apply
-such a part. Office-specific validation/construction remains in the PPTX and XLSX owners.
+the exact original bytes of one named XML/relationship part without extracting paths.
+Use the native XML functions directly or optionally project to the structured tree.
+The existing `write_replaced_members` and `copy_with_replacements` are consolidated
+in this module; PPTX and XLSX use the same package update implementation, with the
+original member order, metadata and untouched member contents maintained. New
+path destinations are exclusive; missing or duplicate members fail before writing.
+The low-level writer does not certify package conformance or publish atomically:
+Office-specific validation/construction remains in the PPTX and XLSX owners.
 There is no arbitrary XML-to-PPTX/XLSX semantic conversion or promise that modifying
 an arbitrary part preserves a valid Office package. RDF/XML graph interpretation remains
 with ONTO/RDFLib; this XML tool neither extracts triples nor evaluates OWL/SHACL.

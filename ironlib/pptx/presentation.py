@@ -646,7 +646,8 @@ class Presentation:
 
     def _save_loaded(self):
         from ironlib.pptx_mapping import normalized_xml
-        from ironlib.pptx_ooxml import reorder_sld_id_lst, set_sld_sz, slide_size, write_replaced_members
+        from ironlib.pptx_ooxml import reorder_sld_id_lst, set_sld_sz, slide_size
+        from ironlib.xml_structure import write_replaced_members
         replacements = {}
         with ZipFile(io.BytesIO(self._source_bytes)) as original:
             width, height = slide_size(original)

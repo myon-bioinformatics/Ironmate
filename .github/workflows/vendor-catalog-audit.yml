@@ -33,16 +33,12 @@ jobs:
           prune-cache: true
           activate-environment: true
       - name: Install the locked Python environment
-        run: |
-          time uv sync --locked --only-group test
-          du -sk .venv "$(uv cache dir)"
+        run: python -S scripts/ci_checks.py sync-uv --only-group test
       - name: Resolve parent main for shared catalog audit tools
         id: parent-vendor-tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python -S scripts/parent_vendor_tools_resolve.py --emit-github-actions
+        run: python -S scripts/parent_vendor_tools_resolve.py --emit-github-actions
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/myon-bioinformatics
@@ -64,25 +60,9 @@ jobs:
           PYTHONPATH: .vendor-audit-tools
         run: python -S scripts/vendor_enrollment_audit.py
       - name: Compare parent consumer topology against committed Ironmate lock
-        run: |
-          python -S .vendor-audit-tools/vendor_consumers.py compare --consumer myon-bioinformatics/Ironmate --lock vendor.lock.json --registry .vendor-audit-tools/vendor-consumers.json
+        run: python -S .vendor-audit-tools/vendor_consumers.py compare --consumer myon-bioinformatics/Ironmate --lock vendor.lock.json --registry .vendor-audit-tools/vendor-consumers.json
       - name: Verify proposed candidates in a separate root
-        run: |
-          python -S - <<'PY'
-          import json
-          import shutil
-          from pathlib import Path
-          root = Path("build/vendor-enrollment-audit/candidate")
-          root.mkdir(parents=True, exist_ok=True)
-          shutil.copyfile("build/vendor-enrollment-audit/proposed-vendor.lock.json", root / "vendor.lock.json")
-          for item in json.loads(Path("vendor.lock.json").read_text(encoding="utf-8"))["files"]:
-              dest = root / item["destination"]
-              dest.parent.mkdir(parents=True, exist_ok=True)
-              shutil.copyfile(item["destination"], dest)
-          PY
-          python -S .vendor-audit-tools/vendor_sync.py enroll --root build/vendor-enrollment-audit/candidate --manifest vendor.lock.json
-          python -S .vendor-audit-tools/vendor_sync.py check --root build/vendor-enrollment-audit/candidate --manifest vendor.lock.json
-          git diff --exit-code -- vendor.lock.json vendor/
+        run: python -S scripts/ci_checks.py verify-proposed-vendor-lock --tools-dir .vendor-audit-tools
       - name: Publish audit and proposed lock for review
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

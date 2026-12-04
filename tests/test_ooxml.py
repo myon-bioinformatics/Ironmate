@@ -2232,7 +2232,7 @@ def test_xml_structure_rejects_untrusted_json_nodes():
 
 
 def test_xml_structure_roundtrip_existing_pptx_and_xlsx_parts(tmp_path):
-    from ironlib.xml_structure import copy_with_replacements, xml_to_structure, structure_to_xml, read_ooxml_part
+    from ironlib.xml_structure import write_replaced_members, xml_to_structure, structure_to_xml, read_ooxml_part
 
     pptx = ROOT / "docs/evidence/pr97-layout/source.pptx"
     xlsx = tmp_path / "workbook.xlsx"
@@ -2242,11 +2242,11 @@ def test_xml_structure_roundtrip_existing_pptx_and_xlsx_parts(tmp_path):
         tree = xml_to_structure(raw)
         restored = structure_to_xml(tree)
         assert xml_to_structure(restored) == tree
+        output = tmp_path / ("rebuilt" + package.suffix)
         with ZipFile(package) as old:
             assert old.read(member) == raw
             assert xml_to_structure(old.read(member)) == tree
-        output = tmp_path / ("rebuilt" + package.suffix)
-        copy_with_replacements(package, output, {member: restored})
+            write_replaced_members(old, output, {member: restored})
         with ZipFile(package) as old, ZipFile(output) as new:
             assert old.namelist() == new.namelist()
             assert all(old.read(n) == new.read(n) for n in old.namelist() if n != member)
@@ -2288,7 +2288,7 @@ def test_xml_native_namespace_lookup_before_projection():
 
 
 def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
-    from ironlib.xml_structure import copy_with_replacements, read_ooxml_part
+    from ironlib.xml_structure import write_replaced_members, read_ooxml_part
     from zipfile import ZipInfo, ZIP_DEFLATED
 
     source, output = tmp_path / "source.xlsx", tmp_path / "updated.xlsx"
@@ -2296,7 +2296,8 @@ def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
     raw = source.read_bytes()
     member = "xl/worksheets/sheet1.xml"
     replacement = read_ooxml_part(source, member).replace("値".encode(), "更新".encode())
-    copy_with_replacements(source, output, {member: replacement})
+    with ZipFile(source) as old:
+        write_replaced_members(old, output, {member: replacement})
     assert source.read_bytes() == raw
     with ZipFile(source) as old, ZipFile(output) as new:
         assert old.namelist() == new.namelist()
@@ -2307,10 +2308,11 @@ def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
             if a.filename != member:
                 assert old.read(a) == new.read(b)
         assert new.read(member) == replacement
-    with pytest.raises(FileExistsError):
-        copy_with_replacements(source, output, {})
-    with pytest.raises(ValueError, match="not found"):
-        copy_with_replacements(source, tmp_path / "missing.xlsx", {"missing.xml": b"<x/>"})
+    with ZipFile(source) as old:
+        with pytest.raises(FileExistsError):
+            write_replaced_members(old, output, {})
+        with pytest.raises(ValueError, match="not found"):
+            write_replaced_members(old, tmp_path / "missing.xlsx", {"missing.xml": b"<x/>"})
     assert not (tmp_path / "missing.xlsx").exists()
 
     # A package with duplicate entries is rejected before creating output.
@@ -2321,8 +2323,8 @@ def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
         archive.writestr(info, b"<x/>")
         with pytest.warns(UserWarning, match="Duplicate name"):
             archive.writestr("duplicate.xml", b"<y/>")
-    with pytest.raises(ValueError, match="duplicate"):
-        copy_with_replacements(broken, tmp_path / "rejected.xlsx", {})
+    with ZipFile(broken) as old, pytest.raises(ValueError, match="duplicate"):
+        write_replaced_members(old, tmp_path / "rejected.xlsx", {})
     assert not (tmp_path / "rejected.xlsx").exists()
 
 

@@ -203,7 +203,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/OnTautoLogy
-          ref: c5980eaf011b17a5904e238971070a6aabaa17d7
+          ref: 0d19eea070c459b0cf28e236ab09a209f6549f7e
           path: build/ci-tracking/ontautology
           persist-credentials: false
           sparse-checkout: |

@@ -9,7 +9,7 @@ from pathlib import Path; from zipfile import ZipFile
 
 from ironlib.pptx_mapping import EMU_PER_INCH, canonical_spec, public_slide, read_slide_xml, write_slide_xml
 from ironlib.pptx_ooxml import ordered_slide_members, reorder_sld_id_lst, set_sld_sz, slide_members_and_size
-from ironlib.xml_structure import copy_with_replacements
+from ironlib.xml_structure import write_replaced_members
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,8 +57,8 @@ def _package_bytes(spec, slide_payloads, *, display=None):
                 raise RuntimeError('PptxGenJS slide count did not match the spec')
             for member, payload in zip(members, slide_payloads):
                 replacements[member] = payload
-        overlaid = directory / 'overlaid.pptx'
-        copy_with_replacements(package, overlaid, replacements)
+            overlaid = directory / 'overlaid.pptx'
+            write_replaced_members(archive, overlaid, replacements)
         return overlaid.read_bytes()
 
 

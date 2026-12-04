@@ -400,6 +400,15 @@ def _verify_tracking(ont, tc, dw, root, manifest, parts, tmp_path, *, replay):
         rejected = tmp_path / "rejected.json"
         assert reason in _cli(tracking, "--document", primary, *paths, "-o", rejected, code=2).stderr
         assert not rejected.exists()
+    # Test the pinned provider's strict JSON boundary with an actual receipt:
+    # overflowing optional change metadata must not become an infinite float.
+    invalid = tmp_path / "overflow-receipt.json"
+    data = json.loads(first.read_bytes())
+    data["changes"][0]["probe"] = "OVERFLOW"
+    invalid.write_text(json.dumps(data).replace('"OVERFLOW"', "1e9999"), encoding="utf-8")
+    rejected = tmp_path / "rejected.json"
+    assert "nonfinite JSON" in _cli(tracking, "--document", primary, invalid, "-o", rejected, code=2).stderr
+    assert not rejected.exists()
 
 
 # Only fixture construction and domain-specific readback differ by Office format.

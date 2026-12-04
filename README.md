@@ -54,8 +54,8 @@ validation needed for safe extraction, transformation and writing remains local.
 An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
 the exact original bytes of one named XML/relationship part without extracting paths.
 Use the native XML functions directly or optionally project to the structured tree.
-The existing `write_replaced_members` and `copy_with_replacements` are consolidated
-in this module; PPTX and XLSX use the same package update implementation, with the
+The canonical `write_replaced_members` accepts an already-open ZIP archive;
+PPTX and XLSX use the same package update implementation, with the
 original member order, metadata and untouched member contents maintained. New
 path destinations are exclusive; missing or duplicate members fail before writing.
 The low-level writer does not certify package conformance or publish atomically:

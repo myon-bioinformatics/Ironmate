@@ -701,12 +701,6 @@ def write_replaced_members(original, destination, replacements):
             output.writestr(copy(entry), payload)
 
 
-def copy_with_replacements(source, destination, replacements):
-    """Write a new package using the common member writer; no extraction."""
-    with ZipFile(source) as original:
-        write_replaced_members(original, destination, replacements)
-
-
 def new_package_destination(source, destination):
     """Check a new destination; source=None is a newly created package."""
     if destination is None:

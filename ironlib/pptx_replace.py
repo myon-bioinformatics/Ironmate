@@ -9,7 +9,7 @@ if __package__ in (None, ""):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from ironlib.xml_structure import parse_xml_document, serialize_xml_document, stage_new_package, write_replaced_members
+from ironlib.xml_structure import parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
 from ironlib.pptx import Presentation
 from ironlib.pptx.dml.color import RGBColor
 from ironlib.pptx.util import Pt
@@ -104,8 +104,6 @@ def _native_rules(source_bytes, rules):
     from ironlib.pptx_ooxml import duplicate_native_shapes, ordered_slide_members
     changes, documents, touched = [], {}, set()
     with ZipFile(io.BytesIO(source_bytes)) as package:
-        if len(package.namelist()) != len(set(package.namelist())):
-            raise ValueError("duplicate ZIP members are unsupported")
         members = ordered_slide_members(package)
         for index, rule in enumerate(rules):
             operation = rule.get("operation")
@@ -127,7 +125,7 @@ def _native_rules(source_bytes, rules):
             member = members[number - 1]
             if member not in documents:
                 try:
-                    document = parse_xml_document(package.read(member))
+                    document = parse_xml_document(read_ooxml_part(package, member))
                 except ValueError as exc:
                     raise ValueError("invalid native slide XML") from exc
                 documents[member] = document

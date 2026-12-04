@@ -5,9 +5,9 @@ from os.path import lexists
 from pathlib import Path
 from zipfile import ZipFile
 
-from ironlib.pptx_mapping import ANS, PNS
+from ironlib.pptx_mapping import ANS, PNS, canon_color
 from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
-from ironlib.xml_structure import child_element, edit_xml, element_children, parse_xml_document, serialize_xml_document
+from ironlib.xml_structure import child_element, edit_xml, element_children, parse_xml_document, read_ooxml_part, serialize_xml_document
 
 
 def _destination(source, destination):
@@ -24,10 +24,12 @@ def _member(parts, slide):
 
 
 def _color(value, label):
-    if (not isinstance(value, str) or len(value) != 7 or value[0] != "#"
-            or any(c not in "0123456789abcdefABCDEF" for c in value[1:])):
+    if not isinstance(value, str) or len(value) != 7 or not value.startswith("#"):
         raise ValueError(label + " must be #RRGGBB")
-    return value[1:].upper()
+    try:
+        return canon_color(value)
+    except ValueError as error:
+        raise ValueError(label + " must be #RRGGBB") from error
 
 
 def _rgb_element(parent, message):
@@ -35,7 +37,15 @@ def _rgb_element(parent, message):
     children = element_children(fill) if fill is not None else []
     if len(children) != 1 or (children[0].namespaceURI, children[0].localName) != (ANS, "srgbClr"):
         raise ValueError(message)
-    return children[0]
+    color = children[0]
+    value = color.getAttribute("val")
+    if len(value) != 6:
+        raise ValueError(message)
+    try:
+        canon_color(value)
+    except ValueError as error:
+        raise ValueError(message) from error
+    return color
 
 
 def _set(node, name, value):
@@ -84,7 +94,7 @@ def set_slide_name(source, destination, *, slide=1, name="Diagram"):
     with ZipFile(source) as original:
         parts, _ = slide_members_and_size(original)
         member = _member(parts, slide)
-        raw = original.read(member)
+        raw = read_ooxml_part(original, member)
         replacement = edit_xml(raw, [{"operation": "set-attribute",
                                       "path": ["{" + PNS + "}sld", "{" + PNS + "}cSld"],
                                       "name": "name", "value": name}])
@@ -92,43 +102,79 @@ def set_slide_name(source, destination, *, slide=1, name="Diagram"):
     return {"source": str(source), "output": str(destination), "member": member, "name": name}
 
 
+def run_style_values(*, rgb=None, points=None, bold=None, family=None):
+    """Validate once and encode a native run-style edit."""
+    values = {}
+    if rgb is not None:
+        values["rgb"] = _color(rgb, "rgb")
+    if points is not None:
+        if type(points) not in (int, float) or not 1 <= points <= 400:
+            raise ValueError("font_size requires numeric points between 1 and 400")
+        values["sz"] = str(round(points * 100))
+    if bold is not None:
+        if type(bold) is not bool:
+            raise ValueError("bold requires a boolean value")
+        values["b"] = "1" if bold else "0"
+    if family is not None:
+        if not isinstance(family, str) or not family.strip():
+            raise ValueError("font_family requires a nonempty name")
+        values["family"] = family
+    if not values:
+        raise ValueError("at least one style attribute required")
+    return values
+
+
+def _drawing_child(parent, name):
+    prefix = parent.prefix
+    return parent.ownerDocument.createElementNS(ANS, f"{prefix}:{name}" if prefix else name)
+
+
+def apply_run_style(run, values):
+    """Apply validated properties directly; keep text, other styles and extensions."""
+    if (run.namespaceURI, run.localName) != (ANS, "r"):
+        raise ValueError("expected a native text run")
+    props = child_element(run, ANS, "rPr", required=False)
+    target = _rgb_element(props, "explicit RGB run color required") if "rgb" in values else None
+    changed = False
+    if props is None:
+        props = _drawing_child(run, "rPr")
+        run.insertBefore(props, run.firstChild)
+        changed = True
+    for key in ("sz", "b"):
+        if key in values:
+            current = props.getAttribute(key)
+            if key == "b" and current in ("true", "false"):
+                current = "1" if current == "true" else "0"
+            if current != values[key]:
+                changed |= _set(props, key, values[key])
+    if target is not None and target.getAttribute("val").upper() != values["rgb"]:
+        changed |= _set(target, "val", values["rgb"])
+    if "family" in values:
+        latin = child_element(props, ANS, "latin", required=False)
+        if latin is None:
+            latin = _drawing_child(props, "latin")
+            following = next((node for node in element_children(props)
+                              if node.namespaceURI == ANS and node.localName in
+                              {"ea", "cs", "sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"}), None)
+            props.insertBefore(latin, following)
+            changed = True
+        changed |= _set(latin, "typeface", values["family"])
+    return changed
+
+
 def set_run_style(source, destination, *, slide=1, rgb=None, points=None, bold=None):
     """Edit explicit native run properties on the selected displayed slide."""
-    if rgb is None and points is None and bold is None:
-        raise ValueError("at least one style attribute required")
-    color = _color(rgb, "rgb") if rgb is not None else None
-    if points is not None and (type(points) not in (int, float) or not 1 <= points <= 400):
-        raise ValueError("points must be between 1 and 400")
-    if bold is not None and type(bold) is not bool:
-        raise ValueError("bold must be boolean")
+    values = run_style_values(rgb=rgb, points=points, bold=bold)
     source, destination = _destination(source, destination)
     with ZipFile(source) as original:
         parts, _ = slide_members_and_size(original)
         member = _member(parts, slide)
-        raw = original.read(member)
+        raw = read_ooxml_part(original, member)
         with parse_xml_document(raw) as document:
             runs = list(document.getElementsByTagNameNS(ANS, "r"))
             if not runs:
                 raise ValueError("no editable native text runs")
-            prepared = []
-            # Validate all runs before mutation, including the explicit RGB rule.
-            for run in runs:
-                props = child_element(run, ANS, "rPr", required=False)
-                target = _rgb_element(props, "explicit RGB run color required") if color is not None else None
-                prepared.append((run, props, target))
-            changed = False
-            for run, props, target in prepared:
-                if props is None:
-                    qname = run.prefix + ":rPr" if run.prefix else "rPr"
-                    props = document.createElementNS(ANS, qname)
-                    run.insertBefore(props, run.firstChild)
-                    changed = True
-                if points is not None:
-                    changed |= _set(props, "sz", str(round(points * 100)))
-                if bold is not None:
-                    changed |= _set(props, "b", "1" if bold else "0")
-                if target is not None:
-                    changed |= _set(target, "val", color)
+            changed = any([apply_run_style(run, values) for run in runs])
             replacement = serialize_xml_document(document) if changed else raw
         publish_pptx_edit(original, destination, {member: replacement})
     return {"output": str(destination), "member": member, "runs": len(runs)}
@@ -153,7 +199,7 @@ def edit_shape(source, destination, *, slide=1, shape_name, fill_rgb=None, line_
     with ZipFile(source) as package:
         parts, _ = slide_members_and_size(package)
         member = _member(parts, slide)
-        raw = package.read(member)
+        raw = read_ooxml_part(package, member)
         with parse_xml_document(raw) as document:
             changed = _shape_changes(document, shape_name, fill=fill, line=line, geometry=geometry)
             replacement = serialize_xml_document(document) if changed else raw
@@ -182,7 +228,7 @@ def edit_shape_fills(source, destination, rules):
                 raise ValueError("duplicate edit target")
             targets.add(key)
             if member not in parsed:
-                parsed[member] = stack.enter_context(parse_xml_document(package.read(member)))
+                parsed[member] = stack.enter_context(parse_xml_document(read_ooxml_part(package, member)))
             if _shape_changes(parsed[member], shape_name, fill=fill):
                 changed.add(member)
         replacements = {member: serialize_xml_document(parsed[member]) for member in sorted(changed)}

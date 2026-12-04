@@ -1,5 +1,6 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
 import io, json, os, sys, tomllib
+from contextlib import ExitStack
 from pathlib import Path
 from xml.dom import Node
 from zipfile import ZipFile
@@ -9,27 +10,17 @@ if __package__ in (None, ""):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from ironlib.xml_structure import child_element, parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
-from ironlib.pptx import Presentation
-from ironlib.pptx.dml.color import RGBColor
-from ironlib.pptx.util import Pt
+from ironlib.xml_structure import child_element, element_children, parse_xml_document, read_ooxml_part, serialize_xml_document, stage_new_package, write_replaced_members
+from ironlib.pptx_xml import _color, _rgb_element, apply_run_style, run_style_values
+from ironlib.pptx_mapping import ANS as _DRAWING, PNS as _PRESENTATION
 
 
-def _rgb(value):
-    if not isinstance(value, str) or len(value) != 7 or value[0] != "#":
-        raise ValueError("color must be #RRGGBB")
-    try:
-        return RGBColor.from_string(value[1:])
-    except ValueError as exc:
-        raise ValueError("color must be #RRGGBB") from exc
-
-
-# Apply narrowly scoped native edits directly to existing OOXML. The compatibility
-# Presentation writer does not preserve all connector and extension properties.
 _NATIVE_OPS = {"text_frame_top", "shape_top", "arrow_color", "arrowhead_type", "duplicate_shapes"}
 _ARROW_TYPES = {"triangle", "stealth", "diamond", "oval", "arrow"}
-_DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
-_PRESENTATION = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_RUN_OPS = {
+    "replace_text": {"old", "new"}, "text_color": {"color"}, "slide_background": {"color"},
+    "font_size": {"points"}, "bold": {"value"}, "font_family": {"name"},
+}
 
 
 def _named_shape(tree, name):
@@ -70,7 +61,7 @@ def _native_attribute(tree, rule):
         color = child_element(child_element(line, _DRAWING, "solidFill"), _DRAWING, "srgbClr")
         if not color.hasAttribute("val"):
             raise ValueError("arrow_color requires an explicit RGB line color")
-        return color, "val", str(_rgb(rule["color"]))
+        return color, "val", _color(rule["color"], "color")
 
     if shape.localName != "sp":
         raise ValueError(f"{operation} requires a top-level native shape")
@@ -92,13 +83,116 @@ def _native_attribute(tree, rule):
     return offset(shape), "y", reference.getAttribute("y")
 
 
+def _run_locations(tree):
+    """Top-level shape / paragraph / native run locations in document order."""
+    shapes = [node for node in element_children(tree) if
+              (node.namespaceURI, node.localName) not in
+              {(_PRESENTATION, "nvGrpSpPr"), (_PRESENTATION, "grpSpPr")}]
+    for shape_index, shape in enumerate(shapes, 1):
+        if (shape.namespaceURI, shape.localName) != (_PRESENTATION, "sp"):
+            continue
+        body = child_element(shape, _PRESENTATION, "txBody", required=False)
+        if body is None:
+            continue
+        paragraphs = [n for n in element_children(body)
+                      if (n.namespaceURI, n.localName) == (_DRAWING, "p")]
+        for paragraph_index, paragraph in enumerate(paragraphs, 1):
+            runs = [n for n in element_children(paragraph)
+                    if (n.namespaceURI, n.localName) == (_DRAWING, "r")]
+            for run_index, run in enumerate(runs, 1):
+                yield shape_index, paragraph_index, run_index, run
+
+
+def _replace_run_text(run, old, new):
+    target = child_element(run, _DRAWING, "t", required=False)
+    if target is None or old == new:
+        return 0
+    pieces = [node for node in target.childNodes
+              if node.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)]
+    current = "".join(node.data for node in pieces)
+    count = current.count(old)
+    if not count:
+        return 0
+    if len(pieces) != 1 or len(target.childNodes) != 1:
+        raise ValueError("replace_text requires a single native run text node")
+    value = current.replace(old, new)
+    if value:
+        pieces[0].data = value
+    else:
+        target.removeChild(pieces[0]).unlink()
+    return count
+
+
+def _prepare_run_rule(rule):
+    op = rule["operation"]
+    required = {"operation"} | _RUN_OPS[op]
+    if not required <= rule.keys() <= required | {"slide"}:
+        raise ValueError(f"{op} requires {', '.join(sorted(required))}; only slide is optional")
+    if op == "replace_text":
+        old, new = rule["old"], rule["new"]
+        if not isinstance(old, str) or not old or not isinstance(new, str):
+            raise ValueError("replace_text requires nonempty old and string new")
+        return old, new
+    if op == "slide_background":
+        return _color(rule["color"], "color")
+    argument, key = {"text_color": ("rgb", "color"), "font_size": ("points", "points"),
+                     "bold": ("bold", "value"), "font_family": ("family", "name")}[op]
+    if rule[key] is None:
+        raise ValueError(f"{op} requires {key}")
+    return run_style_values(**{argument: rule[key]})
+
+
+def _apply_run_rule(document, operation, value, index, number):
+    common = child_element(document.documentElement, _PRESENTATION, "cSld")
+    if operation == "slide_background":
+        bg = child_element(common, _PRESENTATION, "bg", required=False)
+        props = child_element(bg, _PRESENTATION, "bgPr", required=False)
+        color = _rgb_element(props, "only explicit solid RGB slide backgrounds are supported")
+        if color.getAttribute("val").upper() == value:
+            return []
+        color.setAttribute("val", value)
+        return [{"rule": index, "slide": number, "operation": operation}]
+    tree = child_element(common, _PRESENTATION, "spTree")
+    changes = []
+    for shape, paragraph, ordinal, run in _run_locations(tree):
+        count = (_replace_run_text(run, *value) if operation == "replace_text"
+                 else int(apply_run_style(run, value)))
+        if count:
+            changes.append({"rule": index, "slide": number, "shape": shape,
+                            "paragraph": paragraph, "run": ordinal, "count": count})
+    return changes
+
+
 def _native_rules(source_bytes, rules):
     from ironlib.pptx_ooxml import duplicate_native_shapes, ordered_slide_members
     changes, documents, touched = [], {}, set()
-    with ZipFile(io.BytesIO(source_bytes)) as package:
+    with ZipFile(io.BytesIO(source_bytes)) as package, ExitStack() as stack:
         members = ordered_slide_members(package)
+
+        def document_for(member):
+            if member not in documents:
+                try:
+                    documents[member] = stack.enter_context(parse_xml_document(read_ooxml_part(package, member)))
+                except ValueError as exc:
+                    raise ValueError("invalid native slide XML") from exc
+            return documents[member]
+
         for index, rule in enumerate(rules):
             operation = rule.get("operation")
+            if not isinstance(operation, str) or operation not in _NATIVE_OPS | _RUN_OPS.keys():
+                raise ValueError(f"unsupported operation: {operation!r}")
+            if operation in _RUN_OPS:
+                value = _prepare_run_rule(rule)
+                number = rule.get("slide")
+                if number is not None and (type(number) is not int or not 1 <= number <= len(members)):
+                    raise ValueError("slide must be a valid 1-based slide number")
+                selected = enumerate(members, 1) if number is None else [(number, members[number - 1])]
+                for number, member in selected:
+                    rows = _apply_run_rule(document_for(member), operation, value, index, number)
+                    if rows:
+                        touched.add(member)
+                        changes.extend(rows)
+                continue
             if operation == "duplicate_shapes":
                 if set(rule) != {"operation", "slide", "shape_ids"}:
                     raise ValueError("duplicate_shapes requires slide and shape_ids")
@@ -115,22 +209,15 @@ def _native_rules(source_bytes, rules):
             if type(number) is not int or not 1 <= number <= len(members):
                 raise ValueError("slide must be a valid 1-based slide number")
             member = members[number - 1]
-            if member not in documents:
-                try:
-                    document = parse_xml_document(read_ooxml_part(package, member))
-                except ValueError as exc:
-                    raise ValueError("invalid native slide XML") from exc
-                documents[member] = document
+            document = document_for(member)
             if operation == "duplicate_shapes":
-                copied = duplicate_native_shapes(documents[member], rule["shape_ids"])
-                # Bound and reparse each duplication before later rules observe it.
-                serialize_xml_document(documents[member])
+                copied = duplicate_native_shapes(document, rule["shape_ids"])
+                serialize_xml_document(document)
                 touched.add(member)
                 changes.extend({"rule": index, "slide": number, "operation": operation,
                                 "count": 1, **receipt} for receipt in copied)
                 continue
-            root = documents[member].documentElement
-            tree = child_element(child_element(root, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
+            tree = child_element(child_element(document.documentElement, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
             element, attribute, target = _native_attribute(tree, rule)
             current = element.getAttribute(attribute)
             if "expected" in rule and current != rule["expected"]:
@@ -140,7 +227,7 @@ def _native_rules(source_bytes, rules):
                 touched.add(member)
                 changes.append({"rule": index, "slide": number, "shape_name": rule["shape_name"],
                                 "operation": operation, "count": 1})
-    return changes, {member: serialize_xml_document(documents[member]) for member in touched}
+        return changes, {member: serialize_xml_document(documents[member]) for member in sorted(touched)}
 
 
 def _save_native(source_bytes, destination, replacements):
@@ -168,91 +255,11 @@ def transform(source, rules, *, dry_run=False, destination=None):
             raise ValueError("destination must be a new file distinct from source")
     if not all(isinstance(rule, dict) for rule in rules):
         raise ValueError("each rule must be a table")
-    if any(rule.get("operation") in _NATIVE_OPS for rule in rules):
-        if not all(rule.get("operation") in _NATIVE_OPS for rule in rules):
-            raise ValueError("native shape operations cannot be mixed with legacy run operations")
-        source_bytes = Path(source).read_bytes()
-        changes, replacements = _native_rules(source_bytes, rules)
-        if not dry_run:
-            _publish(destination, lambda output: _save_native(source_bytes, output, replacements))
-        return {"dry_run": dry_run, "changes": changes, "change_count": len(changes)}
-    # Both modes apply every rule to this private in-memory presentation.
-    # Dry-run skips publication only, so later rules see all earlier edits.
-    presentation = Presentation(str(source))
-    changes = []
-    for index, rule in enumerate(rules):
-        operation = rule.get("operation")
-        if operation not in {"replace_text", "text_color", "slide_background", "font_size", "bold", "font_family"}:
-            raise ValueError(f"unsupported operation: {operation!r}")
-        slide_number = rule.get("slide")
-        if slide_number is not None and (type(slide_number) is not int or not 1 <= slide_number <= len(presentation.slides)):
-            raise ValueError("slide must be a valid 1-based slide number")
-        if operation == "replace_text":
-            old, new = rule.get("old"), rule.get("new")
-            if not isinstance(old, str) or not old or not isinstance(new, str):
-                raise ValueError("replace_text requires nonempty old and string new")
-        elif operation in {"text_color", "slide_background"}:
-            color = _rgb(rule.get("color"))
-        elif operation == "font_size":
-            size = rule.get("points")
-            if type(size) not in (int, float) or not 1 <= size <= 400:
-                raise ValueError("font_size requires numeric points between 1 and 400")
-        elif operation == "font_family":
-            family = rule.get("name")
-            if not isinstance(family, str) or not family.strip():
-                raise ValueError("font_family requires a nonempty name")
-        elif operation == "bold":
-            if type(rule.get("value")) is not bool:
-                raise ValueError("bold requires a boolean value")
-        for number, slide in enumerate(presentation.slides, 1):
-            if slide_number is not None and number != slide_number:
-                continue
-            if operation == "slide_background":
-                # Only explicit solid RGB backgrounds are supported.
-                fill = slide.background.fill
-                if fill.type is None:
-                    raise ValueError("inherited slide background is unsupported")
-                from ironlib.pptx.enum.dml import MSO_FILL_TYPE
-                from ironlib.pptx.dml.color import MSO_COLOR_TYPE
-                if fill.type != MSO_FILL_TYPE.SOLID or fill.fore_color.type != MSO_COLOR_TYPE.RGB:
-                    raise ValueError("only explicit solid RGB slide backgrounds are supported")
-                if fill.fore_color.rgb != color:
-                    changes.append({"rule": index, "slide": number, "operation": operation})
-                    fill.fore_color.rgb = color
-                continue
-            for shape_index, shape in enumerate(slide.shapes, 1):
-                if not shape.has_text_frame:
-                    continue
-                for paragraph_index, paragraph in enumerate(shape.text_frame.paragraphs, 1):
-                    for run_index, run in enumerate(paragraph.runs, 1):
-                        if operation == "replace_text":
-                            count = run.text.count(old)
-                            if count:
-                                changes.append({"rule": index, "slide": number, "shape": shape_index, "paragraph": paragraph_index, "run": run_index, "count": count})
-                                run.text = run.text.replace(old, new)
-                        elif operation == "font_family":
-                            if run.font.name != family:
-                                changes.append({"rule": index, "slide": number, "shape": shape_index, "paragraph": paragraph_index, "run": run_index, "count": 1})
-                                run.font.name = family
-                        elif operation == "font_size":
-                            if run.font.size != Pt(size):
-                                changes.append({"rule": index, "slide": number, "shape": shape_index, "paragraph": paragraph_index, "run": run_index, "count": 1})
-                                run.font.size = Pt(size)
-                        elif operation == "bold":
-                            if run.font.bold is not rule["value"]:
-                                changes.append({"rule": index, "slide": number, "shape": shape_index, "paragraph": paragraph_index, "run": run_index, "count": 1})
-                                run.font.bold = rule["value"]
-                        elif operation == "text_color":
-                            from ironlib.pptx.dml.color import MSO_COLOR_TYPE
-                            if run.font.color.type != MSO_COLOR_TYPE.RGB:
-                                raise ValueError("text_color requires explicit RGB run colors")
-                            if run.font.color.rgb != color:
-                                changes.append({"rule": index, "slide": number, "shape": shape_index, "paragraph": paragraph_index, "run": run_index, "count": 1})
-                                run.font.color.rgb = color
+    source_bytes = Path(source).read_bytes()
+    changes, replacements = _native_rules(source_bytes, rules)
     if not dry_run:
-        _publish(destination, presentation.save)
-    return {"dry_run": dry_run, "changes": changes, "change_count": sum(c.get("count", 1) for c in changes)}
-
+        _publish(destination, lambda output: _save_native(source_bytes, output, replacements))
+    return {"dry_run": dry_run, "changes": changes, "change_count": sum(row.get("count", 1) for row in changes)}
 
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard

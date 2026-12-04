@@ -1172,15 +1172,13 @@ def test_partial_save_failure_never_publishes_or_deletes_output(
     src = fixture(tmp_path)
     source_bytes = src.read_bytes()
     destination = tmp_path / "output.pptx"
-    presentation_type = type(Presentation(src))
-
-    def interrupted_save(self, output):
+    def interrupted_save(incoming, output, replacements):
         output.write(b"incomplete archive")
         if concurrent_creation:
             destination.write_bytes(b"competing writer")
         raise OSError("injected PPTX write failure")
 
-    monkeypatch.setattr(presentation_type, "save", interrupted_save)
+    monkeypatch.setattr(pptx_replace, "write_replaced_members", interrupted_save)
     with pytest.raises(OSError, match="injected PPTX write failure"):
         transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
     assert src.read_bytes() == source_bytes
@@ -1311,13 +1309,11 @@ old = "Final"
 new = "Approved"
 ''', encoding="utf-8")
     arguments = [str(source), "--rules", str(rules), "--output", str(output)]
-    presentation_type = type(Presentation(source))
-
     def no_save(*args, **kwargs):
         pytest.fail("dry-run must never call save")
 
     with monkeypatch.context() as patch:
-        patch.setattr(presentation_type, "save", no_save)
+        patch.setattr(pptx_replace, "_publish", no_save)
         pptx_replace.main([*arguments, "--dry-run"])
         preview = json.loads(capsys.readouterr().out)
         # Even an output aliasing the source must leave the original untouched.

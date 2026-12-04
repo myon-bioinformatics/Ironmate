@@ -1,6 +1,6 @@
 # PPTX attribute CLI — prototype contract (Issue #80)
 
-Python >=3.11; runtime dependency: python-pptx. TOML is read with stdlib tomllib.
+Current CLI: Python >=3.11 and standard-library native OOXML. TOML uses stdlib tomllib. Earlier milestones below are historical.
 
 ## Example
 
@@ -67,12 +67,13 @@ The head operation accepts `triangle`, `stealth`, `diamond`, `oval`, or
 `arrow` without adding or removing a marker. Endpoints, orientation, transform,
 connections, line width, and stored marker width/length are not rewritten.
 
-These rules can be combined with each other, but not with the older text-run
-and background rules in one invocation. Missing or duplicate targets, a failed
-old-value precondition, rotated or implicit alignment geometry, and non-native
-arrows (e.g. grouped line/freeform or image) are rejected before publication.
-Use an intermediate file if both rule families are needed. No-op native batches
-leave the package bytes unchanged. Structural tests reopen the output and compare
+All rules share one native DOM batch, including text replacement, font style,
+background and shape operations. Missing or duplicate targets, failed old-value
+preconditions, rotated or implicit alignment geometry, and non-native arrows
+are rejected before publication. Text edits traverse direct top-level shape
+text runs; they do not regenerate the slide or discard unrelated XML.
+Font styles reuse the native run editor used by set_run_style.
+No-op batches leave the package bytes unchanged. Structural tests reopen the output and compare
 all other ZIP members plus unrelated XML properties, not on-screen appearance.
 No external viewer check is implied; authentic rendering evidence remains
 unmeasured by these tests.

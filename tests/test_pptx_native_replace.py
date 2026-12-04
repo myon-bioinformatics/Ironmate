@@ -115,6 +115,33 @@ def test_native_rules_change_only_selected_attributes(deck, tmp_path):
     assert output.read_bytes() == repeat.read_bytes()
 
 
+def test_mixed_native_text_and_shape_batch_preserves_connector_and_other_members(deck, tmp_path):
+    rules = [
+        dict(operation="replace_text", slide=1, old="文字", new="編集"),
+        dict(operation="shape_top", slide=1, shape_name="Target box", reference_shape="Reference box"),
+        dict(operation="arrowhead_type", slide=1, shape_name="Existing arrow", end="head", type="stealth"),
+    ]
+    original = deck.read_bytes()
+    output = tmp_path / "mixed.pptx"
+    preview = transform(deck, rules, dry_run=True, destination=output)
+    assert not output.exists()
+    actual = transform(deck, rules, destination=output)
+    assert preview["changes"] == actual["changes"] and actual["change_count"] == 3
+    assert deck.read_bytes() == original
+    with ZipFile(deck) as before, ZipFile(output) as after:
+        assert before.namelist() == after.namelist()
+        assert all(before.read(name) == after.read(name) for name in before.namelist() if name != MEMBER)
+        expected = minidom.parseString(before.read(MEMBER))
+        target = first(expected, P, "sp")
+        first(target, A, "t").firstChild.data = "編集・text"
+        first(target, A, "off").setAttribute("y", str(int(Inches(2))))
+        first(expected, A, "headEnd").setAttribute("type", "stealth")
+        assert minidom.parseString(after.read(MEMBER)).toxml() == expected.toxml()
+    repeat = tmp_path / "repeat-mixed.pptx"
+    assert transform(output, rules, destination=repeat)["change_count"] == 0
+    assert output.read_bytes() == repeat.read_bytes()
+
+
 @pytest.mark.parametrize(("rule", "message"), [
     (dict(operation="text_frame_top", slide=1, shape_name="missing"), "exactly one"),
     (dict(operation="text_frame_top", slide=1, shape_name="Target box", expected="b"), "expected old value"),

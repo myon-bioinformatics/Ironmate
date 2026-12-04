@@ -15,13 +15,17 @@ def audit(catalog_path, lock_path, output):
     locked = json.loads(Path(lock_path).read_text(encoding="utf-8"))
     if catalog.get("schema") != "vendor-catalog/1" or locked.get("schema") != "vendor-lock/1":
         raise ValueError("unexpected catalog or lock schema")
+    for tool in catalog["tools"]:
+        source = tool.get("source")
+        if not isinstance(source, str) or not source or source != source.strip():
+            raise ValueError("source required")
     existing = {(x["repository"], x["source"]) for x in locked["files"]}
     destinations = {x["destination"].casefold() for x in locked["files"]}
     proposed = list(locked["files"])
     rows = []
     for tool in catalog["tools"]:
         repository, commit = tool["repository"], tool["commit"]
-        source = tool.get("source", repository.split("/")[1] + ".py")
+        source = tool["source"]
         decision = tool.get("consumers", {}).get(
             "myon-bioinformatics/Ironmate",
             tool.get("default_enrollment", {"enrollment": "enrolled", "reason": "default_single_file_policy"}))

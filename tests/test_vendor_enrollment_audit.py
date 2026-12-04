@@ -36,6 +36,23 @@ def run_audit(tmp_path, monkeypatch, tools):
     return rows, proposed, calls
 
 
+@pytest.mark.parametrize("source", [None, "", " tool.py"])
+def test_missing_or_invalid_source_rejected_before_lookup(tmp_path, monkeypatch, source):
+    audit, calls = module(monkeypatch)
+    catalog = tmp_path / "catalog.json"
+    lock = tmp_path / "lock.json"
+    tool = dict(repository="example/tool", commit="a" * 40)
+    if source is not None:
+        tool["source"] = source
+    catalog.write_text(json.dumps(dict(schema="vendor-catalog/1", tools=[tool])))
+    lock.write_text(json.dumps(dict(schema="vendor-lock/1", files=[])))
+    original = lock.read_bytes()
+    with pytest.raises(ValueError, match="source required"):
+        audit.audit(catalog, lock, tmp_path / "out")
+    assert not calls and not (tmp_path / "out").exists()
+    assert lock.read_bytes() == original
+
+
 def test_retired_parent_sync_is_not_reenrolled(tmp_path, monkeypatch):
     rows, proposed, calls = run_audit(tmp_path, monkeypatch, [dict(
         repository='myon-bioinformatics/myon-bioinformatics', source='vendor_sync.py',

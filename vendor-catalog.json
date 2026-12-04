@@ -4,12 +4,14 @@
     {
       "repository": "myon-bioinformatics/gh_identity",
       "commit": "fc2c527257b12eb99c00637bbae74f8988fd6bf4",
-      "reason": "Initial baseline preserves the parent's existing reviewed consumer pin; newer development heads require explicit recommendation."
+      "reason": "Initial baseline preserves the parent's existing reviewed consumer pin; newer development heads require explicit recommendation.",
+      "source": "gh_identity.py"
     },
     {
       "repository": "myon-bioinformatics/xprobe",
       "commit": "642999cea4185a68bffa7f7ccc46bd78dde03e5a",
-      "reason": "Initial baseline uses the previously adopted JUnit bridge revision, independently of newer development heads."
+      "reason": "Initial baseline uses the previously adopted JUnit bridge revision, independently of newer development heads.",
+      "source": "xprobe.py"
     },
     {
       "repository": "myon-bioinformatics/LINENotifyAPI_Template",
@@ -18,7 +20,8 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "archived_repository"
-      }
+      },
+      "source": "LINENotifyAPI_Template.py"
     },
     {
       "repository": "myon-bioinformatics/niconicoSearchAPI_Template",
@@ -165,12 +168,14 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "archived_repository"
-      }
+      },
+      "source": "cumlative_usage.py"
     },
     {
       "repository": "myon-bioinformatics/nvd_nist_known_vulns",
       "commit": "a5941b211b225690d44b1187b68788c22582ab3b",
-      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion."
+      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion.",
+      "source": "nvd_nist_known_vulns.py"
     },
     {
       "repository": "myon-bioinformatics/oci-cost-analysis",
@@ -179,7 +184,8 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "archived_repository"
-      }
+      },
+      "source": "oci-cost-analysis.py"
     },
     {
       "repository": "myon-bioinformatics/image_ext_converter_gui",
@@ -188,7 +194,8 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "requires_external_package"
-      }
+      },
+      "source": "image_ext_converter_gui.py"
     },
     {
       "repository": "myon-bioinformatics/video2audio_gui",
@@ -197,7 +204,8 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "requires_external_package"
-      }
+      },
+      "source": "video2audio_gui.py"
     },
     {
       "repository": "myon-bioinformatics/audio_any2any_gui",
@@ -206,7 +214,8 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "requires_external_package"
-      }
+      },
+      "source": "audio_any2any_gui.py"
     },
     {
       "repository": "myon-bioinformatics/video_to_image_gui",
@@ -215,27 +224,32 @@
       "default_enrollment": {
         "enrollment": "skipped",
         "reason": "requires_external_package"
-      }
+      },
+      "source": "video_to_image_gui.py"
     },
     {
       "repository": "myon-bioinformatics/markdown",
       "commit": "97fb3bcfe6d655d611b6ceb1fe000a8fb810bf97",
-      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion."
+      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion.",
+      "source": "markdown.py"
     },
     {
       "repository": "myon-bioinformatics/ascii_artist",
       "commit": "26e0daff9b7c0cf159bbf2af8dd64f628997f7e6",
-      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion."
+      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion.",
+      "source": "ascii_artist.py"
     },
     {
       "repository": "myon-bioinformatics/yourself",
       "commit": "69a77bc339b4c8a1bc780ad4d7ad470379fb6462",
-      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion."
+      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion.",
+      "source": "yourself.py"
     },
     {
       "repository": "myon-bioinformatics/cli_args",
       "commit": "d849c17f5e7c18037e2ab2c04bc71eee3e22cd35",
-      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion."
+      "reason": "Explicit baseline selected from the inspected default branch for organization-wide single-file coverage; not an automatic promotion.",
+      "source": "cli_args.py"
     },
     {
       "repository": "myon-bioinformatics/myon-bioinformatics",

@@ -2653,3 +2653,42 @@ def test_native_shape_noop_preserves_xml_bytes(tmp_path):
     with ZipFile(source) as before, ZipFile(output) as after:
         assert before.namelist() == after.namelist()
         assert all(before.read(name) == after.read(name) for name in before.namelist())
+
+
+def test_office_shared_relationship_resolution_for_display_order_and_absolute_targets(tmp_path):
+    from ironlib.pptx_ooxml import ordered_slide_members
+    from ironlib.xlsx_ooxml import _sheet_parts
+
+    pptx = tmp_path / "deck.pptx"
+    make_deck(pptx, reordered=True)
+    workbook = write_package({"sheets": [{"name": "A", "rows": [[{"v": "a"}]]},
+                                         {"name": "B", "rows": [[{"v": "b"}]]}]})
+    cases = [(pptx.read_bytes(), "ppt/_rels/presentation.xml.rels", "ppt/",
+              "slides/slide2.xml", ordered_slide_members),
+             (workbook, "xl/_rels/workbook.xml.rels", "xl/",
+              "worksheets/sheet1.xml", _sheet_parts)]
+    for payload, part, directory, relative, reader in cases:
+        with ZipFile(BytesIO(payload)) as source:
+            expected = reader(source)
+            rels = ET.fromstring(source.read(part))
+            relation = next(node for node in rels if node.get("Target", "").lstrip("/") in
+                            (relative, directory + relative))
+            relation.set("Target", "/" + directory + relative)
+            out = BytesIO()
+            with ZipFile(out, "w") as rebuilt:
+                for entry in source.infolist():
+                    rebuilt.writestr(entry, ET.tostring(rels) if entry.filename == part else source.read(entry))
+        with ZipFile(BytesIO(out.getvalue())) as changed:
+            assert reader(changed) == expected
+        # All formats fail closed when selected targets are external or missing,
+        # or a relationship URI tries to escape the package.
+        for bad, mode in (("https://example.org/x", "External"), ("../../outside.xml", "Internal"),
+                          ("missing.xml", "Internal")):
+            relation.set("Target", bad)
+            relation.set("TargetMode", mode)
+            buffer = BytesIO()
+            with ZipFile(BytesIO(payload)) as old, ZipFile(buffer, "w") as new:
+                for entry in old.infolist():
+                    new.writestr(entry, ET.tostring(rels) if entry.filename == part else old.read(entry))
+            with ZipFile(BytesIO(buffer.getvalue())) as invalid, pytest.raises(ValueError):
+                reader(invalid)

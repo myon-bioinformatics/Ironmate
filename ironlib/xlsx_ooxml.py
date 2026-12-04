@@ -10,11 +10,10 @@ import io, math, re
 from xml.etree import ElementTree as ET; from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from ironlib.xlsx_spec import column_name
-from ironlib.xml_structure import write_replaced_members
+from ironlib.xml_structure import ordered_relationship_members, write_replaced_members
 
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-PKG = 'http://schemas.openxmlformats.org/package/2006/relationships'
 _BUILTINS = {
     0: 'General',
     1: '0',
@@ -116,19 +115,11 @@ def _styles_xml(keys):
 
 def _sheet_parts(archive):
     workbook = ET.fromstring(archive.read('xl/workbook.xml'))
-    rels = ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
-    targets = {}
-    for rel in rels:
-        if rel.tag == f'{{{PKG}}}Relationship':
-            targets[rel.get('Id')] = rel.get('Target')
-    found = []
-    for sheet in workbook.iter(_q('sheet')):
-        target = targets[sheet.get(f'{{{RNS}}}id')]
-        target = target.lstrip('/')
-        if not target.startswith('xl/'):
-            target = 'xl/' + target
-        found.append((sheet.get('name'), target))
-    return found
+    sheets = list(workbook.iter(_q('sheet')))
+    members = ordered_relationship_members(
+        archive, 'xl/_rels/workbook.xml.rels', RNS + '/worksheet',
+        [sheet.get(f'{{{RNS}}}id') for sheet in sheets])
+    return [(sheet.get('name'), member) for sheet, member in zip(sheets, members, strict=True)]
 
 
 def _content_cell(element):

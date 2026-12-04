@@ -631,6 +631,35 @@ def _read_ooxml_member(package, member):
     return raw
 
 
+def ordered_relationship_members(package, relationship_part, relationship_type, identities):
+    """Resolve the Office-declared order using the locked xprobe decoder.
+
+    xprobe owns OPC URI/relationship decoding and diagnostics; Ironmate
+    supplies the format-specific required type and declared identity order.
+    """
+    from vendor.xprobe import openxml_relationships
+
+    raw = _read_ooxml_member(package, relationship_part)
+    report = openxml_relationships(raw, relationship_part)
+    if report["issues"]:
+        raise ValueError("invalid OOXML relationships: " + report["issues"][0]["kind"])
+    by_id = {row["id"]: row for row in report["relationships"]}
+    names = set(package.namelist())
+    ordered = []
+    for identity in identities:
+        row = by_id.get(identity)
+        if (row is None or row["type"] != relationship_type
+                or row["mode"] != "Internal" or row["member"] not in names):
+            raise ValueError("unresolved or unsupported Office relationship")
+        info = package.getinfo(row["member"])
+        if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 1:
+            raise ValueError("unsafe Office relationship member")
+        ordered.append(row["member"])
+    if len(ordered) != len(set(ordered)):
+        raise ValueError("duplicate Office relationship target")
+    return ordered
+
+
 def write_replaced_members(original, destination, replacements):
     """Common OOXML package update: keep member order, metadata and untouched bytes.
 

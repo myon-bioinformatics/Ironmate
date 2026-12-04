@@ -10,6 +10,7 @@ from ironlib.pptx_inspect import inspect
 from ironlib.pptx_ooxml import append_objects, publish_pptx_edit, require_package, slide_members_and_size
 from ironlib.pptx_spec import pattern_objects
 from ironlib.vendor_loader import load_vendored
+from ironlib.xml_structure import new_package_destination
 
 markdown_table_to_rows = load_vendored("ironmate_markdown", "vendor/markdown.py").markdown_table_to_rows
 _cli_args = load_vendored("ironmate_cli_args", "vendor/cli_args.py")
@@ -25,8 +26,8 @@ def enrich(source, patterns, *, destination=None, dry_run=False):
     """
     if not isinstance(patterns, list) or not patterns:
         raise ValueError('at least one pattern is required')
-    if not dry_run and (destination is None or Path(source).resolve() == Path(destination).resolve() or os.path.lexists(destination)):
-        raise ValueError('destination must be a new file distinct from source')
+    if not dry_run:
+        destination = new_package_destination(source, destination)
     changed, report = {}, []
     with ZipFile(source) as original:
         if len(original.namelist()) != len(set(original.namelist())):

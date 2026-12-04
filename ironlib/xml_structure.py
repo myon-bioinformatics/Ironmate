@@ -707,6 +707,16 @@ def copy_with_replacements(source, destination, replacements):
         write_replaced_members(original, destination, replacements)
 
 
+def new_package_destination(source, destination):
+    """Check that an edit targets a new file distinct from the input."""
+    if destination is None:
+        raise ValueError("destination must be a new file distinct from source")
+    target = Path(destination)
+    if os.path.lexists(target) or Path(source).resolve() == target.resolve():
+        raise ValueError("destination must be a new file distinct from source")
+    return target
+
+
 @contextmanager
 def stage_new_package(destination):
     """Publish a completed new OOXML package exclusively."""
@@ -715,6 +725,14 @@ def stage_new_package(destination):
         staged = Path(staging) / ("complete" + destination.suffix)
         yield staged
         os.link(staged, destination)
+
+
+def publish_replaced_members(original, destination, replacements, *, validate=None):
+    """Stage a member update, optionally validate it, then publish exclusively."""
+    with stage_new_package(destination) as staged:
+        write_replaced_members(original, staged, replacements)
+        if validate is not None:
+            validate(staged)
 
 
 def edit_ooxml_part(source, destination, member, rules, *, validate=None, sources=None):
@@ -736,10 +754,7 @@ def edit_ooxml_part(source, destination, member, rules, *, validate=None, source
                 raise ValueError("unsafe OOXML package member")
         raw = _read_ooxml_member(original, member)
         result = edit_xml(raw, rules, sources=sources)
-        with stage_new_package(destination) as staged:
-            write_replaced_members(original, staged, {member: result})
-            if validate is not None:
-                validate(staged)
+        publish_replaced_members(original, destination, {member: result}, validate=validate)
 
 
 def _unique(pairs):

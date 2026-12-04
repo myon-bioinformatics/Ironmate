@@ -72,7 +72,6 @@ background and shape operations. Missing or duplicate targets, failed old-value
 preconditions, rotated or implicit alignment geometry, and non-native arrows
 are rejected before publication. Text edits traverse direct top-level shape
 text runs; they do not regenerate the slide or discard unrelated XML.
-Font styles reuse the native run editor used by set_run_style.
 No-op batches leave the package bytes unchanged. Structural tests reopen the output and compare
 all other ZIP members plus unrelated XML properties, not on-screen appearance.
 No external viewer check is implied; authentic rendering evidence remains
@@ -322,7 +321,7 @@ The initial supported fence is a plain triple-backtick `mermaid` block. More ela
 
 ## SVG UML and Open XML edit experiment
 
-The SVG preprocessing lane also accepts **Mermaid `classDiagram`** as a narrow UML-class-diagram case: the same fenced `mermaid` source goes to Mermaid CLI, SVG, Marp and PPTX. This is not PlantUML syntax support; do not treat `plantuml` fenced blocks as implemented. The integration test checks both `flowchart` and `classDiagram` through real SVG→PPTX conversion. A separate test-only `ironlib/pptx_xml.py` (`set_slide_name` / `set_run_style`) updates `p:cSld/@name` in a **new** PPTX package, checks package-member preservation and reopens it with python-pptx. This demonstrates limited Open XML metadata editing, **not** editable SVG internals or general-purpose style mutation. Expand only after CI and visual evidence confirm behavior.
+The SVG preprocessing lane also accepts **Mermaid `classDiagram`** as a narrow UML-class-diagram case: the same fenced `mermaid` source goes to Mermaid CLI, SVG, Marp and PPTX. This is not PlantUML syntax support; do not treat `plantuml` fenced blocks as implemented. The integration test checks both `flowchart` and `classDiagram` through real SVG→PPTX conversion. `ironlib/pptx_xml.py` (`set_slide_name`) updates `p:cSld/@name` in a **new** PPTX package, checks package-member preservation and reopens it with python-pptx. This demonstrates limited Open XML metadata editing, **not** editable SVG internals or general-purpose style mutation. Expand only after CI and visual evidence confirm behavior.
 
 
 ## Visual preview verification (without LibreOffice)
@@ -348,10 +347,10 @@ workflow or independent compression implementation is needed.
 
 ## Multi-slide Open XML experiment
 
-All native edit entry points (`set_slide_name`, `set_run_style`, `edit_shape`,
-`edit_shape_fills`) resolve the 1-based **display order** through the existing
+Native edits (`replace`, `set_slide_name`, `edit_shape`, and `edit_shape_fills`)
+resolve the 1-based **display order** through the existing
 validated relationship mapping, not the numeric suffix of a stored ZIP part.
-They use the common native XML parser/serializer and one shape-property updater;
+They use the common native XML parser/serializer and archive publisher;
 namespace declarations, comments and processing instructions survive. For a
 no-op shape fill batch, no XML part is changed and the receipt lists no changes.
 

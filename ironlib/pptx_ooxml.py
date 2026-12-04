@@ -1,7 +1,4 @@
 """Tolerant PPTX package helpers. Surgical edits copy every untouched member."""
-import os
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -66,19 +63,9 @@ def require_package(path):
         return len(validated_slide_members(package))
 
 
-@contextmanager
-def stage_new_pptx(destination):
-    """Publish the staged file only after the caller finishes writing it."""
-    destination = Path(destination)
-    with tempfile.TemporaryDirectory(prefix='.pptx-edit-', dir=destination.parent) as staging:
-        staged = Path(staging) / 'complete.pptx'
-        yield staged
-        os.link(staged, destination)
-
-
 def publish_pptx_edit(original, destination, replacements):
     """Write and validate an edited package before publishing it exclusively."""
-    with stage_new_pptx(destination) as staged:
+    with xml_structure.stage_new_package(destination) as staged:
         xml_structure.write_replaced_members(original, staged, replacements)
         require_package(staged)
 

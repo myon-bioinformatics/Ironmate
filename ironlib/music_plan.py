@@ -54,7 +54,7 @@ def studio_audio_plan(text: str, bpm: int = 120, note_unit: int = 8) -> list[dic
 def song_arrangement(parts_text: str, order_text: str) -> list[dict[str, Any]]:
     """🎵 A song's parts in playing order. ``parts_text`` names each part's chords, one part a line (``Aメロ = I V vi IV``);
     ``order_text`` lists part names (``Aメロ サビ サビ``). At most 32 chords in all. Returns ``[{"name", "chords"}]``; the messages
-    are the ones the composer shows. JS: ``arrangeSong`` (studio-audio.js), the same rows."""
+    are the ones the composer shows. JS: ``arrangeSong`` (``ironlib/music_plan.mjs``), the same rows."""
     parts: dict[str, list[str]] = {}
     for line in (line for line in parts_text.split("\n") if line.strip()):
         match = re.fullmatch(r"\s*([^\s=]+)\s*=\s*([^=]+)", line)
@@ -78,7 +78,7 @@ def song_audio_plan(parts: list[dict[str, Any]], key: str, bpm: int) -> dict[str
     """🎵 ``song_arrangement``'s parts arpeggiated in the major ``key`` (C D E F G A B) at ``bpm`` (30–300), one chord tone each
     eighth note from middle C: roman numerals (``I``–``VII`` major, ``i``–``vii`` minor, ``dim`` / ``°``, ``7``). Returns
     ``{"notes": [{"hz", "start", "duration"}], "starts": [...]}`` in seconds (``starts``: where each part begins, to light it
-    while it plays). JS: ``planSong`` (studio-audio.js), the same numbers."""
+    while it plays). JS: ``planSong`` (``ironlib/music_plan.mjs``), the same numbers."""
     tonic = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}.get(key) if isinstance(key, str) else None
     if tonic is None or type(bpm) is not int or not 30 <= bpm <= 300:
         raise ValueError("キーまたはBPMを確認してください。")

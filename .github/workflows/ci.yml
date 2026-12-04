@@ -43,22 +43,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   ci-scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      product: ${{ steps.scope.outputs.product }}
-      lint: ${{ steps.scope.outputs.lint }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - id: scope
-        run: python3 -S scripts/ci_workflow_scope.py
+    permissions:
+      contents: read
+    uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-change-detection.yml@main
+    with:
+      product_paths: >-
+        *.py ironlib/* vendor.lock.json vendor/* scripts/* research/*
+        docs/evidence/pr97-layout/source.pptx tests/* pytest.ini package.json
+        package-lock.json pyproject.toml uv.lock .github/workflows/ci.yml
+      suite_paths: >-
+        {"pptx-inspect":["ironlib/pptx_inspect.py","docs/evidence/pr97-layout/source.pptx"]}
 
   actionlint:
     needs: ci-scope
-    if: ${{ !cancelled() && needs.ci-scope.outputs.lint != 'false' }}
+    if: ${{ !cancelled() && needs.ci-scope.outputs.workflow_changed != 'false' }}
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
@@ -67,7 +65,7 @@ jobs:
 
   test:
     needs: ci-scope
-    if: ${{ !cancelled() && needs.ci-scope.outputs.product != 'false' }}
+    if: ${{ !cancelled() && needs.ci-scope.outputs.product_changed != 'false' }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -77,12 +75,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select affected Python suites
-        id: changes
-        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/classify-changes@main
-        with:
-          suite_paths: >-
-            {"pptx-inspect":["ironlib/pptx_inspect.py","docs/evidence/pr97-layout/source.pptx"]}
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         id: setup_uv
         with:
@@ -141,7 +133,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           SETUP_OUTCOMES: |
-            Select affected Python suites=${{ steps.changes.outcome }}
+            Shared change detection=${{ needs.ci-scope.result }}
             setup-uv=${{ steps.setup_uv.outcome }}
             setup-node=${{ steps.setup_node.outcome }}
             Install the locked Python environment=${{ steps.python_env.outcome }}
@@ -166,8 +158,8 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         env:
           FAILURE_EVIDENCE_DIR: build/controlled-failure
-          RUN_ALL: ${{ steps.changes.outputs.run_all }}
-          SELECTED_SUITES: ${{ steps.changes.outputs.selected_suites }}
+          RUN_ALL: ${{ needs.ci-scope.outputs.run_all }}
+          SELECTED_SUITES: ${{ needs.ci-scope.outputs.selected_suites }}
         run: python -S scripts/ci_checks.py run-default-pytest --junitxml build/test-results/pytest-3.15.xml
       - name: Preserve raw suite JUnit
         if: always()
@@ -207,7 +199,7 @@ jobs:
 
   marp-integration:
     needs: ci-scope
-    if: ${{ !cancelled() && needs.ci-scope.outputs.product != 'false' }}
+    if: ${{ !cancelled() && needs.ci-scope.outputs.product_changed != 'false' }}
     name: Marp real PPTX conversion
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -385,16 +377,16 @@ jobs:
 
   failure-identity:
     needs: [ci-scope, test, marp-integration, actionlint]
-    if: ${{ !cancelled() && (needs.ci-scope.outputs.product != 'false' || contains(needs.*.result, 'failure')) }}
+    if: ${{ !cancelled() && (needs.ci-scope.outputs.product_changed != 'false' || contains(needs.*.result, 'failure')) }}
     permissions:
       contents: read
       actions: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main
     with:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
-      log-only: ${{ needs.ci-scope.outputs.product == 'false' }}
-      expected-reports: ${{ needs.ci-scope.outputs.product == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
+      log-only: ${{ needs.ci-scope.outputs.product_changed == 'false' }}
+      expected-reports: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
       artifact-pattern: "junit-*"
-      transport-artifacts: ${{ needs.ci-scope.outputs.product == 'false' && '[]' || '["marp-openxml-observations/pptx-web-review/review-manifest.json","marp-openxml-observations/pptx-web-review/slide1-text-diff.json","marp-openxml-observations/pptx-web-review/slide1-shape-diff.json","marp-openxml-observations/pptx-web-review/presentation-order-diff.json","marp-openxml-observations/marp-openxml/manifest.json","marp-openxml-observations/marp-openxml-inspection.json","marp-openxml-observations/marp-mermaid-observation.json"]' }}
+      transport-artifacts: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["marp-openxml-observations/pptx-web-review/review-manifest.json","marp-openxml-observations/pptx-web-review/slide1-text-diff.json","marp-openxml-observations/pptx-web-review/slide1-shape-diff.json","marp-openxml-observations/pptx-web-review/presentation-order-diff.json","marp-openxml-observations/marp-openxml/manifest.json","marp-openxml-observations/marp-openxml-inspection.json","marp-openxml-observations/marp-mermaid-observation.json"]' }}
       output-artifact: "failure-identity"
       producer-failed: ${{ contains(needs.*.result, 'failure') }}

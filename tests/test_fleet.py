@@ -57,26 +57,24 @@ class RepositoryLayout(unittest.TestCase):
 
 
 class WorkflowConsolidation(unittest.TestCase):
-    def test_scope_keeps_original_paths_and_does_not_run_product_on_lint_only(self):
-        spec = importlib.util.spec_from_file_location(
-            "ci_workflow_scope", ROOT / "scripts/ci_workflow_scope.py",
-        )
-        scope = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(scope)
-        for path, expected in (
-            (".github/workflows/pages.yml", (False, True)),
-            (".github/workflows/actionlint.yml", (False, True)),
-            (".github/workflows/ci.yml", (True, True)),
-            ("docs/evidence/pr97-layout/source.pptx", (True, False)),
-            ("ironlib/pptx_layout.py", (True, False)),
-            ("docs/nested.py", (False, False)),
-            ("ironmate.py", (True, False)),
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(scope.classify([path]), expected)
-        self.assertEqual(scope.classify([".github/workflows/pages.yml", "ironmate.py"]), (True, True))
-        self.assertEqual(scope.changed_scope("push", {"forced": True}, None), (True, True))
-        self.assertEqual(scope.changed_scope("pull_request", {}, None), (True, True))
+    def test_scope_is_declared_once_in_shared_change_detection(self):
+        self.assertFalse((ROOT / "scripts/ci_workflow_scope.py").exists())
+        scope = fleet.workflow_job(ROOT, "ci-scope", "ci.yml")
+        self.assertIn("reusable-change-detection.yml@main", scope)
+        self.assertIn("product_paths:", scope)
+        self.assertIn("suite_paths:", scope)
+        for pattern in ("*.py", "ironlib/*", "vendor.lock.json", "vendor/*",
+                        "scripts/*", "research/*", "tests/*", "pytest.ini",
+                        "package.json", "package-lock.json", "pyproject.toml",
+                        "uv.lock", ".github/workflows/ci.yml",
+                        "docs/evidence/pr97-layout/source.pptx"):
+            with self.subTest(pattern=pattern):
+                self.assertIn(pattern, scope)
+        self.assertNotIn(".github/workflows/* ", scope)
+        job = fleet.workflow_job(ROOT, "test", "ci.yml")
+        self.assertNotIn("classify-changes@", job)
+        self.assertIn("needs.ci-scope.outputs.run_all", job)
+        self.assertIn("needs.ci-scope.outputs.selected_suites", job)
 
     def test_canonical_ci_preserves_product_and_lint_handoffs(self):
         self.assertFalse((ROOT / ".github/workflows/actionlint.yml").exists())
@@ -84,14 +82,14 @@ class WorkflowConsolidation(unittest.TestCase):
         self.assertEqual(ci.count('      - ".github/workflows/**"'), 2)
         for lane in ("test", "marp-integration"):
             job = fleet.workflow_job(ROOT, lane, "ci.yml")
-            self.assertIn("needs.ci-scope.outputs.product != 'false'", job)
+            self.assertIn("needs.ci-scope.outputs.product_changed != 'false'", job)
         lint = fleet.workflow_job(ROOT, "actionlint", "ci.yml")
-        self.assertIn("needs.ci-scope.outputs.lint != 'false'", lint)
+        self.assertIn("needs.ci-scope.outputs.workflow_changed != 'false'", lint)
         self.assertIn("reusable-actionlint.yml@main", lint)
         self.assertIn("enforce-rfp: true", lint)
         collector = fleet.workflow_job(ROOT, "failure-identity", "ci.yml")
         self.assertIn("[ci-scope, test, marp-integration, actionlint]", collector)
-        self.assertIn("log-only: ${{ needs.ci-scope.outputs.product == 'false' }}", collector)
+        self.assertIn("log-only: ${{ needs.ci-scope.outputs.product_changed == 'false' }}", collector)
         self.assertIn("junit-marp/marp.xml", collector)
 
 

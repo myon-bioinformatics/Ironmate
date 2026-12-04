@@ -2,44 +2,36 @@
 
 Produces a proposed lock (never modifies vendor.lock.json) and an explicit
 per-tool enrollment/skip/error report. Run in a disposable checkout with
-the pinned parent vendor_sync.py on PYTHONPATH.
+the resolved parent vendor_catalog.py and vendor_sync.py on PYTHONPATH.
 """
 import argparse, json
 from pathlib import Path
 
+import vendor_catalog
 import vendor_sync
 
 
 def audit(catalog_path, lock_path, output):
     catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
     locked = json.loads(Path(lock_path).read_text(encoding="utf-8"))
-    if catalog.get("schema") != "vendor-catalog/1" or locked.get("schema") != "vendor-lock/1":
-        raise ValueError("unexpected catalog or lock schema")
-    for tool in catalog["tools"]:
-        source = tool.get("source")
-        if not isinstance(source, str) or not source or source != source.strip():
-            raise ValueError("source required")
-    existing = {(x["repository"], x["source"]) for x in locked["files"]}
+    comparison = vendor_catalog.compare(catalog, locked, "myon-bioinformatics/Ironmate")
+    existing = {(x["repository"].casefold(), x["source"]) for x in locked["files"]}
     destinations = {x["destination"].casefold() for x in locked["files"]}
     proposed = list(locked["files"])
     rows = []
-    for tool in catalog["tools"]:
-        repository, commit = tool["repository"], tool["commit"]
-        source = tool["source"]
-        decision = tool.get("consumers", {}).get(
-            "myon-bioinformatics/Ironmate",
-            tool.get("default_enrollment", {"enrollment": "enrolled", "reason": "default_single_file_policy"}))
+    for tool in comparison["tools"]:
+        repository, source, commit = tool["repository"], tool["source"], tool["recommended_commit"]
         row = {"repository": repository, "source": source, "recommended_commit": commit,
-               "catalog_enrollment": decision["enrollment"], "reason": decision["reason"]}
-        if (repository, source) in existing:
+               "catalog_enrollment": tool["enrollment"], "reason": tool["reason"]}
+        if tool["locked"]:
             row["status"] = "already_locked"
             rows.append(row)
             continue
-        if repository == "myon-bioinformatics/Ironmate":
+        if repository.casefold() == "myon-bioinformatics/ironmate":
             row["status"] = "skipped_self_vendor"
             rows.append(row)
             continue
-        if decision["enrollment"] == "skipped":
+        if tool["enrollment"] == "skipped":
             row["status"] = "skipped_policy"
             rows.append(row)
             continue
@@ -47,7 +39,7 @@ def audit(catalog_path, lock_path, output):
         candidates = []
         try:
             for item in (source, "LICENSE"):
-                if (repository, item) in existing:
+                if (repository.casefold(), item) in existing:
                     continue
                 verified = vendor_sync.inspect_source(repository, commit, item)
                 destination = "vendor/" + (source.split("/")[-1] if item != "LICENSE"
@@ -58,6 +50,7 @@ def audit(catalog_path, lock_path, output):
             for item in candidates:
                 destinations.add(item["destination"].casefold())
                 proposed.append(item)
+                existing.add((item["repository"].casefold(), item["source"]))
             row["status"] = "verified_candidate"
             row["files"] = [x["destination"] for x in candidates]
         except (OSError, ValueError, KeyError) as exc:
@@ -77,7 +70,7 @@ def audit(catalog_path, lock_path, output):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--catalog", default="vendor-catalog.json")
+    parser.add_argument("--catalog", required=True)
     parser.add_argument("--lock", default="vendor.lock.json")
     parser.add_argument("--output", default="build/vendor-enrollment-audit")
     args = parser.parse_args(argv)

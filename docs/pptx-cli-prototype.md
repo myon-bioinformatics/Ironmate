@@ -369,7 +369,7 @@ The web-review PPTX fixture generator now lives alongside its regression test in
 
 ## Parent vendor catalog inventory (pending enrollment)
 
-Ironmate now tracks a copy of the parent's 30-entry `vendor-catalog/1` recommendations in `vendor-catalog.json`, including upstream tools marked `default_enrollment: skipped`. This is **discovery inventory only**, not a materialized vendor lock. `vendor.lock.json` remains the authority for checked-in bytes and is deliberately unchanged until each source path, license, full commit, Git blob and SHA-256 have been verified and enrolled using the canonical `vendor_sync.py enroll` workflow. Do not import or execute skipped catalog tools merely because they appear in the inventory. Since the catalog enrollment, all 53 selected source/LICENSE artifacts (including `vendor/cli_args.py`) are checked into `vendor.lock.json` and verified by the canonical tooling. The parent-owned `vendor-consumers.json` was updated separately and merged in parent PR #66.
+The existing vendor audit reads the canonical parent `vendor-catalog.json`, `vendor_catalog.py`, and registry from the same resolved parent commit. The former local snapshot is preserved at [its last revision](https://github.com/myon-bioinformatics/Ironmate/blob/61715f3065af9255aea5cdd5177a13c153d141af/vendor-catalog.json), not maintained as a second catalog. `vendor.lock.json` remains the authority for adopted bytes; recommendations do not automatically enroll tools. The audit uses the parent policy and verifies proposed source and license identities in a disposable root without modifying the adopted lock.
 
 
 ## Current package

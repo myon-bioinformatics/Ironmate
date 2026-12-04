@@ -3,7 +3,7 @@ name: Audit parent vendor catalog enrollment
 on:
   pull_request:
     paths:
-      - vendor-catalog.json
+      - tests/test_vendor_enrollment_audit.py
       - vendor.lock.json
       - scripts/vendor_enrollment_audit.py
       - scripts/parent_vendor_tools_resolve.py
@@ -48,6 +48,7 @@ jobs:
           sparse-checkout: |
             vendor_sync.py
             vendor_catalog.py
+            vendor-catalog.json
             vendor_consumers.py
             vendor-consumers.json
           sparse-checkout-cone-mode: false
@@ -58,7 +59,7 @@ jobs:
       - name: Audit all recommended source and license identities
         env:
           PYTHONPATH: .vendor-audit-tools
-        run: python -S scripts/vendor_enrollment_audit.py
+        run: python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json
       - name: Compare parent consumer topology against committed Ironmate lock
         run: python -S .vendor-audit-tools/vendor_consumers.py compare --consumer myon-bioinformatics/Ironmate --lock vendor.lock.json --registry .vendor-audit-tools/vendor-consumers.json
       - name: Verify proposed candidates in a separate root

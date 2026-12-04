@@ -30,8 +30,7 @@ Source: `myon-bioinformatics/Ironmate` main commit `39933dee3d442b55efd56a126423
 | `.github/workflows/` | 7 | — | actionlint, Python/Marp, vendor audit, preview, ExcelJS, Pages and CDN checks |
 
 `vendor.lock.json` currently pins **35 sources/license files from 14 owner repositories**.
-`vendor-catalog.json` has **31 suggested/recorded tools, of which 21 are marked skipped**.
-Those skipped catalog candidates are *not* installed Python dependencies.
+At this inventory revision, the local `vendor-catalog.json` had **31 suggested/recorded tools, of which 21 were marked skipped**. The current audit reads the parent-owned catalog at the resolved parent SHA; the former snapshot is not maintained. Skipped recommendations are *not* installed Python dependencies.
 Current `pyproject.toml` still declares `requires-python = ">=3.11"`;
 the program-wide intended floor is 3.12, requiring a separate package/lock/CI review.
 

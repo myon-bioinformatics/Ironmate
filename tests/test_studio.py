@@ -39,3 +39,11 @@ def test_only_the_office_slide_model_remains_here():
                                                 'pixelGridResize', 'pixelGridSvg', 'pixelGridHeader'))
     assert node("console.log(JSON.stringify([typeof C.validate, typeof C.textLayout]))") == [
         'function', 'function']
+
+
+def test_editor_workspace_history_is_owned_by_pswb():
+    # Portfolio's pinned PSWB editor uses deck state, not the retired scene history.
+    source = (ROOT / 'ironlib/studio_model.cjs').read_text(encoding='utf-8')
+    assert 'ironmate-studio-workspace/1' not in source
+    assert node("console.log(JSON.stringify([typeof C.History, typeof C.workspaceText, typeof C.workspaceHistory, typeof C.WORKSPACE_MAX_BYTES, typeof D.exportPptx]))") == [
+        'undefined', 'undefined', 'undefined', 'undefined', 'function']

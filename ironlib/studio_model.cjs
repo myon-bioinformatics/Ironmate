@@ -2,8 +2,6 @@
 const StudioCore = (function (root) {
   "use strict";
   const SCHEMA = "ironmate-image-studio/1";
-  const WORKSPACE_SCHEMA = "ironmate-studio-workspace/1";
-  const WORKSPACE_MAX_BYTES = 32 * 1024 * 1024;
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const escape = (x) =>
     String(x).replace(
@@ -447,71 +445,6 @@ const StudioCore = (function (root) {
     const size = outputSize(scene, scale);
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${scene.width} ${scene.height}"><rect width="${scene.width}" height="${scene.height}" fill="${scene.background}"/>${scene.layers.map((l) => layerSVG(l, imageSource)).join("")}</svg>`;
   }
-  class History {
-    constructor(scene) {
-      this.items = [validate(scene)];
-      this.index = 0;
-    }
-    get current() {
-      return clone(this.items[this.index]);
-    }
-    commit(scene) {
-      const next = validate(scene);
-      if (JSON.stringify(next) === JSON.stringify(this.items[this.index]))
-        return;
-      this.items = this.items.slice(0, this.index + 1);
-      this.items.push(next);
-      if (this.items.length > 40) this.items.shift();
-      this.index = this.items.length - 1;
-    }
-    undo(steps = 1) {
-      this.index = Math.max(0, this.index - steps);
-      return this.current;
-    }
-    redo(steps = 1) {
-      this.index = Math.min(this.items.length - 1, this.index + steps);
-      return this.current;
-    }
-  }
-  function workspaceShape(record) {
-    if (record?.schema !== WORKSPACE_SCHEMA ||
-        !Array.isArray(record.items) || record.items.length < 1 || record.items.length > 40 ||
-        !Number.isInteger(record.index) || record.index < 0 || record.index >= record.items.length)
-      fail("作業履歴の形式が不正です");
-  }
-  function workspaceSize(text) {
-    const bytes = new TextEncoder().encode(text).length;
-    if (bytes > WORKSPACE_MAX_BYTES) fail("作業履歴は32MiB以下にしてください。履歴を整理して再保存できます");
-    return bytes;
-  }
-  function workspaceText(history) {
-    const record = { schema: WORKSPACE_SCHEMA, items: history.items, index: history.index };
-    workspaceShape(record);
-    const parts = ['{"schema":' + JSON.stringify(WORKSPACE_SCHEMA) + ',"items":['];
-    const tail = '],"index":' + record.index + '}';
-    let bytes = workspaceSize(parts[0]) + workspaceSize(tail);
-    // Validate/serialize one state at a time and stop before assembling an oversize record.
-    for (let i = 0; i < record.items.length; i++) {
-      const part = (i ? ',' : '') + JSON.stringify(validate(record.items[i]));
-      bytes += workspaceSize(part);
-      if (bytes > WORKSPACE_MAX_BYTES) fail("作業履歴は32MiB以下にしてください。履歴を整理して再保存できます");
-      parts.push(part);
-    }
-    parts.push(tail);
-    return parts.join('');
-  }
-  function workspaceHistory(text) {
-    if (typeof text !== "string") fail("作業履歴の形式が不正です");
-    workspaceSize(text);
-    const record = JSON.parse(text);
-    workspaceShape(record);
-    const states = record.items.map(validate);
-    const next = new History(states[0]);
-    next.items = states;
-    next.index = record.index;
-    return next;
-  }
-  // 💾 ブラウザでファイルを保存（Blob・文字列・バイト列）。どのページもこの 1 つを使う
   // 🖼️ PNG / JPEG / WebP by their first bytes (what a file says it is does not decide)
   function imageType(bytes) {
     if ([137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)) return "image/png";
@@ -696,7 +629,6 @@ const StudioCore = (function (root) {
     scenePng,
     mosaicSource,
     SCHEMA,
-    WORKSPACE_MAX_BYTES,
     clone,
     escape,
     heatmapColor,
@@ -708,9 +640,6 @@ const StudioCore = (function (root) {
     textLayout,
     layerSVG,
     svg,
-    History,
-    workspaceText,
-    workspaceHistory,
     picture,
     imageType,
     imageText,

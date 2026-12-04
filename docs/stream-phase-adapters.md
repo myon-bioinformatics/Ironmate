@@ -1,6 +1,12 @@
 # Standard library stream adapters and verified ladders
 
-`python -S research/stream_phase_report.py --image input.pgm` runs the existing
+**Current ownership:** these research adapters have moved to
+[PythDRagoras](https://github.com/myon-bioinformatics/PythDRagoras/tree/7ca82d741e594dae79f1c9a3bc0bdf4e26d53865/pythlib).
+Run the examples below from that repository. Ironmate no longer provides a
+separate adapter or renderer. Measurements in this document describe the
+original historical implementation, not the new JSON projection.
+
+`python -S -m pythlib.stream_phase_report --image input.pgm` runs the existing
 CalibratedTernaryPatch / FiveWaySurveyEngine on binary P5 (maxval 255).
 For RAW use `--image input.raw --width 64 --height 64 --channels 1` (or 3).
 Dimensions must be positive multiples of eight; truncated or trailing pixels
@@ -9,7 +15,7 @@ The CLI reads the file once; the adapter borrows its pixel buffer via memoryview
 and yields descriptors. It is not an end-to-end zero-copy or constant-memory
 image pipeline. Pixel addressing still uses integer multiplication.
 
-`python -S research/stream_phase_report.py --csv seasons.csv --id-col team_season --columns rd bullpen_era`
+`python -S -m pythlib.stream_phase_report --csv seasons.csv --id-col team_season --columns rd bullpen_era`
 streams JSON records with separate pos/neg masks plus interleaved spin_board.
 CSV requires a seekable, unchanged source: first pass calibrates min/max, second
 pass emits records. Hundredths are parsed exactly; missing, malformed or more
@@ -18,8 +24,10 @@ neutral. Thresholds are range quarters, not statistical quartiles. All seasons
 in the file calibrate together: use a training-only fit for predictive studies.
 No bundled illustrative NPB values are described as measured league data.
 
-Add `--ladder-spec classes.json` to emit verified Mermaid and ASCII paths for
-CSV records. Example spec (integer masks refer to interleaved features):
+Add `--ladder-spec classes.json` to emit verified paths as JSON Lines. A found
+path includes `diagram` data for ascii_artist's `make_figure("diagram", **record["diagram"])`.
+The old private Mermaid and ASCII renderer is retired. Example spec (integer masks
+refer to interleaved features):
 
 ```json
 {"target":"high_rd","classes":[{"name":"high_rd","must_and":1},{"name":"other"}]}
@@ -62,14 +70,16 @@ Regression tests separately count one spec read/parse and check callback/mapping
 identity across rows, complete-row output, NULL/empty candidate truth values and
 ladder rejection, and malformed JSON for empty and populated CSVs.
 
-Redirect stdout to a Markdown report or append it to "$GITHUB_STEP_SUMMARY".
-Mermaid rendering depends on the viewer; fenced ASCII is always included as a
-fallback. No GitHub workflow, permissions or existing production pipeline is
-changed. Aoi can consume the CSV API without NumPy/Pandas, but no Aoi data or
+Current stdout is JSON Lines, not Markdown. Render a found path's diagram
+through the caller's pinned ascii_artist, for example with figure_markdown.
+The benchmark above retains its original JSON-plus-Markdown measurement;
+the new projection has not been benchmarked here. No new workflow or
+production rendering dependency is required. Aoi can consume the CSV API without NumPy/Pandas, but no Aoi data or
 pipeline modification is included. Layer 1–9 completion, reported classification
 percentages, timing claims and arbitrary rotation invariance remain unverified.
 
-Verification: `python -m pytest -q tests/test_research.py tests/test_five_way_survey.py`.
+Historical verification used Ironmate's former research test files. Current
+PythDRagoras regression: `python -m pytest -q tests/test_ironmate_research_transfer.py`.
 
 ## Observability and active sensing extension
 

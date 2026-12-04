@@ -134,5 +134,3 @@ Preserved in the ZIP when an edit copies untouched members, but not represented 
 - Excel / xlsx — same JSON ↔ OOXML approach later, not in this change
 - `behind` and `inFront` after normalization (they are input-only)
 - a separate `back` / `items` / `front` layering scheme (rejected; z-order stays the `objects` array)
-
-The compatibility shim can still write a legacy `p:cxnSp` with `a:stCxn` so older layout tests can reject connected shapes. That element is outside the spec.

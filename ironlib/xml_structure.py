@@ -708,11 +708,11 @@ def copy_with_replacements(source, destination, replacements):
 
 
 def new_package_destination(source, destination):
-    """Check that an edit targets a new file distinct from the input."""
+    """Check a new destination; source=None is a newly created package."""
     if destination is None:
         raise ValueError("destination must be a new file distinct from source")
     target = Path(destination)
-    if os.path.lexists(target) or Path(source).resolve() == target.resolve():
+    if os.path.lexists(target) or (source is not None and Path(source).resolve() == target.resolve()):
         raise ValueError("destination must be a new file distinct from source")
     return target
 
@@ -721,8 +721,6 @@ def new_package_destination(source, destination):
 def stage_new_package(destination):
     """Publish a completed new OOXML package exclusively."""
     destination = Path(destination)
-    if os.path.lexists(destination):
-        raise ValueError("destination must be a new file")
     with tempfile.TemporaryDirectory(prefix=".ooxml-edit-", dir=destination.parent) as staging:
         staged = Path(staging) / ("complete" + destination.suffix)
         yield staged

@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from ironlib.xlsx_render import write_workbook
-from ironlib.xml_structure import stage_new_package
+from ironlib.xml_structure import new_package_destination, stage_new_package
 from ironlib.xlsx_spec import sheet_from_csv, workbook_from_sheets, workbook_from_spec
 
 
@@ -32,6 +32,7 @@ def write_csv_workbook(path, spec):
     path = Path(path)
     if path.suffix.lower() != '.xlsx':
         raise ValueError('output must be a .xlsx file')
+    path = new_package_destination(None, path)
     with stage_new_package(path) as staged:
         staged.write_bytes(write_workbook(spec))
     return path

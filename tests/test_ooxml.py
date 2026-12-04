@@ -2684,3 +2684,30 @@ def test_office_shared_relationship_resolution_for_display_order_and_absolute_ta
                     new.writestr(entry, ET.tostring(rels) if entry.filename == part else old.read(entry))
             with ZipFile(BytesIO(buffer.getvalue())) as invalid, pytest.raises(ValueError):
                 reader(invalid)
+
+
+def test_office_order_readers_share_exact_part_and_duplicate_member_guard(tmp_path):
+    from ironlib.pptx_ooxml import ordered_slide_members
+    from ironlib.xlsx_ooxml import _sheet_parts
+    from ironlib.xml_structure import read_ooxml_part
+
+    pptx = tmp_path / "order.pptx"
+    make_deck(pptx)
+    workbook = write_package({"sheets": [{"name": "A", "rows": [[{"v": "a"}]]}]})
+    for payload, part, reader in (
+        (pptx.read_bytes(), "ppt/presentation.xml", ordered_slide_members),
+        (workbook, "xl/workbook.xml", _sheet_parts),
+    ):
+        with ZipFile(BytesIO(payload)) as original:
+            assert read_ooxml_part(original, part) == original.read(part)
+            assert reader(original)
+            assert original.fp is not None  # the common reader never closes the caller's ZIP
+            duplicated = BytesIO()
+            with ZipFile(duplicated, "w") as output:
+                for entry in original.infolist():
+                    output.writestr(entry, original.read(entry))
+                with pytest.warns(UserWarning, match="Duplicate name"):
+                    output.writestr(part, original.read(part))
+        with ZipFile(BytesIO(duplicated.getvalue())) as malformed:
+            with pytest.raises(ValueError, match="missing or duplicate OOXML package parts"):
+                reader(malformed)

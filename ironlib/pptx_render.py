@@ -8,7 +8,8 @@ import json, shutil, subprocess, tempfile
 from pathlib import Path; from zipfile import ZipFile
 
 from ironlib.pptx_mapping import EMU_PER_INCH, canonical_spec, public_slide, read_slide_xml, write_slide_xml
-from ironlib.pptx_ooxml import copy_with_replacements, ordered_slide_members, reorder_sld_id_lst, set_sld_sz
+from ironlib.pptx_ooxml import ordered_slide_members, reorder_sld_id_lst, set_sld_sz
+from ironlib.xml_structure import copy_with_replacements
 
 ROOT = Path(__file__).resolve().parent.parent
 

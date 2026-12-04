@@ -12,9 +12,163 @@ python -S ironmate.py replace --help
 python -S ironmate.py pipeline --help
 python -S ironmate.py layout --help
 python -S ironmate.py xlsx --help
+python -S ironmate.py xml --help
 ```
 
 Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.
+
+### Generic XML and OOXML structure interchange
+
+```sh
+# Inspect the package with the already-enrolled independent probe.
+python -S vendor/xprobe.py --openxml slides.pptx
+# Extract the exact XML part; use the canonical xprobe checkout for XML inventory.
+python -S ironmate.py xml extract slides.pptx --part ppt/presentation.xml -o presentation.xml
+python -S ../xprobe/xprobe.py --xml-inventory presentation.xml
+python -S ironmate.py xml to-json input.xml -o tree.json
+python -S ironmate.py xml from-json tree.json -o restored.xml
+python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
+```
+
+The stdlib-only `ironlib.xml_structure` module uses an explicit ordered JSON node tree
+(`ironmate-xml-structure/1`), with qualified names, namespace declarations, attributes,
+mixed text, CDATA, comments and processing instructions. Reparse and structural comparison
+are required before serialization succeeds. The limits are UTF-8 XML 1.0, 1 MiB XML,
+64 element levels, 20,000 nodes, and no DTD/entity declarations. Namespace prefixes
+and QName-valued attribute strings remain available. The original XML declaration,
+lexical whitespace outside the root, quote choices, entity spelling and empty-element
+syntax are not byte-preserved. Use TalkCompress for exact byte transport.
+
+Following markdown.py's separation of native parsing and projection,
+`parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
+and `xml_to_structure` is only an optional projection. XML is never routed through HTML
+sanitization or Markdown. Read-only XML inventory is owned by xprobe
+(`--xml-inventory`, introduced in [xprobe #109](https://github.com/myon-bioinformatics/xprobe/pull/109);
+use a checkout containing that change). Existing xprobe.inspect_openxml owns package-level
+inspection and dangling-relationship diagnostics. Ironmate does not duplicate these probes;
+validation needed for safe extraction, transformation and writing remains local.
+
+An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
+the exact original bytes of one named XML/relationship part without extracting paths.
+Use the native XML functions directly or optionally project to the structured tree.
+The existing `write_replaced_members` and `copy_with_replacements` are consolidated
+in this module; PPTX and XLSX use the same package update implementation, with the
+original member order, metadata and untouched member contents maintained. New
+path destinations are exclusive; missing or duplicate members fail before writing.
+The low-level writer does not certify package conformance or publish atomically:
+Office-specific validation/construction remains in the PPTX and XLSX owners.
+There is no arbitrary XML-to-PPTX/XLSX semantic conversion or promise that modifying
+an arbitrary part preserves a valid Office package. RDF/XML graph interpretation remains
+with ONTO/RDFLib; this XML tool neither extracts triples nor evaluates OWL/SHACL.
+
+### Native XML edits before JSON conversion
+
+Use the same TOML rules convention as the PPTX replacement tool. Select one element
+by an ordered root-to-child path: names use Clark notation (`{namespace-uri}local`)
+or unqualified names; a step may also have `attributes` and a zero-based `index`
+among matching siblings. Without an index every step must match exactly one element.
+
+```toml
+[[rules]]
+operation = "set-text"
+path = ["root", {name = "{urn:example}item", attributes = {id = "a"}}]
+expected = "before"
+value = "after"
+```
+
+```sh
+python -S ironmate.py xml edit input.xml --rules edits.toml -o updated.xml
+# Edit a named existing XML part and publish a new package.
+python -S ironmate.py xml edit input.xlsx --part xl/worksheets/sheet1.xml --rules edits.toml --package-output -o updated.xlsx
+python -S vendor/xprobe.py --openxml updated.xlsx
+```
+
+Available operations: `set-text` (leaf text/CDATA only), `set-attribute`,
+`remove-attribute` (existing QName prefixes), `insert` (one standalone XML
+element at a zero-based element position), `replace`, `remove`, and
+`reorder` (permutation of the immediate element children, not mixed text).
+Attribute/text edits accept an optional exact `expected` old value.
+Fragments must retain their namespace meaning in the destination.
+Rules execute sequentially (1–64); failure publishes no result.
+The native DOM serializer preserves the structural content including namespace
+bindings, comments, PI, and mixed text without a JSON projection.
+No-op edits preserve the original XML bytes. The whole edited XML part may
+be reserialized; only untouched ZIP parts are guaranteed byte-identical.
+
+`edit_ooxml_part(source, destination, member, rules, validate=...)` reuses
+the common ZIP writer and staged exclusive publication. The callback may
+reject a staged package before publication (e.g. xprobe or the Office-specific
+reader). Generic edits refuse content-type and relationship control parts;
+the caller is still responsible for Office semantic constraints, reference IDs,
+digital signatures, and independent validation. The generic editor does not
+invent an OOXML semantic validator. Limits: 2,000 archive members, 64 MB
+uncompressed package, and the existing XML limits.
+
+### Native subtree transfer and structural changes
+
+Use `move` and `copy` rules with `path`, `destination` (another exact selector),
+and `index` (zero-based element position **after removal** for a move). `import`
+copies a selected subtree from a separately named XML input, not from a path
+embedded in a rule:
+
+```toml
+[[rules]]
+operation = "import"
+path = ["root"]
+source = "extra"
+source_path = ["document", "item"]
+index = 0
+```
+
+```sh
+python -S ironmate.py xml edit input.xml --rules edits.toml --import-source extra=extra.xml -o combined.xml
+python -S ironmate.py xml diff input.xml --against combined.xml
+python -S ironmate.py xml diff before.xlsx --part xl/worksheets/sheet1.xml --against after.xlsx
+```
+
+Transfers preserve the source's namespace bindings, including explicit empty
+default namespaces, when the destination differs. Reject moving/copying into
+the source's own subtree, mixed-content parent reordering by transfer, and
+differing inherited xml:lang/space/base contexts. Source documents remain
+unchanged; at most eight named XML inputs are accepted. Do not infer schema
+meaning, QName-valued string semantics beyond existing bindings, uniqueness of
+domain IDs, external base URIs or Office package relationship remapping.
+An XML import is not an arbitrary multi-package OOXML merge.
+
+`diff_xml` compares native ordered signatures; lexical-only changes (attribute
+order, quote spelling, empty-element syntax) are distinguished from structural
+changes. Report paths use zero-based positions among all children, with adjacent
+text coalesced, not selectors for an executable patch. Exact reorder is reported
+when the child signatures form the same multiset; a permutation is emitted only
+for unique signatures. Other unmatched ranges are reported without guessing
+moves/identities. Values are summarized by SHA-256, not printed; the API caps
+the number of changes (default 256) and reports truncation. This is an
+edit-oriented comparison, not xprobe validation, RDF inference, or a reversible
+byte delta. TalkCompress remains the owner of exact byte transport.
+
+### Same-slide native shape duplication
+
+`ironmate.py replace` accepts a native `duplicate_shapes` rule for the
+existing simple shape/connector subset. IDs are selected explicitly:
+
+```toml
+[[rules]]
+operation = "duplicate_shapes"
+slide = 1
+shape_ids = [2, 3, 4]
+```
+
+Use the existing `--dry-run` to obtain the deterministic source/new-ID map;
+then use `--output` for exclusive publication. Clones follow the original
+z-order and receive fresh slide-local IDs/names. Connector endpoints must
+both belong to the selected set when attached; endpoint indices are kept.
+The originals, nonselected parts and existing relationship files stay
+unchanged. Duplicating groups, placeholders, extension identities,
+relationship-bearing content, images and animations is not implemented.
+Cross-slide or cross-package copies require a separate relationship-aware
+operation; generic XML import must not be used as an ID-remapping substitute.
+Presentation size and slide-order edits now use the same native XML editor
+and retain namespace declarations, comments, PIs and slide/relationship IDs.
 
 ## Reproducibility and tests
 

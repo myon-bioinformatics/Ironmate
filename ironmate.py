@@ -13,6 +13,7 @@ SUBCOMMANDS = {
     "pipeline": ("ironlib.pptx_pipeline", "Convert Markdown to PPTX via Marp and inspect Open XML"),
     "replace": ("ironlib.pptx_replace", "Replace text, styles, or native shape attributes in PPTX"),
     "xlsx": ("ironlib.xlsx_csv", "Convert CSV files or JSON specs into an xlsx workbook"),
+    "xml": ("ironlib.xml_structure", "Extract, edit, compare and convert native XML/OOXML structures"),
     "tests": ("ironlib.ironmate_tests", "Show how to run Ironmate tests"),
 }
 

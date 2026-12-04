@@ -1,8 +1,7 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
 import io, json, os, sys, tomllib
 from pathlib import Path
-from xml.dom import Node, minidom
-from xml.parsers.expat import ExpatError
+from xml.dom import Node
 from zipfile import ZipFile
 
 if __package__ in (None, ""):
@@ -10,7 +9,7 @@ if __package__ in (None, ""):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from ironlib.pptx_ooxml import stage_new_pptx, write_replaced_members
+from ironlib.xml_structure import parse_xml_document, serialize_xml_document, stage_new_package, write_replaced_members
 from ironlib.pptx import Presentation
 from ironlib.pptx.dml.color import RGBColor
 from ironlib.pptx.util import Pt
@@ -27,7 +26,7 @@ def _rgb(value):
 
 # Apply narrowly scoped native edits directly to existing OOXML. The compatibility
 # Presentation writer does not preserve all connector and extension properties.
-_NATIVE_OPS = {"text_frame_top", "shape_top", "arrow_color", "arrowhead_type"}
+_NATIVE_OPS = {"text_frame_top", "shape_top", "arrow_color", "arrowhead_type", "duplicate_shapes"}
 _ARROW_TYPES = {"triangle", "stealth", "diamond", "oval", "arrow"}
 _DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _PRESENTATION = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -102,7 +101,7 @@ def _native_attribute(tree, rule):
 
 
 def _native_rules(source_bytes, rules):
-    from ironlib.pptx_ooxml import ordered_slide_members
+    from ironlib.pptx_ooxml import duplicate_native_shapes, ordered_slide_members
     changes, documents, touched = [], {}, set()
     with ZipFile(io.BytesIO(source_bytes)) as package:
         if len(package.namelist()) != len(set(package.namelist())):
@@ -110,12 +109,16 @@ def _native_rules(source_bytes, rules):
         members = ordered_slide_members(package)
         for index, rule in enumerate(rules):
             operation = rule.get("operation")
-            required = {"operation", "slide", "shape_name"} | {
-                "shape_top": {"reference_shape"}, "arrow_color": {"color"},
-                "arrowhead_type": {"end", "type"},
-            }.get(operation, set())
-            if not required <= rule.keys() <= required | {"expected"}:
-                raise ValueError(f"{operation} requires {', '.join(sorted(required))}; only expected is optional")
+            if operation == "duplicate_shapes":
+                if set(rule) != {"operation", "slide", "shape_ids"}:
+                    raise ValueError("duplicate_shapes requires slide and shape_ids")
+            else:
+                required = {"operation", "slide", "shape_name"} | {
+                    "shape_top": {"reference_shape"}, "arrow_color": {"color"},
+                    "arrowhead_type": {"end", "type"},
+                }.get(operation, set())
+                if not required <= rule.keys() <= required | {"expected"}:
+                    raise ValueError(f"{operation} requires {', '.join(sorted(required))}; only expected is optional")
             if "expected" in rule and not isinstance(rule["expected"], str):
                 raise ValueError("expected must be the XML attribute's old value as a string")
             number = rule["slide"]
@@ -124,12 +127,18 @@ def _native_rules(source_bytes, rules):
             member = members[number - 1]
             if member not in documents:
                 try:
-                    document = minidom.parseString(package.read(member))
-                except ExpatError as exc:
+                    document = parse_xml_document(package.read(member))
+                except ValueError as exc:
                     raise ValueError("invalid native slide XML") from exc
-                if document.doctype is not None:
-                    raise ValueError("DOCTYPE is unsupported")
                 documents[member] = document
+            if operation == "duplicate_shapes":
+                copied = duplicate_native_shapes(documents[member], rule["shape_ids"])
+                # Bound and reparse each duplication before later rules observe it.
+                serialize_xml_document(documents[member])
+                touched.add(member)
+                changes.extend({"rule": index, "slide": number, "operation": operation,
+                                "count": 1, **receipt} for receipt in copied)
+                continue
             root = documents[member].documentElement
             tree = _child(_child(root, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
             element, attribute, target = _native_attribute(tree, rule)
@@ -141,7 +150,7 @@ def _native_rules(source_bytes, rules):
                 touched.add(member)
                 changes.append({"rule": index, "slide": number, "shape_name": rule["shape_name"],
                                 "operation": operation, "count": 1})
-    return changes, {member: documents[member].toxml(encoding="utf-8") for member in touched}
+    return changes, {member: serialize_xml_document(documents[member]) for member in touched}
 
 
 def _save_native(source_bytes, destination, replacements):
@@ -155,7 +164,7 @@ def _save_native(source_bytes, destination, replacements):
 def _publish(destination, save):
     if destination is None:
         raise ValueError("destination is required unless dry-run")
-    with stage_new_pptx(destination) as staged:
+    with stage_new_package(destination) as staged:
         with staged.open("xb") as output:
             save(output)
 

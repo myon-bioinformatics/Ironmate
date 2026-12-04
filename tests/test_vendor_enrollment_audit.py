@@ -120,3 +120,23 @@ def test_workflow_compare_matches_live_parent_registry(tmp_path):
     result = subprocess.run(command, capture_output=True, text=True, env=env)
     assert result.returncode != 0
     assert json.loads(result.stdout)['matches'] is False
+
+
+def test_retired_archived_vendor_sources_are_absent():
+    """Retired copies have no Office runtime responsibility or enrollment."""
+    retired = {
+        "myon-bioinformatics/convert_img_fmt_to_webp-CUI-",
+        "myon-bioinformatics/convert_img_fmt_to_webp-GUI-",
+        "myon-bioinformatics/HelpYouBuildServer",
+        "myon-bioinformatics/oci-cost-analysis",
+    }
+    lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
+    assert retired.isdisjoint(entry["repository"] for entry in lock["files"])
+    assert not (ROOT / "vendor/convert_img_fmt_to_webp(CUI).py").exists()
+    assert not (ROOT / "vendor/convert_img_fmt_to_webp-CUI--LICENSE").exists()
+    assert not (ROOT / "vendor/convert_img_fmt_to_webp(GUI).py").exists()
+    assert not (ROOT / "vendor/convert_img_fmt_to_webp-GUI--LICENSE").exists()
+    assert not (ROOT / "vendor/main.py").exists()
+    assert not (ROOT / "vendor/HelpYouBuildServer-LICENSE").exists()
+    assert not (ROOT / "vendor/oci-cost-analysis.py").exists()
+    assert not (ROOT / "vendor/oci-cost-analysis-LICENSE").exists()

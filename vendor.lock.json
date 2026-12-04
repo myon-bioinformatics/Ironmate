@@ -110,42 +110,6 @@
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },
     {
-      "repository": "myon-bioinformatics/convert_img_fmt_to_webp-CUI-",
-      "source": "convert_img_fmt_to_webp(CUI).py",
-      "destination": "vendor/convert_img_fmt_to_webp(CUI).py",
-      "ref": "main",
-      "commit": "77ddf0e6b9d3d5c75f64abdb1ba8c7eadb847e9b",
-      "blob_sha": "82c7aea76ef1994768e32876514d2f5e6419bf46",
-      "sha256": "7180b32f1e2a3f69e6904a69c07c9dbe59c9140416c3425582b39bc27f94f339"
-    },
-    {
-      "repository": "myon-bioinformatics/convert_img_fmt_to_webp-CUI-",
-      "source": "LICENSE",
-      "destination": "vendor/convert_img_fmt_to_webp-CUI--LICENSE",
-      "ref": "main",
-      "commit": "77ddf0e6b9d3d5c75f64abdb1ba8c7eadb847e9b",
-      "blob_sha": "9b695d440290243b7f4c54315fb31a3bbb68c9bc",
-      "sha256": "f2b89522e729959c3f9b746b3b2a936721a9c99f2596147dfe6ac0d39d6efab7"
-    },
-    {
-      "repository": "myon-bioinformatics/convert_img_fmt_to_webp-GUI-",
-      "source": "convert_img_fmt_to_webp(GUI).py",
-      "destination": "vendor/convert_img_fmt_to_webp(GUI).py",
-      "ref": "main",
-      "commit": "b0aa51636b320dec7b572c0432c4bbee9590c58a",
-      "blob_sha": "c56e17ba9a91726e96cad6e93df7d362276952aa",
-      "sha256": "b0b1d1e14f5e8012bf62ce2eaa7281aef9c7dd8ea76a70a133784544b13738c0"
-    },
-    {
-      "repository": "myon-bioinformatics/convert_img_fmt_to_webp-GUI-",
-      "source": "LICENSE",
-      "destination": "vendor/convert_img_fmt_to_webp-GUI--LICENSE",
-      "ref": "main",
-      "commit": "b0aa51636b320dec7b572c0432c4bbee9590c58a",
-      "blob_sha": "9b695d440290243b7f4c54315fb31a3bbb68c9bc",
-      "sha256": "f2b89522e729959c3f9b746b3b2a936721a9c99f2596147dfe6ac0d39d6efab7"
-    },
-    {
       "repository": "myon-bioinformatics/myon-bioinformatics",
       "source": "browser_evidence.py",
       "destination": "vendor/browser_evidence.py",
@@ -189,42 +153,6 @@
       "commit": "aaa3fdd746d0c8648b54896c9ec7cc8248bb4147",
       "blob_sha": "a9f7b63a3c1f4807df0c74e113d88f49f34b314e",
       "sha256": "d9245b5eefc63345a9ac9574a2214718adc8f2ec8239ed17302e592cac1c11bb"
-    },
-    {
-      "repository": "myon-bioinformatics/HelpYouBuildServer",
-      "source": "main.py",
-      "destination": "vendor/main.py",
-      "ref": "main",
-      "commit": "791c55d12f8fb3b50cdfc47f77d47af63b54acf3",
-      "blob_sha": "6e5ff21b501b5804fd77c72b92a5bcbf5bbdeed4",
-      "sha256": "16ff9bd20023ef75cbda8404250300d7c5692f0570767a67e2d8eb09599c9aa7"
-    },
-    {
-      "repository": "myon-bioinformatics/HelpYouBuildServer",
-      "source": "LICENSE",
-      "destination": "vendor/HelpYouBuildServer-LICENSE",
-      "ref": "main",
-      "commit": "791c55d12f8fb3b50cdfc47f77d47af63b54acf3",
-      "blob_sha": "849940344f56de4a633f0a38cb9d9ed2e9ed6e3d",
-      "sha256": "64f7b82ea2dafd223e8c62a84b0c4b8461acb3611680c041f7394183d93ec731"
-    },
-    {
-      "repository": "myon-bioinformatics/oci-cost-analysis",
-      "source": "oci-cost-analysis.py",
-      "destination": "vendor/oci-cost-analysis.py",
-      "ref": "main",
-      "commit": "1d14466b86abc80e7c7ddf318ffc97cfa004337c",
-      "blob_sha": "57a4d8a02f7bf0bdb8fc20a5102659d82ac914c5",
-      "sha256": "d294d13206375e3169b16906d0e48261354f6c1dd6c327d86228c1d4e146ab8a"
-    },
-    {
-      "repository": "myon-bioinformatics/oci-cost-analysis",
-      "source": "LICENSE",
-      "destination": "vendor/oci-cost-analysis-LICENSE",
-      "ref": "main",
-      "commit": "1d14466b86abc80e7c7ddf318ffc97cfa004337c",
-      "blob_sha": "4bbe6322176d602c5318351abaf131c64b8f5957",
-      "sha256": "0d84822e8471db747bd63b9dd5377980f9169b44427c773da6cac3691f53aa99"
     },
     {
       "repository": "myon-bioinformatics/yourself",

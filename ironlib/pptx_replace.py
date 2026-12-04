@@ -1,6 +1,7 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
 import io, json, tomllib
 from contextlib import ExitStack
+from hashlib import sha256
 from pathlib import Path
 from xml.dom import Node
 from zipfile import ZipFile
@@ -164,6 +165,7 @@ def _apply_run_rule(document, operation, value, index, number):
 def _native_rules(source_bytes, rules):
     from ironlib.pptx_ooxml import duplicate_native_shapes, ordered_slide_members
     changes, documents, touched = [], {}, set()
+    source_identity = sha256(source_bytes).hexdigest()
     with ZipFile(io.BytesIO(source_bytes)) as package, ExitStack() as stack:
         members = ordered_slide_members(package)
 
@@ -213,6 +215,7 @@ def _native_rules(source_bytes, rules):
                 serialize_xml_document(document)
                 touched.add(member)
                 changes.extend({"rule": index, "slide": number, "operation": operation,
+                                "source_document_sha256": source_identity, "member": member,
                                 "count": 1, **receipt} for receipt in copied)
                 continue
             tree = child_element(child_element(document.documentElement, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")

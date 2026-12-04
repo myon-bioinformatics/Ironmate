@@ -283,3 +283,75 @@ def test_native_presentation_size_and_order_keep_namespace_bindings():
         assert first(root, P, "extLst").firstChild.target == "review"
     with pytest.raises(ValueError):
         reorder_sld_id_lst(raw, [1, 1])
+
+def test_duplicate_shape_lineage_is_scoped_to_document_part_and_rule(deck, tmp_path):
+    from hashlib import sha256
+    from ironlib.pptx_ooxml import ordered_slide_members, reorder_sld_id_lst, shape_ids
+    from ironlib.xml_structure import write_replaced_members
+
+    reordered = tmp_path / "reordered.pptx"
+    presentation_part = "ppt/presentation.xml"
+    with ZipFile(deck) as old:
+        parts = ordered_slide_members(old)
+        first_ids = shape_ids(old.read(parts[0]))
+        second_ids = shape_ids(old.read(parts[1]))
+        common = set(first_ids) & set(second_ids)
+        assert common, "fixture must repeat a native ID in different parts"
+        identity = min(common)
+        write_replaced_members(old, reordered, {
+            presentation_part: reorder_sld_id_lst(old.read(presentation_part), [1, 0])})
+    source = reordered.read_bytes()
+    digest = sha256(source).hexdigest()
+    rules = [dict(operation="duplicate_shapes", slide=i, shape_ids=[identity])
+             for i in (1, 2, 1)]
+    output = tmp_path / "copies.pptx"
+    preview = transform(reordered, rules, dry_run=True, destination=output)
+    assert not output.exists()
+    actual = transform(reordered, rules, destination=output)
+    assert actual["changes"] == preview["changes"]
+    rows = actual["changes"]
+    assert len(rows) == 3
+    assert [row["rule"] for row in rows] == [0, 1, 2]
+    assert [row["slide"] for row in rows] == [1, 2, 1]
+    assert [row["member"] for row in rows] == [parts[1], parts[0], parts[1]]
+    assert all(row["source_document_sha256"] == digest and row["source_id"] == identity
+               for row in rows)
+    # Reused native source IDs across parts do not imply the same shape.
+    assert len({(row["member"], row["new_id"]) for row in rows}) == 3
+    assert rows[0]["new_id"] != rows[2]["new_id"]
+    with ZipFile(reordered) as old, ZipFile(output) as new:
+        for member in parts:
+            before_ids = shape_ids(old.read(member))
+            copied_ids = [row["new_id"] for row in rows if row["member"] == member]
+            assert shape_ids(new.read(member)) == before_ids + copied_ids
+        assert old.read(presentation_part) == new.read(presentation_part)
+        assert [name for name in old.namelist() if old.read(name) != new.read(name)] == parts
+    assert reordered.read_bytes() == source
+
+
+def test_duplicate_shape_rejects_injected_duplicate_and_wrong_part_identity(deck, tmp_path):
+    from ironlib.pptx_ooxml import ordered_slide_members, shape_ids
+    from ironlib.xml_structure import write_replaced_members
+
+    original = deck.read_bytes()
+    mutated = tmp_path / "duplicate-id.pptx"
+    with ZipFile(deck) as old:
+        parts = ordered_slide_members(old)
+        first_ids = shape_ids(old.read(parts[0]))
+        second_ids = shape_ids(old.read(parts[1]))
+        wrong = next(nid for nid in first_ids if nid not in second_ids)
+        with minidom.parseString(old.read(parts[0])) as xml:
+            props = xml.getElementsByTagNameNS(P, "cNvPr")
+            assert len(props) >= 3
+            props[2].setAttribute("id", props[1].getAttribute("id"))
+            write_replaced_members(old, mutated, {parts[0]: xml.toxml(encoding="UTF-8")})
+    injected = mutated.read_bytes()
+    rejected = tmp_path / "rejected-lineage.pptx"
+    with pytest.raises(ValueError, match="duplicate native shape ID"):
+        transform(mutated, [dict(operation="duplicate_shapes", slide=1, shape_ids=[first_ids[0]])],
+                  destination=rejected)
+    assert not rejected.exists() and mutated.read_bytes() == injected
+    with pytest.raises(ValueError, match="selected IDs"):
+        transform(deck, [dict(operation="duplicate_shapes", slide=2, shape_ids=[wrong])],
+                  destination=rejected)
+    assert not rejected.exists() and deck.read_bytes() == original

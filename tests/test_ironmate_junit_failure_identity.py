@@ -191,7 +191,7 @@ def test_setup_junit_runs_before_tests_and_is_collected():
     expected = []
     lanes = [
         ("test", "Run default pytest suite (exclude heavy tests)"),
-        ("marp-integration", "Run real Markdown to Marp to PPTX integration"),
+        ("marp-integration", "Run real Markdown to Marp to PPTX and history integration"),
     ]
     for job, first_test in lanes:
         steps = jobs[job]["steps"]
@@ -262,9 +262,23 @@ def test_workflow_uses_locked_marp_tools():
             if variable in step.get('env', {}):
                 assert step['env'][variable] == f'scripts/marp-tools/node_modules/.bin/{binary}'
                 assert marp_steps.index(install) < marp_steps.index(step)
-    render = next(s for s in marp_steps if s.get('name') == 'Run real Markdown to Marp to PPTX integration')
+    render = next(s for s in marp_steps if s.get('name') == 'Run real Markdown to Marp to PPTX and history integration')
     assert render['env']['IRONMATE_RUN_MARP_INTEGRATION'] == '1'
     assert render['env']['IRONMATE_RUN_UNO_INTEGRATION'] == '1'
+    # Reuse the same pinned producer/consumer lane; do not run a second fixture generator.
+    for step_id, repository, variable in (
+        ('tracking_ont', 'OnTautoLogy', 'IRONMATE_TRACKING_ONT_ROOT'),
+        ('tracking_tc', 'TalkCompress', 'IRONMATE_TRACKING_TC_ROOT'),
+    ):
+        checkout = next(s for s in marp_steps if s.get('id') == step_id)
+        assert checkout['with']['repository'] == f'myon-bioinformatics/{repository}'
+        ref = checkout['with']['ref']
+        assert len(ref) == 40 and all(ch in '0123456789abcdef' for ch in ref)
+        assert render['env'][variable] == checkout['with']['path']
+        assert marp_steps.index(checkout) < marp_steps.index(render)
+    assert 'tests/test_pptx_web_review_fixture.py::test_real_pptx_tracking' in render['run']
+    assert render['env']['IRONMATE_PPTX_REVIEW_OUT'] == 'build/test-results/pptx-web-review'
+    assert all('generate-pptx-review-fixtures' not in s.get('run', '') for s in marp_steps)
     assert render['env']['IRONMATE_MARP_BIN'].endswith('/.bin/marp')
     assert render['env']['IRONMATE_MMDC_BIN'].endswith('/.bin/mmdc')
     # Do not resolve Mermaid's Puppeteer peer (or anything else) to a floating latest release.

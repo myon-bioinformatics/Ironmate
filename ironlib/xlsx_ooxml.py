@@ -10,7 +10,7 @@ import io, math, re
 from xml.etree import ElementTree as ET; from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from ironlib.xlsx_spec import column_name
-from ironlib.xml_structure import ordered_relationship_members, write_replaced_members
+from ironlib.xml_structure import ordered_relationship_members, read_ooxml_part, write_replaced_members
 
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -114,7 +114,7 @@ def _styles_xml(keys):
 
 
 def _sheet_parts(archive):
-    workbook = ET.fromstring(archive.read('xl/workbook.xml'))
+    workbook = ET.fromstring(read_ooxml_part(archive, 'xl/workbook.xml'))
     sheets = list(workbook.iter(_q('sheet')))
     members = ordered_relationship_members(
         archive, 'xl/_rels/workbook.xml.rels', RNS + '/worksheet',

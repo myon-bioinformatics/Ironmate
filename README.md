@@ -146,6 +146,30 @@ the number of changes (default 256) and reports truncation. This is an
 edit-oriented comparison, not xprobe validation, RDF inference, or a reversible
 byte delta. TalkCompress remains the owner of exact byte transport.
 
+### Same-slide native shape duplication
+
+`ironmate.py replace` accepts a native `duplicate_shapes` rule for the
+existing simple shape/connector subset. IDs are selected explicitly:
+
+```toml
+[[rules]]
+operation = "duplicate_shapes"
+slide = 1
+shape_ids = [2, 3, 4]
+```
+
+Use the existing `--dry-run` to obtain the deterministic source/new-ID map;
+then use `--output` for exclusive publication. Clones follow the original
+z-order and receive fresh slide-local IDs/names. Connector endpoints must
+both belong to the selected set when attached; endpoint indices are kept.
+The originals, nonselected parts and existing relationship files stay
+unchanged. Duplicating groups, placeholders, extension identities,
+relationship-bearing content, images and animations is not implemented.
+Cross-slide or cross-package copies require a separate relationship-aware
+operation; generic XML import must not be used as an ID-remapping substitute.
+Presentation size and slide-order edits now use the same native XML editor
+and retain namespace declarations, comments, PIs and slide/relationship IDs.
+
 ## Reproducibility and tests
 
 [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle) owns the apt setup (`ci/nano_apt.py`, locked here as `vendor/nano_apt.py`); the parent repository owns only cross-repository vendor-lock auditing. CI retains Python 3.15 with Python 3.12 differential checks and tests the genuine PPTX/UNO/Mermaid paths.

@@ -163,3 +163,77 @@ def test_native_edit_obeys_zip_member_compression_check(deck, tmp_path):
         else:
             assert transform(damaged, rules, destination=output)["change_count"] == 1
             assert Presentation(output).slides[0].shapes[0].text_frame.vertical_anchor == MSO_ANCHOR.TOP
+
+
+def test_duplicate_native_shape_set_remaps_connectors_preserving_originals(deck, tmp_path):
+    from ironlib.pptx_ooxml import shape_ids
+    from ironlib.xml_structure import parse_xml_document
+
+    source = deck.read_bytes()
+    with ZipFile(deck) as old:
+        ids = shape_ids(old.read(MEMBER))
+        before = old.read(MEMBER)
+    rules = [dict(operation="duplicate_shapes", slide=1, shape_ids=ids[::-1])]
+    output = tmp_path / "duplicated.pptx"
+    preview = transform(deck, rules, dry_run=True, destination=output)
+    assert not output.exists()
+    actual = transform(deck, rules, destination=output)
+    assert actual["changes"] == preview["changes"]
+    mapping = {row["source_id"]: row["new_id"] for row in actual["changes"]}
+    assert list(mapping) == ids
+    assert len(set(mapping.values())) == 3 and min(mapping.values()) > max(ids)
+    assert source == deck.read_bytes()
+    with ZipFile(deck) as old, ZipFile(output) as new:
+        assert old.namelist() == new.namelist()
+        assert [name for name in old.namelist() if old.read(name) != new.read(name)] == [MEMBER]
+        after = new.read(MEMBER)
+        assert shape_ids(after) == ids + list(mapping.values())
+    with parse_xml_document(before) as old, parse_xml_document(after) as new:
+        original_tree, new_tree = first(old, P, "spTree"), first(new, P, "spTree")
+        original_children = [n.toxml() for n in original_tree.childNodes if n.nodeType == n.ELEMENT_NODE]
+        assert [n.toxml() for n in new_tree.childNodes if n.nodeType == n.ELEMENT_NODE][:len(original_children)] == original_children
+        original_arrow, copied_arrow = new.getElementsByTagNameNS(P, "cxnSp")
+        for tag in ("stCxn", "endCxn"):
+            original_endpoint, copied_endpoint = first(original_arrow, A, tag), first(copied_arrow, A, tag)
+            assert int(copied_endpoint.getAttribute("id")) == mapping[int(original_endpoint.getAttribute("id"))]
+            assert copied_endpoint.getAttribute("idx") == original_endpoint.getAttribute("idx")
+        assert first(copied_arrow, A, "headEnd").toxml() == first(original_arrow, A, "headEnd").toxml()
+        assert new.documentElement.childNodes[-2].data == "native slide metadata"
+    result = Presentation(output)
+    assert len(result.slides) == 2 and len(result.slides[0].shapes) == 6
+
+
+def test_duplicate_native_shape_rejects_incomplete_attachment_set(deck, tmp_path):
+    from ironlib.pptx_ooxml import shape_ids
+
+    with ZipFile(deck) as old:
+        ids = shape_ids(old.read(MEMBER))
+    output = tmp_path / "rejected.pptx"
+    for selected in ([ids[-1]], [ids[0], ids[-1]], [ids[0], ids[0]], [999999]):
+        with pytest.raises(ValueError):
+            transform(deck, [dict(operation="duplicate_shapes", slide=1, shape_ids=selected)],
+                      destination=output)
+        assert not output.exists()
+
+
+def test_native_presentation_size_and_order_keep_namespace_bindings():
+    from ironlib.pptx_ooxml import set_sld_sz, reorder_sld_id_lst
+    from ironlib.xml_structure import parse_xml_document
+
+    raw = (f'<p:presentation xmlns:p="{P}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+           'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:extension" mc:Ignorable="x">'
+           '<p:sldIdLst><p:sldId id="256" r:id="rId2"/><!--keep--><p:sldId id="257" r:id="rId3"/></p:sldIdLst>'
+           '<p:sldSz cx="10" cy="20"/><p:extLst><?review keep?><x:note/></p:extLst></p:presentation>').encode()
+    assert reorder_sld_id_lst(raw, [0, 1]) == raw
+    changed = reorder_sld_id_lst(set_sld_sz(raw, 30, 40), [1, 0])
+    with parse_xml_document(changed) as document:
+        root = document.documentElement
+        assert root.getAttribute("xmlns:x") == "urn:extension"
+        assert root.getAttribute("mc:Ignorable") == "x"
+        assert [n.getAttribute("id") for n in root.getElementsByTagNameNS(P, "sldId")] == ["257", "256"]
+        assert [n.getAttribute("r:id") for n in root.getElementsByTagNameNS(P, "sldId")] == ["rId3", "rId2"]
+        assert first(root, P, "sldIdLst").childNodes[1].data == "keep"
+        assert first(root, P, "sldSz").getAttribute("cx") == "30"
+        assert first(root, P, "extLst").firstChild.target == "review"
+    with pytest.raises(ValueError):
+        reorder_sld_id_lst(raw, [1, 1])

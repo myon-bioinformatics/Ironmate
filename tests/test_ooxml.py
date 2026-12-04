@@ -2194,6 +2194,9 @@ def test_xml_structure_preserves_namespaces_mixed_content_and_order():
     b'<x/>\x00',
     b'<x>' * 65 + b'</x>' * 65,
     b'<x>' + b'a' * (1024 * 1024) + b'</x>',
+], ids=[
+    "entity_declaration", "external_doctype", "unbound_prefix", "duplicate_attribute",
+    "mismatched_tag", "nul_byte", "excessive_depth", "oversize_xml",
 ])
 def test_xml_structure_rejects_unbounded_or_invalid_xml(raw):
     from ironlib.xml_structure import xml_to_structure

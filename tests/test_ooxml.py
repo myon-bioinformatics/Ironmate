@@ -788,6 +788,9 @@ def test_connector_authoring_expands_and_only_the_shapes_round_trip():
     }
     with pytest.raises(ValueError, match='connector'):
         canonical_spec(_slide(objects=[{'op': 'connector', 'from': 'a', 'to': 'b'}]))
+    with pytest.raises(ValueError, match='unsupported object op: connector'):
+        write_slide_xml(_slide(objects=[{'op': 'connector', 'name': 'native',
+                                        'options': {'x': 1, 'y': 1, 'w': 2, 'h': 1}}]))
     mode, line, head = expand_connector({'op': 'connector', 'from': 'a', 'to': 'b', 'mode': 'edge', 'name': 'link'}, objects.get)
     assert mode == 'edge'
     assert line['op'] == 'line' and head['shape'] == 'triangle'

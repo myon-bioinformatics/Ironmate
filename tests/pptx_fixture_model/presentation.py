@@ -1,6 +1,7 @@
 """In-memory presentation model backed by the reversible slide spec."""
 import io
 from pathlib import Path; from zipfile import ZipFile
+from xml.etree import ElementTree as ET
 
 from tests.pptx_fixture_model.dml.color import MSO_COLOR_TYPE, RGBColor
 from tests.pptx_fixture_model.enum.dml import MSO_FILL_TYPE
@@ -511,7 +512,31 @@ class Slide:
         if fill.type == MSO_FILL_TYPE.SOLID and fill.fore_color.type == MSO_COLOR_TYPE.RGB:
             slide['background'] = {'color': str(fill.fore_color.rgb)}
         ids = [shape.shape_id for shape in self.shapes]
-        return write_slide_xml(slide, ids or None)
+        # Native connectors are foreign OOXML input fixtures, not authoring specs.
+        connectors = {shape_id: obj for shape_id, obj in zip(ids, slide['objects'])
+                      if obj['op'] == 'connector'}
+        if not connectors:
+            return write_slide_xml(slide, ids or None)
+        slide['objects'] = [
+            {'op': 'line', 'name': obj['name'], 'options': obj['options']}
+            if obj['op'] == 'connector' else obj for obj in slide['objects']
+        ]
+        root = ET.fromstring(write_slide_xml(slide, ids))
+        for shape in root.findall('.//' + _q('p', 'sp')):
+            nv = shape.find(_q('p', 'nvSpPr'))
+            shape_id = int(nv.find(_q('p', 'cNvPr')).get('id'))
+            if shape_id not in connectors:
+                continue
+            obj = connectors.pop(shape_id)
+            shape.tag, nv.tag = _q('p', 'cxnSp'), _q('p', 'nvCxnSpPr')
+            cnv = nv.find(_q('p', 'cNvSpPr'))
+            cnv.tag = _q('p', 'cNvCxnSpPr')
+            for field, tag in (('start', 'stCxn'), ('end', 'endCxn')):
+                if field in obj:
+                    ET.SubElement(cnv, _q('a', tag),
+                                  {key: str(value) for key, value in obj[field].items()})
+        assert not connectors
+        return ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
 
 class _SlideRef:

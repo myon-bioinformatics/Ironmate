@@ -473,27 +473,6 @@ def _write_table(parent, obj, shape_id):
     return frame
 
 
-def _write_connector(parent, obj, shape_id):
-    """Legacy cxnSp used only by the compatibility shim. Not a spec round-trip."""
-    options = obj['options']
-    node = _sub(parent, 'p', 'cxnSp')
-    nv = _sub(node, 'p', 'nvCxnSpPr')
-    _sub(nv, 'p', 'cNvPr', {'id': str(shape_id), 'name': obj.get('name') or ''})
-    cnv = _sub(nv, 'p', 'cNvCxnSpPr')
-    if obj.get('start'):
-        _sub(cnv, 'a', 'stCxn', {'id': str(obj['start']['id']), 'idx': str(obj['start']['idx'])})
-    if obj.get('end'):
-        _sub(cnv, 'a', 'endCxn', {'id': str(obj['end']['id']), 'idx': str(obj['end']['idx'])})
-    _sub(nv, 'p', 'nvPr')
-    props = _sub(node, 'p', 'spPr')
-    _write_xfrm(props, options)
-    _sub(_sub(props, 'a', 'prstGeom', {'prst': 'line'}), 'a', 'avLst')
-    _sub(props, 'a', 'noFill')
-    if 'line' in options:
-        _write_line(props, options['line'])
-    return node
-
-
 def write_slide_xml(slide, ids=None):
     """Serialize one canonical slide spec to a slide part payload."""
     _reject_arrows(slide)
@@ -518,9 +497,7 @@ def write_slide_xml(slide, ids=None):
     if len(ids) != len(objects):
         raise ValueError('shape id count must match objects')
     for obj, shape_id in zip(objects, ids):
-        if obj['op'] == 'connector':
-            _write_connector(tree, obj, shape_id)
-        elif obj['op'] == 'table':
+        if obj['op'] == 'table':
             _write_table(tree, obj, shape_id)
         elif obj['op'] in ('shape', 'text', 'line'):
             _write_sp(tree, obj, shape_id)

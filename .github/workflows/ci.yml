@@ -217,6 +217,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Checkout pinned OnTautoLogy tracking consumer
+        id: tracking_ont
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/OnTautoLogy
+          ref: c5980eaf011b17a5904e238971070a6aabaa17d7
+          path: build/ci-tracking/ontautology
+          persist-credentials: false
+          sparse-checkout: |
+            ontautology.py
+            examples/ironmate_tracking.py
+            ontautology_shared/
+          sparse-checkout-cone-mode: false
+      - name: Checkout pinned TalkCompress transport
+        id: tracking_tc
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/TalkCompress
+          ref: a92e309ffabbc0cf69dc2280c6b47e6b4e0ca1f5
+          path: build/ci-tracking/talkcompress
+          persist-credentials: false
+          sparse-checkout: |
+            talkcompress.py
+            RulePeerCodec/snapshot_delta.py
+            RulePeerCodec/json_lexicon.py
+            RulePeerCodec/json_packet.py
+          sparse-checkout-cone-mode: false
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         id: setup_uv
         with:
@@ -283,6 +310,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           SETUP_OUTCOMES: |
+            Checkout pinned OnTautoLogy tracking consumer=${{ steps.tracking_ont.outcome }}
+            Checkout pinned TalkCompress transport=${{ steps.tracking_tc.outcome }}
             setup-uv=${{ steps.setup_uv.outcome }}
             setup-node=${{ steps.setup_node.outcome }}
             Install the locked Python environment=${{ steps.python_env.outcome }}
@@ -301,16 +330,20 @@ jobs:
           path: build/test-results/setup.xml
           if-no-files-found: error
           retention-days: 14
-      - name: Run real Markdown to Marp to PPTX integration
+      - name: Run real Markdown to Marp to PPTX and history integration
         env:
           IRONMATE_RUN_MARP_INTEGRATION: "1"
           IRONMATE_RUN_UNO_INTEGRATION: "1"
           IRONMATE_MARP_BIN: scripts/marp-tools/node_modules/.bin/marp
           IRONMATE_MMDC_BIN: scripts/marp-tools/node_modules/.bin/mmdc
           PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
-        run: uv run --locked python -m pytest -q tests/test_marp_pptx.py tests/test_uno_roundtrip.py --junitxml=build/test-results/marp.xml
-      - name: Generate Open XML before-after PPTX web review fixtures
-        run: uv run --locked python scripts/ci_checks.py generate-pptx-review-fixtures --out build/test-results/pptx-web-review
+          IRONMATE_TRACKING_ONT_ROOT: build/ci-tracking/ontautology
+          IRONMATE_TRACKING_TC_ROOT: build/ci-tracking/talkcompress
+          IRONMATE_PPTX_REVIEW_OUT: build/test-results/pptx-web-review
+        run: >-
+          uv run --locked python -m pytest -q tests/test_marp_pptx.py tests/test_uno_roundtrip.py
+          tests/test_pptx_web_review_fixture.py::test_real_pptx_tracking
+          --junitxml=build/test-results/marp.xml
       - name: Preserve Marp JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

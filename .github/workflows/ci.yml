@@ -244,6 +244,18 @@ jobs:
             RulePeerCodec/json_lexicon.py
             RulePeerCodec/json_packet.py
           sparse-checkout-cone-mode: false
+      - name: Checkout pinned DRAgoWing history renderer
+        id: tracking_dw
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/DRAgoWing
+          ref: fdc24065cf9fe7d333963448332492517c0634f5
+          path: build/ci-tracking/dragowing
+          persist-credentials: false
+          sparse-checkout: |
+            dragowing.py
+            vendor/tools/stdlib_min/plotly_min.py
+          sparse-checkout-cone-mode: false
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         id: setup_uv
         with:
@@ -312,6 +324,7 @@ jobs:
           SETUP_OUTCOMES: |
             Checkout pinned OnTautoLogy tracking consumer=${{ steps.tracking_ont.outcome }}
             Checkout pinned TalkCompress transport=${{ steps.tracking_tc.outcome }}
+            Checkout pinned DRAgoWing history renderer=${{ steps.tracking_dw.outcome }}
             setup-uv=${{ steps.setup_uv.outcome }}
             setup-node=${{ steps.setup_node.outcome }}
             Install the locked Python environment=${{ steps.python_env.outcome }}
@@ -339,6 +352,7 @@ jobs:
           PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
           IRONMATE_TRACKING_ONT_ROOT: build/ci-tracking/ontautology
           IRONMATE_TRACKING_TC_ROOT: build/ci-tracking/talkcompress
+          IRONMATE_TRACKING_DW_ROOT: build/ci-tracking/dragowing
           IRONMATE_PPTX_REVIEW_OUT: build/test-results/pptx-web-review
         run: >-
           uv run --locked python -m pytest -q tests/test_marp_pptx.py tests/test_uno_roundtrip.py

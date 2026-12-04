@@ -242,7 +242,54 @@ def _check_graph(ont, path, part, reports, receipts):
     batches = {node: i for i, batch in enumerate(ordered["batches"]) for node in batch}
     assert set(batches) == set(by_id)
     assert all(batches[e["source"]] < batches[e["target"]] for e in graph["edges"])
-    return {n["id"] for n in snapshots}
+    return {n["id"] for n in snapshots}, graph, ordered["batches"]
+
+
+def _history_figure(dw, graph, batches, path):
+    """Project observed graph data only; DRAgoWing owns layout and rendering."""
+    from xml.etree import ElementTree as ET
+
+    nodes = [n["id"] for n in graph["nodes"]]
+    edges = [(e["source"], e["target"]) for e in graph["edges"]]
+    relations = [e["kind"] for e in graph["edges"]]
+    names = {}
+    for node in graph["nodes"]:
+        kind = node["type"]
+        if kind == "XMLContent":
+            label = "XML " + node["sha256"][:12]
+        elif kind == "XMLChange":
+            label = node["change_kind"] + " " + "/".join(map(str, node["after_path"]))
+        else:
+            label = f'{kind} {node["sequence"]}'
+        names[node["id"]] = label
+
+    positions = dw.graph_lane_positions(batches)
+    # The Markdown fence is also the public PSWB rich-Markdown input.
+    markdown = dw.figure_markdown("graph", nodes=nodes, edges=edges,
+                                  positions=positions, node_labels=names,
+                                  edge_labels=relations, directed=True,
+                                  title=graph["document"])
+    body = "\n".join(markdown.splitlines()[1:-1])
+    spec = dw.figure_fence_spec(body)
+    lines, markers, labels = spec["data"]
+    assert lines["meta"]["edges"] == [list(e) for e in edges]
+    assert markers["ids"] == nodes
+    assert list(zip(markers["x"], markers["y"])) == [positions[n] for n in nodes]
+    assert markers["text"] == [names[n] for n in nodes]
+    assert labels["text"] == relations
+    assert lines["x"].count(None) == 2 * len(edges)
+    assert all(positions[a][0] < positions[b][0] for a, b in edges)
+    svg = dw.figure_svg(spec)
+    root = ET.fromstring(svg)
+    ns = "{http://www.w3.org/2000/svg}"
+    assert root.tag == ns + "svg"
+    texts = {n.text for n in root.iter(ns + "text")}
+    assert set(names.values()) | set(relations) <= texts
+    assert not list(root.iter(ns + "script"))
+    path.with_suffix(".figure.md").write_text(markdown, encoding="utf-8")
+    path.with_suffix(".figure.json").write_text(
+        json.dumps(spec, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+    path.with_suffix(".svg").write_bytes(svg)
 
 
 def _roundtrip(tc, source, results, tmp_path, *, zlib_gate):
@@ -272,30 +319,35 @@ def _roundtrip(tc, source, results, tmp_path, *, zlib_gate):
 def _tracking_context():
     import pytest
 
-    ont_root, tc_root, out, replay = (os.environ.get(key) for key in (
-        "IRONMATE_TRACKING_ONT_ROOT", "IRONMATE_TRACKING_TC_ROOT",
+    from ironlib.vendor_loader import load_vendored
+
+    ont_root, tc_root, dw_root, out, replay = (os.environ.get(key) for key in (
+        "IRONMATE_TRACKING_ONT_ROOT", "IRONMATE_TRACKING_TC_ROOT", "IRONMATE_TRACKING_DW_ROOT",
         "IRONMATE_PPTX_REVIEW_OUT", "IRONMATE_PPTX_REVIEW_REPLAY"))
-    if not any((ont_root, tc_root, out, replay)):
+    if not any((ont_root, tc_root, dw_root, out, replay)):
         pytest.skip("cross-repository tracking requires pinned sibling checkouts")
-    assert ont_root and tc_root and not (out and replay)
+    assert ont_root and tc_root and dw_root and not (out and replay)
     ont = Path(ont_root).resolve() / "ontautology.py"
     tracking = ont.parent / "examples/ironmate_tracking.py"
     tc = Path(tc_root).resolve() / "talkcompress.py"
-    assert all(p.is_file() for p in (ont, tracking, tc))
-    return ont, tc, out, replay
+    draw = Path(dw_root).resolve() / "dragowing.py"
+    assert all(p.is_file() for p in (ont, tracking, tc, draw))
+    dw = load_vendored("ironmate_tracking_dragowing", draw)
+    assert Path(dw.__file__).resolve() == draw
+    return ont, tc, dw, out, replay
 
 
 def test_real_pptx_tracking(tmp_path):
-    ont, tc, out, replay = _tracking_context()
+    ont, tc, dw, out, replay = _tracking_context()
     root = Path(replay or out or tmp_path / "pptx-web-review").resolve()
     if not replay:
         generate(root)
     manifest = json.loads((root / "review-manifest.json").read_bytes())
     _verify_review(root, manifest)
-    _verify_tracking(ont, tc, root, manifest, _PPTX_PARTS, tmp_path, replay=replay)
+    _verify_tracking(ont, tc, dw, root, manifest, _PPTX_PARTS, tmp_path, replay=replay)
 
 
-def _verify_tracking(ont, tc, root, manifest, parts, tmp_path, *, replay):
+def _verify_tracking(ont, tc, dw, root, manifest, parts, tmp_path, *, replay):
     import pytest
 
     tracking = ont.parent / "examples/ironmate_tracking.py"
@@ -308,7 +360,7 @@ def _verify_tracking(ont, tc, root, manifest, parts, tmp_path, *, replay):
         reports = _checked_receipts(root, manifest, part, parts[part], paths)
         graph = results / (Path(part).stem + ".history.json")
         _cli(tracking, "--document", part, *paths, "-o", graph)
-        ids = _check_graph(ont, graph, part, reports, paths)
+        ids, original_graph, batches = _check_graph(ont, graph, part, reports, paths)
         assert identities.isdisjoint(ids)
         identities.update(ids)
         restored = []
@@ -317,10 +369,12 @@ def _verify_tracking(ont, tc, root, manifest, parts, tmp_path, *, replay):
             restored_count += recovered != source
             restored.append(recovered)
             _roundtrip(tc, source, results, tmp_path, zlib_gate=True)
-        _check_graph(ont, restored[-1], part, reports, paths)
+        _, restored_graph, restored_batches = _check_graph(ont, restored[-1], part, reports, paths)
+        assert restored_graph == original_graph and restored_batches == batches
         rebuilt = tmp_path / (graph.name + ".rebuilt")
         _cli(tracking, "--document", part, *restored[:-1], "-o", rebuilt)
         assert rebuilt.read_bytes() == graph.read_bytes()
+        _history_figure(dw, restored_graph, restored_batches, graph)
     assert restored_count, "no actual TalkCompress packet restored"
     # A hash-contiguous singleton cannot prove its own completeness or part identity.
     primary, secondary = parts
@@ -490,14 +544,14 @@ def _verify_native(root, kind, report):
 
 
 def _native_tracking(tmp_path, kind):
-    ont, tc, out, replay = _tracking_context()
+    ont, tc, dw, out, replay = _tracking_context()
     review = Path(replay or out or tmp_path / "pptx-web-review").resolve()
     root = review.parent / "ooxml-review" / kind
     if not replay:
         _generate_native(root, kind)
     manifest = json.loads((root / "review-manifest.json").read_bytes())
     _verify_native(root, kind, manifest)
-    _verify_tracking(ont, tc, root, manifest, _native_parts(kind), tmp_path, replay=replay)
+    _verify_tracking(ont, tc, dw, root, manifest, _native_parts(kind), tmp_path, replay=replay)
 
 
 def test_real_xlsx_tracking(tmp_path):

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import stat
-from collections import Counter
 from copy import copy
 import sys
 from pathlib import Path
@@ -88,43 +87,6 @@ def _walk(node):
     yield node
     for child in node.childNodes:
         yield from _walk(child)
-
-
-def xml_inventory(raw):
-    """Describe native XML before projection to JSON; do not return text values."""
-    with parse_xml_document(raw) as document:
-        elements = Counter()
-        attributes = Counter()
-        namespaces = set()
-        kinds = Counter()
-        mixed = 0
-
-        def qualified(node):
-            return ("{" + node.namespaceURI + "}" + node.localName
-                    if node.namespaceURI else node.nodeName)
-
-        for node in _walk(document):
-            kinds[node.nodeType] += 1
-            if node.nodeType != Node.ELEMENT_NODE:
-                continue
-            elements[qualified(node)] += 1
-            for index in range(node.attributes.length):
-                attr = node.attributes.item(index)
-                if attr.name == "xmlns" or attr.prefix == "xmlns":
-                    namespaces.add((attr.name, attr.value or ""))
-                else:
-                    attributes[qualified(attr)] += 1
-            if (any(c.nodeType == Node.ELEMENT_NODE for c in node.childNodes)
-                    and any(c.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
-                            and c.data.strip() for c in node.childNodes)):
-                mixed += 1
-        return {"root": qualified(document.documentElement),
-                "bytes": len(raw), "elements": dict(sorted(elements.items())),
-                "attributes": dict(sorted(attributes.items())),
-                "namespaces": [{"name": name, "uri": uri} for name, uri in sorted(namespaces)],
-                "text_nodes": kinds[Node.TEXT_NODE], "cdata_nodes": kinds[Node.CDATA_SECTION_NODE],
-                "comments": kinds[Node.COMMENT_NODE], "processing_instructions": kinds[Node.PROCESSING_INSTRUCTION_NODE],
-                "mixed_content_elements": mixed}
 
 
 def xml_to_structure(raw):
@@ -279,7 +241,7 @@ def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
 
     parser = ToolParser(prog="ironmate.py xml", tool="ironmate.py xml", description=__doc__)
-    parser.add_argument("mode", choices=("inventory", "extract", "to-json", "from-json"))
+    parser.add_argument("mode", choices=("extract", "to-json", "from-json"))
     parser.add_argument("source", help="input file or - for stdin")
     parser.add_argument("--part", help="exact XML member of an OOXML package (not from-json)")
     parser.add_argument("-o", "--output", type=Path)
@@ -311,7 +273,7 @@ def main(argv=None):
                 raise ValueError("JSON nesting limit exceeded") from exc
             result = structure_to_xml(tree)
         else:
-            report = xml_inventory(raw) if args.mode == "inventory" else xml_to_structure(raw)
+            report = xml_to_structure(raw)
             result = (json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         if len(result) > MAX_JSON_BYTES:
             raise ValueError("output size limit exceeded")

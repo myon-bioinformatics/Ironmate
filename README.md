@@ -22,10 +22,9 @@ Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX con
 ```sh
 # Inspect the package with the already-enrolled independent probe.
 python -S vendor/xprobe.py --openxml slides.pptx
-# Inventory or extract XML before any JSON-tree conversion.
-python -S ironmate.py xml inventory input.xml
-python -S ironmate.py xml inventory slides.pptx --part ppt/presentation.xml
+# Extract the exact XML part; use the canonical xprobe checkout for XML inventory.
 python -S ironmate.py xml extract slides.pptx --part ppt/presentation.xml -o presentation.xml
+python -S ../xprobe/xprobe.py --xml-inventory presentation.xml
 python -S ironmate.py xml to-json input.xml -o tree.json
 python -S ironmate.py xml from-json tree.json -o restored.xml
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
@@ -40,12 +39,14 @@ and QName-valued attribute strings remain available. The original XML declaratio
 lexical whitespace outside the root, quote choices, entity spelling and empty-element
 syntax are not byte-preserved. Use TalkCompress for exact byte transport.
 
-Following markdown.py's independent inventory/native DOM/projection approach,
+Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
-`xml_inventory` counts namespace-qualified elements and attributes without text values,
 and `xml_to_structure` is only an optional projection. XML is never routed through HTML
-sanitization or Markdown. The existing xprobe.inspect_openxml owns package-level inspection
-and dangling-relationship diagnostics; it is not duplicated.
+sanitization or Markdown. Read-only XML inventory is owned by xprobe
+(`--xml-inventory`, introduced in [xprobe #109](https://github.com/myon-bioinformatics/xprobe/pull/109);
+use a checkout containing that change). Existing xprobe.inspect_openxml owns package-level
+inspection and dangling-relationship diagnostics. Ironmate does not duplicate these probes;
+validation needed for safe extraction, transformation and writing remains local.
 
 An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
 the exact original bytes of one named XML/relationship part without extracting paths.

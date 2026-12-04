@@ -2268,8 +2268,8 @@ def test_xml_structure_unified_cli_is_exclusive_and_dependency_free(tmp_path):
     assert run("from-json", str(tree), "--json").returncode == 2
 
 
-def test_xml_native_inventory_and_namespace_lookup_before_projection():
-    from ironlib.xml_structure import parse_xml_document, xml_inventory
+def test_xml_native_namespace_lookup_before_projection():
+    from ironlib.xml_structure import parse_xml_document
 
     raw = ('<?before ok?><r xmlns="urn:r" xmlns:a="urn:a">'
            '<a:item id="1"/>前<a:item id="2"><![CDATA[中]]></a:item>'
@@ -2278,13 +2278,6 @@ def test_xml_native_inventory_and_namespace_lookup_before_projection():
         items = document.getElementsByTagNameNS("urn:a", "item")
         assert [node.getAttribute("id") for node in items] == ["1", "2"]
         assert document.documentElement.namespaceURI == "urn:r"
-    report = xml_inventory(raw)
-    assert report["root"] == "{urn:r}r"
-    assert report["elements"] == {"{urn:a}item": 2, "{urn:other}item": 1, "{urn:r}r": 1}
-    assert report["attributes"] == {"id": 2}
-    assert report["mixed_content_elements"] == 1
-    assert report["cdata_nodes"] == report["comments"] == report["processing_instructions"] == 1
-    assert "note" not in json.dumps(report)
 
 
 def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
@@ -2326,7 +2319,7 @@ def test_common_ooxml_writer_keeps_order_metadata_and_untouched_bytes(tmp_path):
     assert not (tmp_path / "rejected.xlsx").exists()
 
 
-def test_xml_native_extract_and_inventory_cli(tmp_path):
+def test_xml_native_extract_cli(tmp_path):
     package = ROOT / "docs/evidence/pr97-layout/source.pptx"
     member = "ppt/presentation.xml"
     extracted = tmp_path / "presentation.xml"
@@ -2337,8 +2330,5 @@ def test_xml_native_extract_and_inventory_cli(tmp_path):
     assert result.returncode == 0, result.stderr
     with ZipFile(package) as original:
         assert extracted.read_bytes() == original.read(member)
-    result = run("inventory", str(package), "--part", member)
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["root"].endswith("}presentation")
-    assert run("inventory", str(extracted)).stdout == result.stdout
+    assert run("inventory", str(extracted)).returncode == 2
     assert run("extract", str(package), "--part", "../presentation.xml").returncode == 2

@@ -1,5 +1,8 @@
 """🚢 Fleet contracts through the parent's shared checks (vendor/fleet_check.py): its locked bytes, and scripts."""
 import importlib.util
+import json
+import re
+from hashlib import sha256
 import unittest
 from pathlib import Path
 
@@ -90,3 +93,26 @@ class WorkflowConsolidation(unittest.TestCase):
         self.assertIn("[ci-scope, test, marp-integration, actionlint]", collector)
         self.assertIn("log-only: ${{ needs.ci-scope.outputs.product == 'false' }}", collector)
         self.assertIn("junit-marp/marp.xml", collector)
+
+
+class FrozenStudioEvidence(unittest.TestCase):
+    def test_shared_images_retain_all_case_and_dashboard_references(self):
+        base = ROOT / "docs/evidence/studio-quality"
+        result = json.loads((base / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(result["cases"]), 110)
+        refs = [case[key] for case in result["cases"] for key in ("reference_png", "candidate_png")]
+        self.assertEqual(len(refs), 220)
+        unique = set(refs)
+        self.assertEqual(len(unique), 112)
+        self.assertEqual(unique, {p.relative_to(base).as_posix() for p in (base / "images").glob("*.png")})
+        self.assertEqual(len({sha256((base / name).read_bytes()).digest() for name in unique}), len(unique))
+        html = (base / "dashboard.html").read_text(encoding="utf-8")
+        dashboard = re.findall(r'(?:src|href)="(images/[^"]+\.png)"', html)
+        self.assertEqual(len(dashboard), 440)
+        self.assertEqual(set(dashboard), unique)
+        fixtures = json.loads((base / "fixtures.json").read_text(encoding="utf-8"))["fixtures"]
+        for fixture in fixtures:
+            self.assertTrue((base / fixture["file"]).is_file(), fixture)
+        demo = next(f for f in fixtures if f["name"] == "studio-demo")
+        self.assertEqual((base / demo["file"]).resolve(), ROOT / "docs/evidence/image-studio/demo.png")
+        self.assertFalse((base / "studio-demo.png").exists())

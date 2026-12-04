@@ -6,6 +6,12 @@ Follow-up to Ironmate #116, whose implementation was integrated into main by #11
 Base: `7088418a9bf70fd49ac5ac549879ebdcfd5e5e38`. These are diagnostic observations,
 not a new image-quality benchmark or a perceptual preference claim.
 
+Storage-only consolidation: 220 image references use 112 distinct PNG files;
+byte-identical files share their original identity-reference image. The 110 cases,
+measurements, recipes, image hashes, and source provenance are unchanged. The original
+path layout is preserved in [the pre-consolidation revision](https://github.com/myon-bioinformatics/Ironmate/tree/2b17ab504b5d8f03ec93268114fff8766c4652e9/docs/evidence/studio-quality).
+The original reproduction commands below describe that historical code revision.
+
 ```sh
 # Test-only Playwright (the existing browser CI pins 1.58.2) and Chrome required.
 IRONMATE_CHROME=/path/to/chrome node tests/studio_quality_browser.cjs build/studio-quality

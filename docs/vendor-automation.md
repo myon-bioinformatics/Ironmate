@@ -40,6 +40,9 @@ default pytest. A separate Marp integration job exercises real PPTX conversion.
 `failure-identity` correlates JUnit artifacts across jobs.
 
 Vendor evidence is staged with the parent `vendor_stage.py` from the same resolved checkout (`locked` kind).
+Do not retain a second checked-in copy of this CI tool. The unused `ci_status.py`
+and `gh_workflow.py` copies are also retired; those operations remain available
+from their canonical parent repository.
 Membership comes from the lock only; legacy per-file provenance JSON sidecars are
 retired. `vendor-evidence.json` records member SHA-256 values. Staging runs on
 failure as well.

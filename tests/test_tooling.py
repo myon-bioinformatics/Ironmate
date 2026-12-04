@@ -273,25 +273,10 @@ print(json.dumps(receipt))
     assert not git("for-each-ref", "refs/remotes/").stdout
 
 
-def test_gh_workflow_invalid_inputs_remain_private_and_fail_closed():
-    marker = "private-test-input-not-a-real-secret"
-    result = run_cli(VENDOR / "gh_workflow.py", "owner/repo", "ci.yml", "--inputs", marker,
-                     python_options=("-S",), timeout=20)
-    assert result.returncode == 1
-    receipt = json.loads(result.stdout)
-    assert receipt["status"] == "preflight_failed"
-    assert receipt["error"] == "invalid_argument"
-    assert receipt["hint"]
-    assert marker not in result.stdout + result.stderr
-
-
-def test_ci_status_help_exposes_opt_in_options():
-    # Help is offline; actual CI observation has a separately tracked pre-existing
-    # vendored GHI lookup issue and is not claimed to be validated here.
-    result = run_cli(VENDOR / "ci_status.py", "--help", python_options=("-S",), timeout=20)
-    assert result.returncode == 0, result.stderr
-    assert "--explain" in result.stdout
-    assert "--ci-check" in result.stdout
+def test_unused_parent_tools_are_not_vendored():
+    retired = {"vendor/ci_status.py", "vendor/gh_workflow.py", "vendor/vendor_stage.py"}
+    assert retired.isdisjoint({entry["destination"] for entry in _lock_files()})
+    assert all(not (ROOT / name).exists() for name in retired)
 
 
 # ═══ · parent workflow pins ══════════════════════════════════════════════════════════════════════════════

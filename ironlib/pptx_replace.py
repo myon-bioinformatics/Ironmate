@@ -10,7 +10,8 @@ if __package__ in (None, ""):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from ironlib.pptx_ooxml import stage_new_pptx, write_replaced_members
+from ironlib.pptx_ooxml import stage_new_pptx
+from ironlib.xml_structure import write_replaced_members
 from ironlib.pptx import Presentation
 from ironlib.pptx.dml.color import RGBColor
 from ironlib.pptx.util import Pt

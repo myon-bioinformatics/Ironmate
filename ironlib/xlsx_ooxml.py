@@ -10,6 +10,7 @@ import io, math, re
 from xml.etree import ElementTree as ET; from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from ironlib.xlsx_spec import column_name
+from ironlib.xml_structure import write_replaced_members
 
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -315,9 +316,7 @@ def canonicalize(payload, spec):
             replacements[path] = _serialize(root)
         replacements['xl/styles.xml'] = _styles_xml(style_keys)
         buffer = io.BytesIO()
-        with ZipFile(buffer, 'w') as output:
-            for entry in archive.infolist():
-                output.writestr(entry, replacements.get(entry.filename, archive.read(entry.filename)))
+        write_replaced_members(archive, buffer, replacements)
     return buffer.getvalue()
 
 

@@ -262,6 +262,7 @@ def test_workflow_uses_locked_marp_tools():
     for step_id, repository, variable in (
         ('tracking_ont', 'OnTautoLogy', 'IRONMATE_TRACKING_ONT_ROOT'),
         ('tracking_tc', 'TalkCompress', 'IRONMATE_TRACKING_TC_ROOT'),
+        ('tracking_dw', 'DRAgoWing', 'IRONMATE_TRACKING_DW_ROOT'),
     ):
         checkout = next(s for s in marp_steps if s.get('id') == step_id)
         assert checkout['with']['repository'] == f'myon-bioinformatics/{repository}'
@@ -269,9 +270,9 @@ def test_workflow_uses_locked_marp_tools():
         assert len(ref) == 40 and all(ch in '0123456789abcdef' for ch in ref)
         assert render['env'][variable] == checkout['with']['path']
         assert marp_steps.index(checkout) < marp_steps.index(render)
-    assert 'tests/test_pptx_web_review_fixture.py::test_real_pptx_tracking' in render['run']
+    for kind in ('pptx', 'xlsx', 'docx'):
+        assert render['run'].count(f'tests/test_pptx_web_review_fixture.py::test_real_{kind}_tracking') == 1
     assert render['env']['IRONMATE_PPTX_REVIEW_OUT'] == 'build/test-results/pptx-web-review'
-    assert all('generate-pptx-review-fixtures' not in s.get('run', '') for s in marp_steps)
     assert render['env']['IRONMATE_MARP_BIN'].endswith('/.bin/marp')
     assert render['env']['IRONMATE_MMDC_BIN'].endswith('/.bin/mmdc')
     # Do not resolve Mermaid's Puppeteer peer (or anything else) to a floating latest release.

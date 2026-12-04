@@ -1,16 +1,14 @@
 """Declarative CI helper commands for Ironmate workflows.
 
 Owns multi-step uv sync reporting, tracked-source compilation, affected pytest
-suite selection, browser lookup, PPTX web review fixture generation, Bun
+suite selection, browser lookup, Bun
 smoke installation, and isolated vendor-lock candidate enrollment verification.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
-import runpy
 import shutil
 import sys
 import time
@@ -29,18 +27,13 @@ PPTX_INSPECT_TESTS = (
 )
 
 
-def _load_cli_args():
-    name = "ironmate_ci_checks_cli_args"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, ROOT / "vendor/cli_args.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+sys.path.insert(0, str(ROOT))
+from ironlib.vendor_loader import load_vendored
+
+cli_args = load_vendored("ironmate_cli_args", "vendor/cli_args.py")
 
 
 def _run(argv: list[str], *, cwd: Path | None = None, echo: bool = True):
-    cli_args = _load_cli_args()
     res = cli_args.run_command(cli_args.Command(argv), cwd=cwd or ROOT)
     if echo:
         if res.stdout:
@@ -105,16 +98,6 @@ def _cmd_locate_browser(_args: argparse.Namespace) -> int:
             return 0
     print("no chromium/chrome executable found on PATH", file=sys.stderr)
     return 1
-
-
-def _cmd_generate_pptx_review_fixtures(args: argparse.Namespace) -> int:
-    # `python scripts/ci_checks.py` puts scripts/ on sys.path, not the repo
-    # root, so make the in-repo ironlib package importable for the fixture.
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    module = runpy.run_path(str(ROOT / "tests/test_pptx_web_review_fixture.py"))
-    module["generate"](args.out)
-    return 0
 
 
 def _cmd_install_bun(args: argparse.Namespace) -> int:
@@ -186,10 +169,6 @@ def main(argv: list[str] | None = None) -> int:
 
     p_browser = sub.add_parser("locate-browser", help="Locate Chromium/Chrome executable on PATH")
     p_browser.set_defaults(func=_cmd_locate_browser)
-
-    p_fix = sub.add_parser("generate-pptx-review-fixtures", help="Generate PPTX web review fixtures")
-    p_fix.add_argument("--out", default="build/test-results/pptx-web-review")
-    p_fix.set_defaults(func=_cmd_generate_pptx_review_fixtures)
 
     p_bun_i = sub.add_parser("install-bun", help="Install pinned Bun globally via npm and report details")
     p_bun_i.add_argument("--version", required=True)

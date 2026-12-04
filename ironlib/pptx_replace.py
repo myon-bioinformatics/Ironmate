@@ -1,8 +1,7 @@
 """Conservative PPTX attribute replacement prototype. Python 3.11+."""
 import io, json, os, sys, tomllib
 from pathlib import Path
-from xml.dom import Node, minidom
-from xml.parsers.expat import ExpatError
+from xml.dom import Node
 from zipfile import ZipFile
 
 if __package__ in (None, ""):
@@ -10,8 +9,7 @@ if __package__ in (None, ""):
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from ironlib.pptx_ooxml import stage_new_pptx
-from ironlib.xml_structure import write_replaced_members
+from ironlib.xml_structure import parse_xml_document, serialize_xml_document, stage_new_package, write_replaced_members
 from ironlib.pptx import Presentation
 from ironlib.pptx.dml.color import RGBColor
 from ironlib.pptx.util import Pt
@@ -125,11 +123,9 @@ def _native_rules(source_bytes, rules):
             member = members[number - 1]
             if member not in documents:
                 try:
-                    document = minidom.parseString(package.read(member))
-                except ExpatError as exc:
+                    document = parse_xml_document(package.read(member))
+                except ValueError as exc:
                     raise ValueError("invalid native slide XML") from exc
-                if document.doctype is not None:
-                    raise ValueError("DOCTYPE is unsupported")
                 documents[member] = document
             root = documents[member].documentElement
             tree = _child(_child(root, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
@@ -142,7 +138,7 @@ def _native_rules(source_bytes, rules):
                 touched.add(member)
                 changes.append({"rule": index, "slide": number, "shape_name": rule["shape_name"],
                                 "operation": operation, "count": 1})
-    return changes, {member: documents[member].toxml(encoding="utf-8") for member in touched}
+    return changes, {member: serialize_xml_document(documents[member]) for member in touched}
 
 
 def _save_native(source_bytes, destination, replacements):
@@ -156,7 +152,7 @@ def _save_native(source_bytes, destination, replacements):
 def _publish(destination, save):
     if destination is None:
         raise ValueError("destination is required unless dry-run")
-    with stage_new_pptx(destination) as staged:
+    with stage_new_package(destination) as staged:
         with staged.open("xb") as output:
             save(output)
 

@@ -1170,7 +1170,7 @@ def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, in
             assert target.read_bytes() == b"another process"
         else:
             assert not target.exists()
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 @pytest.mark.parametrize("concurrent_creation", [False, True])
@@ -1196,7 +1196,7 @@ def test_partial_save_failure_never_publishes_or_deletes_output(
         assert destination.read_bytes() == b"competing writer"
     else:
         assert not os.path.lexists(destination)
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 def test_successful_publish_removes_staging_directory(tmp_path):
@@ -1204,7 +1204,7 @@ def test_successful_publish_removes_staging_directory(tmp_path):
     destination = tmp_path / "output.pptx"
     transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
     assert Presentation(destination).slides[0].shapes[0].text == "Final title"
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 # ═══ · pptx replace sequential ═══════════════════════════════════════════════════════════════════════════
@@ -1506,7 +1506,7 @@ def test_slide_rename_does_not_publish_an_invalid_package(tmp_path):
         set_slide_name(source, destination)
     assert source.read_bytes() == before
     assert not destination.exists()
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 def test_xml_edit_rejects_overwrite(tmp_path):
@@ -2332,3 +2332,123 @@ def test_xml_native_extract_cli(tmp_path):
         assert extracted.read_bytes() == original.read(member)
     assert run("inventory", str(extracted)).returncode == 2
     assert run("extract", str(package), "--part", "../presentation.xml").returncode == 2
+
+
+def test_native_xml_edit_batch_uses_ordered_nodes_without_json(monkeypatch):
+    from ironlib import xml_structure as xml
+
+    raw = (b'<?meta keep?><r xmlns:x="urn:x"><x:item id="a" x:status="old">before</x:item>'
+           b'<!--anchor--><x:item id="b"/><x:item id="c"/></r>')
+    a = ["r", {"name": "{urn:x}item", "attributes": {"id": "a"}}]
+    b = ["r", {"name": "{urn:x}item", "attributes": {"id": "b"}}]
+    c = ["r", {"name": "{urn:x}item", "attributes": {"id": "c"}}]
+    rules = [
+        {"operation": "set-attribute", "path": a, "name": "x:status", "expected": "old", "value": "new"},
+        {"operation": "set-text", "path": a, "expected": "before", "value": "日本語 & \r"},
+        {"operation": "replace", "path": b, "xml": '<x:item xmlns:x="urn:x" id="b2"/>'},
+        {"operation": "remove", "path": c},
+        {"operation": "insert", "path": ["r"], "index": 1,
+         "xml": '<x:item xmlns:x="urn:x" id="inserted"/>'},
+        {"operation": "reorder", "path": ["r"], "order": [2, 0, 1]},
+        {"operation": "remove-attribute", "path": a, "name": "x:status", "expected": "new"},
+    ]
+    def unavailable(*args):
+        raise AssertionError("native edits must not project through JSON")
+    monkeypatch.setattr(xml, "xml_to_structure", unavailable)
+    result = xml.edit_xml(raw, rules)
+    with xml.parse_xml_document(result) as document:
+        items = document.getElementsByTagNameNS("urn:x", "item")
+        assert [item.getAttribute("id") for item in items] == ["b2", "a", "inserted"]
+        assert not items[1].hasAttributeNS("urn:x", "status")
+        assert items[1].firstChild.data == "日本語 & \r"
+        assert document.firstChild.target == "meta"
+        assert document.documentElement.childNodes[1].data == "anchor"
+    assert xml.edit_xml(raw, [{"operation": "set-text", "path": a,
+                               "expected": "before", "value": "before"}]) == raw
+
+
+@pytest.mark.parametrize("rule", [
+    {"operation": "set-text", "path": ["r", "{urn:x}item"], "value": "ambiguous"},
+    {"operation": "reorder", "path": ["r"], "order": [0, 0]},
+    {"operation": "remove", "path": ["r"]},
+    {"operation": "insert", "path": ["r"], "index": 0, "xml": '<p:unbound/>'},
+    {"operation": "set-attribute", "path": ["r"], "name": "xmlns:x", "value": "urn:changed"},
+    {"operation": "set-attribute", "path": ["r"], "name": "other:unbound", "value": "1"},
+    {"operation": "set-text", "path": ["r"], "value": "would discard structure"},
+    {"operation": "set-attribute", "path": ["r", {"name": "{urn:x}item", "index": 0}],
+     "name": "id", "expected": "not-a", "value": "x"},
+])
+def test_native_xml_edit_rejects_ambiguous_or_destructive_rule(rule):
+    from ironlib.xml_structure import edit_xml
+
+    raw = b'<r xmlns:x="urn:x"><x:item id="a"/><x:item id="b"/></r>'
+    with pytest.raises(ValueError):
+        edit_xml(raw, [rule])
+
+
+def test_native_xml_reorder_and_fragment_namespace_guard():
+    from ironlib.xml_structure import edit_xml, parse_xml_document
+
+    with pytest.raises(ValueError, match="mixed-content"):
+        edit_xml(b'<r>text<a/>more<b/></r>',
+                 [{"operation": "reorder", "path": ["r"], "order": [1, 0]}])
+    raw = b'<r xmlns="urn:r"/>'
+    rule = {"operation": "insert", "path": ["{urn:r}r"], "index": 0}
+    with pytest.raises(ValueError, match="namespace"):
+        edit_xml(raw, [{**rule, "xml": "<item/>"}])
+    result = edit_xml(raw, [{**rule, "xml": '<item xmlns=""/>'}])
+    with parse_xml_document(result) as document:
+        assert document.documentElement.firstChild.namespaceURI is None
+
+
+def test_native_xml_package_edits_xlsx_and_preserves_other_parts(tmp_path):
+    from ironlib.xml_structure import edit_ooxml_part
+
+    source = tmp_path / "source.xlsx"
+    source.write_bytes(write_package({"sheets": [{"name": "S", "rows": [[{"v": "before"}]]}]}))
+    raw = source.read_bytes()
+    member = "xl/worksheets/sheet1.xml"
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    path = [ns + name for name in ("worksheet", "sheetData", "row", "c", "is", "t")]
+    path[3] = {"name": ns + "c", "attributes": {"r": "A1"}}
+    rule = {"operation": "set-text", "path": path, "expected": "before", "value": "更新"}
+    output = tmp_path / "updated.xlsx"
+    probe = load_vendored("ironmate_xprobe_openxml", "vendor/xprobe.py")
+    def verify(staged):
+        assert probe.inspect_openxml(staged)["issues"] == []
+        assert read_spec(staged.read_bytes())["sheets"][0]["rows"][0][0]["v"] == "更新"
+    edit_ooxml_part(source, output, member, [rule], validate=verify)
+    assert source.read_bytes() == raw
+    with ZipFile(source) as before, ZipFile(output) as after:
+        assert before.namelist() == after.namelist()
+        assert [name for name in before.namelist() if before.read(name) != after.read(name)] == [member]
+    rejected = tmp_path / "rejected.xlsx"
+    with pytest.raises(ValueError):
+        edit_ooxml_part(source, rejected, member, [rule, rule])
+    assert not rejected.exists()
+    def reject(staged):
+        raise ValueError("independent validation rejected package")
+    with pytest.raises(ValueError, match="independent validation"):
+        edit_ooxml_part(source, rejected, member, [rule], validate=reject)
+    assert not rejected.exists()
+    with pytest.raises(ValueError, match="control"):
+        edit_ooxml_part(source, rejected, "xl/_rels/workbook.xml.rels", [rule])
+    assert not rejected.exists()
+    with pytest.raises(FileExistsError):
+        edit_ooxml_part(source, output, member, [rule])
+
+
+def test_native_xml_edit_cli_reads_toml_without_json_conversion(tmp_path):
+    source, rules, output = (tmp_path / p for p in ("source.xml", "edit.toml", "out.xml"))
+    source.write_bytes(b'<r><x id="1">before</x></r>')
+    rules.write_text('[[rules]]\noperation = "set-text"\n'
+                     'path = ["r", {name = "x", attributes = {id = "1"}}]\n'
+                     'expected = "before"\nvalue = "after"\n', encoding="utf-8")
+    def run(*args):
+        return subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"), "xml", *args],
+                              cwd=tmp_path, capture_output=True, timeout=15)
+    result = run("edit", str(source), "--rules", str(rules), "-o", str(output))
+    assert result.returncode == 0, result.stderr
+    assert ET.fromstring(output.read_bytes()).find("x").text == "after"
+    assert source.read_bytes() == b'<r><x id="1">before</x></r>'
+    assert run("edit", str(source), "--rules", str(rules), "-o", str(output)).returncode == 2

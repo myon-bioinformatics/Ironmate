@@ -61,6 +61,49 @@ There is no arbitrary XML-to-PPTX/XLSX semantic conversion or promise that modif
 an arbitrary part preserves a valid Office package. RDF/XML graph interpretation remains
 with ONTO/RDFLib; this XML tool neither extracts triples nor evaluates OWL/SHACL.
 
+### Native XML edits before JSON conversion
+
+Use the same TOML rules convention as the PPTX replacement tool. Select one element
+by an ordered root-to-child path: names use Clark notation (`{namespace-uri}local`)
+or unqualified names; a step may also have `attributes` and a zero-based `index`
+among matching siblings. Without an index every step must match exactly one element.
+
+```toml
+[[rules]]
+operation = "set-text"
+path = ["root", {name = "{urn:example}item", attributes = {id = "a"}}]
+expected = "before"
+value = "after"
+```
+
+```sh
+python -S ironmate.py xml edit input.xml --rules edits.toml -o updated.xml
+# Edit a named existing XML part and publish a new package.
+python -S ironmate.py xml edit input.xlsx --part xl/worksheets/sheet1.xml --rules edits.toml --package-output -o updated.xlsx
+python -S vendor/xprobe.py --openxml updated.xlsx
+```
+
+Available operations: `set-text` (leaf text/CDATA only), `set-attribute`,
+`remove-attribute` (existing QName prefixes), `insert` (one standalone XML
+element at a zero-based element position), `replace`, `remove`, and
+`reorder` (permutation of the immediate element children, not mixed text).
+Attribute/text edits accept an optional exact `expected` old value.
+Fragments must retain their namespace meaning in the destination.
+Rules execute sequentially (1–64); failure publishes no result.
+The native DOM serializer preserves the structural content including namespace
+bindings, comments, PI, and mixed text without a JSON projection.
+No-op edits preserve the original XML bytes. The whole edited XML part may
+be reserialized; only untouched ZIP parts are guaranteed byte-identical.
+
+`edit_ooxml_part(source, destination, member, rules, validate=...)` reuses
+the common ZIP writer and staged exclusive publication. The callback may
+reject a staged package before publication (e.g. xprobe or the Office-specific
+reader). Generic edits refuse content-type and relationship control parts;
+the caller is still responsible for Office semantic constraints, reference IDs,
+digital signatures, and independent validation. The generic editor does not
+invent an OOXML semantic validator. Limits: 2,000 archive members, 64 MB
+uncompressed package, and the existing XML limits.
+
 ## Reproducibility and tests
 
 [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle) owns the apt setup (`ci/nano_apt.py`, locked here as `vendor/nano_apt.py`); the parent repository owns only cross-repository vendor-lock auditing. CI retains Python 3.15 with Python 3.12 differential checks and tests the genuine PPTX/UNO/Mermaid paths.

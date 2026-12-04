@@ -145,7 +145,7 @@ def test_workflow_compare_matches_live_parent_registry(tmp_path):
     fetch_parent_vendor_tool_files = resolve.fetch_parent_vendor_tool_files
     resolve_parent_vendor_tools_head = resolve.resolve_parent_vendor_tools_head
 
-    resolved = resolve_parent_vendor_tools_head(token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
+    resolved = resolve_parent_vendor_tools_head()
     payloads = fetch_parent_vendor_tool_files(resolved["sha"])
     registry = payloads["vendor-consumers.json"]
     tools = tmp_path / 'parent-tools'
@@ -197,3 +197,27 @@ def test_unconsumed_environment_inventory_vendor_is_absent():
     assert not any(row["repository"] == "myon-bioinformatics/yourself" for row in lock["files"])
     assert not (ROOT / "vendor/yourself.py").exists()
     assert not (ROOT / "vendor/yourself-LICENSE").exists()
+
+
+def test_parent_resolver_delegates_verified_identity_and_fails_closed(monkeypatch):
+    from scripts import parent_vendor_tools_resolve as resolve
+    ghi = resolve._identity()
+    calls = []
+
+    def verify(repository, ref, **kwargs):
+        calls.append((repository, ref, kwargs))
+        return {"repository": repository, "repository_id": kwargs["expected_id"],
+                "sha": "a" * 40}
+
+    monkeypatch.setattr(ghi, "verified_repo_ref", verify)
+    result = resolve.resolve_parent_vendor_tools_head()
+    assert result == {"repository": resolve.PARENT_REPOSITORY,
+                      "repository_id": resolve.EXPECTED_REPOSITORY_ID,
+                      "branch": "main", "sha": "a" * 40}
+    assert calls == [(resolve.PARENT_REPOSITORY, "refs/heads/main",
+                      {"expected_id": resolve.EXPECTED_REPOSITORY_ID, "expected_branch": "main"})]
+    def reject(*args, **kwargs):
+        raise ghi.Error("repository_identity_mismatch")
+    monkeypatch.setattr(ghi, "verified_repo_ref", reject)
+    with pytest.raises(SystemExit, match="repository_identity_mismatch"):
+        resolve.resolve_parent_vendor_tools_head()

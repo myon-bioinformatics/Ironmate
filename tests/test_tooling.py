@@ -25,7 +25,6 @@ from ironlib.vendor_loader import load_vendored
 
 ascii_artist = load_vendored("ironmate_ascii_artist", "vendor/ascii_artist.py")
 markdown = load_vendored("ironmate_markdown", "vendor/markdown.py")
-nvd = load_vendored("ironmate_nvd_nist_known_vulns", "vendor/nvd_nist_known_vulns.py")
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
 
@@ -195,23 +194,8 @@ def test_test_catalog_lists_only_real_python_pytest_commands():
     assert retired.returncode == 2 and b'Traceback' not in retired.stderr
 
 
-# ═══ · nvd nist known vulns ══════════════════════════════════════════════════════════════════════════════
-# Smoke-check the retained upstream NVD consumer without network access.
-
-def test_nvd_consumer_reads_completion_record():
-    row = {"schema": nvd.SCHEMA_VERSION, "kind": "query_complete",
-           "query": {"cpe_name": "cpe:2.3:a:example:example:1:*:*:*:*:*:*:*"}, "cve_count": 0}
-    assert nvd.parse_jsonl(json.dumps(row)) == [row]
-
-
-def test_upstream_fixture_remains_consumable():
-    from pathlib import Path
-    rows = nvd.read_jsonl(Path(__file__).parent / "fixtures/nvd_summary.jsonl")
-    assert rows[-1]["kind"] == "query_complete"
-
-
 # ═══ · parent tools ══════════════════════════════════════════════════════════════════════════════════════
-# Offline compatibility of canonical parent tools with adjacent vendored GHI.
+# Exact byte verification of adopted parent tools.
 
 __all__ = []
 
@@ -228,54 +212,10 @@ def test_parent_tools_match_recorded_bytes():
             assert hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == entry["blob_sha"]
 
 
-def test_gh_ops_help_is_standalone():
-    result = run_cli(VENDOR / "gh_ops.py", "--help", python_options=("-S",), timeout=20)
-    assert result.returncode == 0, result.stderr
-    assert "git-push" in result.stdout
-
-
-def test_git_push_dry_run_uses_actual_adjacent_identity_without_network(tmp_path):
-    # A deliberately unusable remote and guarded real Git runner keep this offline.
-    def git(*args):
-        return subprocess.run(["git", *args], cwd=tmp_path, capture_output=True,
-                              text=True, check=True, timeout=15)
-    git("init", "--initial-branch=refresh")
-    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-        "commit", "--allow-empty", "-m", "fixture")
-    git("remote", "add", "origin", "https://invalid.invalid/never/pushed.git")
-    head = git("rev-parse", "HEAD").stdout.strip()
-    code = """
-import json, pathlib, sys
-sys.path.insert(0, sys.argv[1])
-import gh_ops
-assert pathlib.Path(gh_ops.gh_identity.__file__).resolve() == pathlib.Path(sys.argv[1], 'gh_identity.py').resolve()
-actual_run = gh_ops.gh_identity._git_run
-calls = []
-def local_only(cwd, args, **kwargs):
-    assert args[0] in {'branch', 'check-ref-format', 'rev-parse', 'remote'}
-    assert kwargs.get('inherit_auth') is False
-    calls.append(args[0])
-    return actual_run(cwd, args, **kwargs)
-gh_ops.gh_identity._git_run = local_only
-receipt = gh_ops.git_push(cwd=sys.argv[2], write=False, timeout=10)
-assert calls == ['branch', 'check-ref-format', 'rev-parse', 'remote']
-print(json.dumps(receipt))
-"""
-    result = subprocess.run([sys.executable, "-S", "-c", code, str(VENDOR), str(tmp_path)],
-                            capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stderr
-    receipt = json.loads(result.stdout)
-    assert receipt["ok"] and receipt["dry_run"]
-    assert receipt["pushed"] is False
-    assert receipt["head_sha"] == head
-    assert receipt["branch"] == "refresh"
-    assert receipt["mutation_status"] == receipt["verification_status"] == "not_attempted"
-    assert "invalid.invalid" not in result.stdout
-    assert not git("for-each-ref", "refs/remotes/").stdout
-
-
 def test_unused_parent_tools_are_not_vendored():
-    retired = {"vendor/ci_status.py", "vendor/gh_workflow.py", "vendor/vendor_stage.py"}
+    retired = {"vendor/ci_status.py", "vendor/gh_workflow.py", "vendor/vendor_stage.py",
+               "vendor/gh_ops.py", "vendor/nvd_nist_known_vulns.py",
+               "vendor/nvd_nist_known_vulns-LICENSE", "tests/fixtures/nvd_summary.jsonl"}
     assert retired.isdisjoint({entry["destination"] for entry in _lock_files()})
     assert all(not (ROOT / name).exists() for name in retired)
 

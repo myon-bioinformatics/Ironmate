@@ -54,8 +54,10 @@ consumer change.
 The shared profile MIT LICENSE is included in staged evidence. Its adopted
 commit and exact hashes are recorded in `vendor.lock.json`.
 
-The PR observation consumer enrolls the parent's canonical `gh_ops.py` with
-adjacent GHI. Its baseline is recorded in `vendor.lock.json`.
+Parent CI tool resolution delegates to the locked canonical `gh_identity.py`
+public repository identity and exact main-ref verifier. The duplicate Git
+and REST resolution code, unused `gh_ops.py` copy and NVD parser copy are
+retired. Git write operations and NVD parsing remain with their providers.
 
 The catalog audit compares the checked-in lock before candidate enrollment.
 Candidates are checked in a separate disposable root and never replace the

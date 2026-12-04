@@ -7,10 +7,10 @@ from pathlib import Path
 
 from PIL import Image, ImageChops
 
-from ironlib.pptx import Presentation
-from ironlib.pptx.dml.color import RGBColor
-from ironlib.pptx.enum.shapes import MSO_SHAPE
-from ironlib.pptx.util import Inches, Pt
+from tests.pptx_fixture_model import Presentation
+from tests.pptx_fixture_model.dml.color import RGBColor
+from tests.pptx_fixture_model.enum.shapes import MSO_SHAPE
+from tests.pptx_fixture_model.util import Inches, Pt
 
 from ironlib.pptx_layout import arrange
 

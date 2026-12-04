@@ -11,10 +11,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from ironlib.pptx import Presentation
-from ironlib.pptx.dml.color import RGBColor
-from ironlib.pptx.enum.shapes import MSO_SHAPE
-from ironlib.pptx.util import Inches
+from tests.pptx_fixture_model import Presentation
+from tests.pptx_fixture_model.dml.color import RGBColor
+from tests.pptx_fixture_model.enum.shapes import MSO_SHAPE
+from tests.pptx_fixture_model.util import Inches
 
 from ironlib.pptx_xml import edit_shape, set_run_style
 from ironlib.pptx_ooxml import ordered_slide_members, publish_pptx_edit, reorder_sld_id_lst

@@ -2,11 +2,11 @@
 import io
 from pathlib import Path; from zipfile import ZipFile
 
-from ironlib.pptx.dml.color import MSO_COLOR_TYPE, RGBColor
-from ironlib.pptx.enum.dml import MSO_FILL_TYPE
-from ironlib.pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
-from ironlib.pptx.enum.text import MSO_ANCHOR
-from ironlib.pptx.util import Emu
+from tests.pptx_fixture_model.dml.color import MSO_COLOR_TYPE, RGBColor
+from tests.pptx_fixture_model.enum.dml import MSO_FILL_TYPE
+from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from tests.pptx_fixture_model.enum.text import MSO_ANCHOR
+from tests.pptx_fixture_model.util import Emu
 from ironlib.pptx_mapping import ANS, _inches_from_emu, _q, describe_slide, write_slide_xml
 from ironlib.pptx_render import _package_bytes
 

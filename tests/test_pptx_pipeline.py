@@ -35,7 +35,7 @@ def test_empty_input_is_rejected(tmp_path):
         pptx_pipeline.run(text=" ", output=tmp_path / "slide.pptx")
 
 def test_markdown_marp_native_enrichment_chain(monkeypatch,tmp_path):
-    from ironlib.pptx import Presentation
+    from tests.pptx_fixture_model import Presentation
     calls=[]
     def fake_marp(source,output,*,marp):
         calls.append(Path(source).read_text())
@@ -55,7 +55,7 @@ def test_markdown_marp_native_enrichment_chain(monkeypatch,tmp_path):
 
 
 def test_enrichment_failure_leaves_no_final_output(monkeypatch,tmp_path):
-    from ironlib.pptx import Presentation
+    from tests.pptx_fixture_model import Presentation
     def fake_marp(source,output,*,marp):
         prs=Presentation();prs.slides.add_slide(prs.slide_layouts[6]);prs.save(output)
         return dict(slides=1)
@@ -67,7 +67,7 @@ def test_enrichment_failure_leaves_no_final_output(monkeypatch,tmp_path):
     assert not list(tmp_path.glob('ironmate-enrich-*'))
 
 def test_cli_enrichment_resolves_csv_relative_to_toml(monkeypatch,tmp_path,capsys):
-    from ironlib.pptx import Presentation
+    from tests.pptx_fixture_model import Presentation
     def fake_marp(source,output,*,marp):
         prs=Presentation();prs.slides.add_slide(prs.slide_layouts[6]);prs.save(output)
         return dict(slides=1,backend='marp')
@@ -95,7 +95,7 @@ def test_markdown_reuses_vendor_live_table_parser(tmp_path):
     assert pptx_pipeline.table_pattern(path)['rows']==[['Name','Detail'],['A','a|b']]
 
 def test_direct_csv_cli_needs_no_toml(monkeypatch,tmp_path,capsys):
-    from ironlib.pptx import Presentation
+    from tests.pptx_fixture_model import Presentation
     def fake_marp(source,output,*,marp):
         prs=Presentation();prs.slides.add_slide(prs.slide_layouts[6]);prs.save(output)
         return dict(slides=1,backend='marp')
@@ -114,9 +114,9 @@ def test_missing_live_markdown_body_is_rejected(tmp_path,content):
 
 # Native patterns and preservation contracts (same pipeline).
 import pytest
-from ironlib.pptx import Presentation
-from ironlib.pptx.enum.shapes import MSO_SHAPE
-from ironlib.pptx.util import Inches
+from tests.pptx_fixture_model import Presentation
+from tests.pptx_fixture_model.enum.shapes import MSO_SHAPE
+from tests.pptx_fixture_model.util import Inches
 from ironlib.pptx_pipeline import enrich, load_patterns
 
 

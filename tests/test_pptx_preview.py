@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from ironlib.pptx import Presentation
+from tests.pptx_fixture_model import Presentation
 import pytest
 
 from ironlib import pptx_preview

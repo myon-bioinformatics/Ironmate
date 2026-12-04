@@ -4,11 +4,11 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pytest
 
-from ironlib.pptx import Presentation
-from ironlib.pptx.dml.color import RGBColor
-from ironlib.pptx.enum.shapes import MSO_CONNECTOR
-from ironlib.pptx.enum.text import MSO_ANCHOR
-from ironlib.pptx.util import Inches
+from tests.pptx_fixture_model import Presentation
+from tests.pptx_fixture_model.dml.color import RGBColor
+from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR
+from tests.pptx_fixture_model.enum.text import MSO_ANCHOR
+from tests.pptx_fixture_model.util import Inches
 from ironlib.pptx_replace import transform
 from ironlib.xml_structure import child_element, element_children
 

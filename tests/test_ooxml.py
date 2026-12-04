@@ -37,10 +37,10 @@ from ironlib.pptx_xml import edit_shape, edit_shape_fills, set_slide_name
 from ironlib.xlsx_ooxml import read_spec, write_package
 from ironlib.xlsx_render import read_workbook, write_workbook
 from ironlib.xlsx_spec import decode_csv_bytes, sheet_from_csv, workbook_from_sheets, workbook_from_spec
-from ironlib.pptx import Presentation
-from ironlib.pptx.dml.color import RGBColor
-from ironlib.pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
-from ironlib.pptx.util import Inches, Pt
+from tests.pptx_fixture_model import Presentation
+from tests.pptx_fixture_model.dml.color import RGBColor
+from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from tests.pptx_fixture_model.util import Inches, Pt
 from ironlib.pptx_inspect import inspect
 from ironlib.pptx_layout import arrange
 from ironlib.pptx_replace import transform
@@ -633,7 +633,7 @@ def test_no_overwrite(deck):
     assert deck.read_bytes() == before
 
 def test_connected_and_rotated_shapes_rejected(deck,tmp_path):
-    from ironlib.pptx.enum.shapes import MSO_CONNECTOR
+    from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR
     prs = Presentation(deck)
     slide = prs.slides[0]
     connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT,0,0,100,100)
@@ -1507,8 +1507,8 @@ def test_xml_edit_rejects_overwrite(tmp_path):
 
 
 def test_xml_native_run_style_roundtrip(tmp_path):
-    from ironlib.pptx.dml.color import RGBColor
-    from ironlib.pptx.util import Inches
+    from tests.pptx_fixture_model.dml.color import RGBColor
+    from tests.pptx_fixture_model.util import Inches
     from ironlib.pptx_xml import set_run_style
     src, dst = tmp_path / "source.pptx", tmp_path / "style.pptx"
     prs = Presentation()
@@ -1532,7 +1532,7 @@ def test_xml_native_run_style_roundtrip(tmp_path):
 
 
 def test_xml_style_rejects_inherited_rgb_without_output(tmp_path):
-    from ironlib.pptx.util import Inches
+    from tests.pptx_fixture_model.util import Inches
     from ironlib.pptx_xml import set_run_style
     src, dst = tmp_path / "source.pptx", tmp_path / "style.pptx"
     prs = Presentation()

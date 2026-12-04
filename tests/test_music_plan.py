@@ -49,14 +49,25 @@ def test_song_arrangement_and_its_audio_plan_golden_bounds_and_cross_runtime():
     parts = u.song_arrangement("Verse = I V\nChorus = vi", "Chorus Verse Chorus")
     assert [part["name"] for part in parts] == ["Chorus", "Verse", "Chorus"] and parts[1]["chords"] == ["I", "V"]
     midi = [69, 72, 76, 60, 64, 67, 67, 71, 74, 69, 72, 76]
-    for key, shift, bpm, step in [("C", 0, 120, 0.25), ("D", 2, 60, 0.5)]:
+    for key, shift, bpm, step in [("C", 0, 120, 250_000), ("D", 2, 60, 500_000)]:
         plan = u.song_audio_plan(parts, key, bpm)
-        assert plan["starts"] == [0, 3 * step, 9 * step]
-        assert [note["hz"] for note in plan["notes"]] == pytest.approx([440 * 2 ** ((pitch + shift - 69) / 12) for pitch in midi])
-        assert [note["start"] for note in plan["notes"]] == [i * step for i in range(12)]
-        assert [note["duration"] for note in plan["notes"]] == pytest.approx([step * 0.85] * 12)
+        assert plan["starts_us"] == [0, 3 * step, 9 * step]
+        assert [note["note"] for note in plan["notes"]] == pytest.approx([440 * 2 ** ((pitch + shift - 69) / 12) for pitch in midi])
+        assert [note["start_us"] for note in plan["notes"]] == [i * step for i in range(12)]
+        assert [note["duration_us"] for note in plan["notes"]] == [step * 85 // 100] * 12
+    for bpm, expected_starts, expected_duration in [(137, [0, 656_934, 1_970_803], 186_131),
+                                                    (256, [0, 351_563, 1_054_688], 99_609)]:
+        plan = u.song_audio_plan(parts, "C", bpm)
+        assert set(plan) == {"notes", "starts_us"}
+        assert plan["starts_us"] == expected_starts
+        assert all(type(start) is int for start in plan["starts_us"])
+        assert all(set(note) == {"note", "start_us", "duration_us"} and
+                   type(note["start_us"]) is int and type(note["duration_us"]) is int and
+                   note["duration_us"] == expected_duration for note in plan["notes"])
+        assert [note["start_us"] for note in plan["notes"]] == [
+            (i * 30_000_000 + bpm // 2) // bpm for i in range(12)]
     diminished = u.song_audio_plan(u.song_arrangement("A = viidim7", "A"), "C", 120)["notes"]
-    assert len(diminished) == 4 and diminished[3]["hz"] / diminished[0]["hz"] == pytest.approx(2 ** (9 / 12), rel=1e-12)
+    assert len(diminished) == 4 and diminished[3]["note"] / diminished[0]["note"] == pytest.approx(2 ** (9 / 12), rel=1e-12)
     one = u.song_arrangement("A = I", "A")
     bad = [(lambda: u.song_audio_plan(one, "H", 120), "キー"), (lambda: u.song_audio_plan(one, "C", 120.5), "BPM"),
            (lambda: u.song_audio_plan(one, "C", True), "BPM"), (lambda: u.song_audio_plan(one, "C", 301), "BPM"),
@@ -76,6 +87,8 @@ def test_song_arrangement_and_its_audio_plan_golden_bounds_and_cross_runtime():
         text = "\n".join(f"{name} = {' '.join(rng.choice(chords) for _ in range(rng.randrange(1, 5)))}" for name in names)
         order = " ".join(rng.choice(names) for _ in range(rng.randrange(1, 7)))
         cases.append([text, order, rng.choice("CDEFGAB"), rng.randrange(30, 301)])
+    cases += [["Verse = I V\nChorus = vi", "Chorus Verse Chorus", "C", bpm]
+              for bpm in (137, 256, 30, 300)]
     cases += [["A = I", "B", "C", 120], ["A = IX", "A", "C", 120], ["A = I", "A", "H", 120], ["A = I", "A", "constructor", 120], ["A = I", "A", "C", 29]]
     def python(text, order, key, bpm):
         try:
@@ -89,6 +102,6 @@ def test_song_arrangement_and_its_audio_plan_golden_bounds_and_cross_runtime():
         if isinstance(mine, str):
             assert mine == yours
         else:
-            assert mine["starts"] == yours["starts"] and len(mine["notes"]) == len(yours["notes"])
+            assert mine["starts_us"] == yours["starts_us"] and len(mine["notes"]) == len(yours["notes"])
             for a, b in zip(mine["notes"], yours["notes"]):
-                assert a["start"] == b["start"] and a["duration"] == b["duration"] and a["hz"] == pytest.approx(b["hz"], rel=1e-12)
+                assert a["start_us"] == b["start_us"] and a["duration_us"] == b["duration_us"] and a["note"] == pytest.approx(b["note"], rel=1e-12)

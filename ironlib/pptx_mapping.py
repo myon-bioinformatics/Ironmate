@@ -378,12 +378,6 @@ def _write_run(paragraph, run):
     return node
 
 
-def _write_paragraphs(parent, paragraphs):
-    body = _sub(parent, 'a', 'txBody')
-    options = parent  # placeholder replaced by caller via _write_tx_body
-    return body
-
-
 def _write_tx_body(parent, options, paragraphs, *, prefix='p'):
     body = _sub(parent, prefix, 'txBody')
     attrib = {}

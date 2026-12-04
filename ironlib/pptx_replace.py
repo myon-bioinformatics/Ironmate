@@ -26,7 +26,7 @@ def _rgb(value):
 
 # Apply narrowly scoped native edits directly to existing OOXML. The compatibility
 # Presentation writer does not preserve all connector and extension properties.
-_NATIVE_OPS = {"text_frame_top", "shape_top", "arrow_color", "arrowhead_type"}
+_NATIVE_OPS = {"text_frame_top", "shape_top", "arrow_color", "arrowhead_type", "duplicate_shapes"}
 _ARROW_TYPES = {"triangle", "stealth", "diamond", "oval", "arrow"}
 _DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _PRESENTATION = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -101,7 +101,7 @@ def _native_attribute(tree, rule):
 
 
 def _native_rules(source_bytes, rules):
-    from ironlib.pptx_ooxml import ordered_slide_members
+    from ironlib.pptx_ooxml import duplicate_native_shapes, ordered_slide_members
     changes, documents, touched = [], {}, set()
     with ZipFile(io.BytesIO(source_bytes)) as package:
         if len(package.namelist()) != len(set(package.namelist())):
@@ -109,12 +109,16 @@ def _native_rules(source_bytes, rules):
         members = ordered_slide_members(package)
         for index, rule in enumerate(rules):
             operation = rule.get("operation")
-            required = {"operation", "slide", "shape_name"} | {
-                "shape_top": {"reference_shape"}, "arrow_color": {"color"},
-                "arrowhead_type": {"end", "type"},
-            }.get(operation, set())
-            if not required <= rule.keys() <= required | {"expected"}:
-                raise ValueError(f"{operation} requires {', '.join(sorted(required))}; only expected is optional")
+            if operation == "duplicate_shapes":
+                if set(rule) != {"operation", "slide", "shape_ids"}:
+                    raise ValueError("duplicate_shapes requires slide and shape_ids")
+            else:
+                required = {"operation", "slide", "shape_name"} | {
+                    "shape_top": {"reference_shape"}, "arrow_color": {"color"},
+                    "arrowhead_type": {"end", "type"},
+                }.get(operation, set())
+                if not required <= rule.keys() <= required | {"expected"}:
+                    raise ValueError(f"{operation} requires {', '.join(sorted(required))}; only expected is optional")
             if "expected" in rule and not isinstance(rule["expected"], str):
                 raise ValueError("expected must be the XML attribute's old value as a string")
             number = rule["slide"]
@@ -127,6 +131,14 @@ def _native_rules(source_bytes, rules):
                 except ValueError as exc:
                     raise ValueError("invalid native slide XML") from exc
                 documents[member] = document
+            if operation == "duplicate_shapes":
+                copied = duplicate_native_shapes(documents[member], rule["shape_ids"])
+                # Bound and reparse each duplication before later rules observe it.
+                serialize_xml_document(documents[member])
+                touched.add(member)
+                changes.extend({"rule": index, "slide": number, "operation": operation,
+                                "count": 1, **receipt} for receipt in copied)
+                continue
             root = documents[member].documentElement
             tree = _child(_child(root, _PRESENTATION, "cSld"), _PRESENTATION, "spTree")
             element, attribute, target = _native_attribute(tree, rule)

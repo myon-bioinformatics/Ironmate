@@ -1170,7 +1170,7 @@ def test_competing_destination_creation_is_not_removed(tmp_path, monkeypatch, in
             assert target.read_bytes() == b"another process"
         else:
             assert not target.exists()
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 @pytest.mark.parametrize("concurrent_creation", [False, True])
@@ -1196,7 +1196,7 @@ def test_partial_save_failure_never_publishes_or_deletes_output(
         assert destination.read_bytes() == b"competing writer"
     else:
         assert not os.path.lexists(destination)
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 def test_successful_publish_removes_staging_directory(tmp_path):
@@ -1204,7 +1204,7 @@ def test_successful_publish_removes_staging_directory(tmp_path):
     destination = tmp_path / "output.pptx"
     transform(src, [{"operation": "replace_text", "old": "Draft", "new": "Final"}], destination=destination)
     assert Presentation(destination).slides[0].shapes[0].text == "Final title"
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 # ═══ · pptx replace sequential ═══════════════════════════════════════════════════════════════════════════
@@ -1506,7 +1506,7 @@ def test_slide_rename_does_not_publish_an_invalid_package(tmp_path):
         set_slide_name(source, destination)
     assert source.read_bytes() == before
     assert not destination.exists()
-    assert not list(tmp_path.glob(".pptx-edit-*"))
+    assert not list(tmp_path.glob(".ooxml-edit-*"))
 
 
 def test_xml_edit_rejects_overwrite(tmp_path):

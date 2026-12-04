@@ -1,5 +1,5 @@
 """Tolerant PPTX package helpers. Surgical edits copy every untouched member."""
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 

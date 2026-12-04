@@ -2163,3 +2163,102 @@ def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
     failures = probe.inspect_openxml(broken.getvalue())["issues"]
     assert {"kind": "missing_target", "part": "xl/_rels/workbook.xml.rels",
             "target": "xl/worksheets/sheet1.xml"} in failures
+
+# XML structure interchange is independent of Office-specific semantic mapping.
+
+def test_xml_structure_preserves_namespaces_mixed_content_and_order():
+    from ironlib.xml_structure import xml_to_structure, structure_to_xml
+
+    raw = ('<?before test?><r xmlns="urn:root" xmlns:x="urn:child" '
+           'xmlns:mc="urn:compat" mc:Ignorable="x" x:space="&#9;&#10;&#13;">'
+           '日本語 &amp; 🧬&#13;<x:item id="1"/>between<![CDATA[<&]]>'
+           '<!--comment--><?task next?><x:item id="2"/><plain xmlns="">value</plain>'
+           'tail</r><?after?>').encode("utf-8")
+    tree = xml_to_structure(raw)
+    root = tree["children"][1]
+    assert root["attributes"]["xmlns:x"] == "urn:child"
+    assert root["attributes"]["mc:Ignorable"] == "x"
+    assert root["attributes"]["x:space"] == "\t\n\r"
+    assert [n["name"] for n in root["children"] if n["kind"] == "element"] == [
+        "x:item", "x:item", "plain"]
+    assert root["children"][0]["text"] == "日本語 & 🧬\r"
+    assert xml_to_structure(structure_to_xml(json.loads(json.dumps(tree)))) == tree
+
+
+@pytest.mark.parametrize("raw", [
+    b'<!DOCTYPE root [<!ENTITY e "expansion">]><root>&e;</root>',
+    b'<!DOCTYPE root SYSTEM "file:///etc/passwd"><root/>',
+    b'<p:unbound/>',
+    b'<x a="1" a="2"/>',
+    b'<x><y></x>',
+    b'<x/>\x00',
+    b'<x>' * 65 + b'</x>' * 65,
+    b'<x>' + b'a' * (1024 * 1024) + b'</x>',
+])
+def test_xml_structure_rejects_unbounded_or_invalid_xml(raw):
+    from ironlib.xml_structure import xml_to_structure
+    with pytest.raises(ValueError):
+        xml_to_structure(raw)
+
+
+def test_xml_structure_rejects_untrusted_json_nodes():
+    from ironlib.xml_structure import SCHEMA, structure_to_xml, xml_to_structure
+
+    original = xml_to_structure(b'<r/>')
+    for name in ('x:unbound', 'r a="injected"', 'r><evil'):
+        tree = json.loads(json.dumps(original))
+        tree["children"][0]["name"] = name
+        with pytest.raises(ValueError):
+            structure_to_xml(tree)
+    for node in ({"kind": "comment", "text": "-->injection"},
+                 {"kind": "pi", "target": "x", "text": "?>injection"},
+                 {"kind": "cdata", "text": "]]>injection"}):
+        tree = xml_to_structure(b'<r/>')
+        tree["children"][0]["children"].append(node)
+        with pytest.raises(ValueError):
+            structure_to_xml(tree)
+    with pytest.raises(ValueError):
+        structure_to_xml({"schema": SCHEMA, "children": []})
+
+
+def test_xml_structure_roundtrip_existing_pptx_and_xlsx_parts(tmp_path):
+    from ironlib.pptx_ooxml import copy_with_replacements
+    from ironlib.xml_structure import xml_to_structure, structure_to_xml, read_ooxml_part
+
+    pptx = ROOT / "docs/evidence/pr97-layout/source.pptx"
+    xlsx = tmp_path / "workbook.xlsx"
+    xlsx.write_bytes(write_package({"sheets": [{"name": "日本語", "rows": [[{"v": "値"}, {"f": "1+2"}]]}]}))
+    for package, member in ((pptx, "ppt/presentation.xml"), (xlsx, "xl/worksheets/sheet1.xml")):
+        tree = read_ooxml_part(package, member)
+        restored = structure_to_xml(tree)
+        assert xml_to_structure(restored) == tree
+        with ZipFile(package) as old:
+            assert xml_to_structure(old.read(member)) == tree
+        output = tmp_path / ("rebuilt" + package.suffix)
+        copy_with_replacements(package, output, {member: restored})
+        with ZipFile(package) as old, ZipFile(output) as new:
+            assert old.namelist() == new.namelist()
+            assert all(old.read(n) == new.read(n) for n in old.namelist() if n != member)
+            assert xml_to_structure(new.read(member)) == tree
+        with pytest.raises(ValueError):
+            read_ooxml_part(package, "../" + member)
+    assert read_spec(xlsx.read_bytes()) == read_spec((tmp_path / "rebuilt.xlsx").read_bytes())
+
+
+def test_xml_structure_unified_cli_is_exclusive_and_dependency_free(tmp_path):
+    from ironlib.xml_structure import xml_to_structure
+
+    source, tree, restored = (tmp_path / p for p in ("source.xml", "tree.json", "restored.xml"))
+    source.write_bytes(b'<r><item id="1"/><item id="2"/></r>')
+    def run(*args):
+        return subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"), "xml", *args],
+                              cwd=tmp_path, capture_output=True, timeout=15)
+    result = run("to-json", str(source), "-o", str(tree))
+    assert result.returncode == 0, result.stderr
+    result = run("from-json", str(tree), "-o", str(restored))
+    assert result.returncode == 0, result.stderr
+    assert xml_to_structure(restored.read_bytes()) == xml_to_structure(source.read_bytes())
+    assert run("from-json", str(tree), "-o", str(source)).returncode == 2
+    assert source.read_bytes() == b'<r><item id="1"/><item id="2"/></r>'
+    tree.write_text('{"schema":1,"schema":2}', encoding="utf-8")
+    assert run("from-json", str(tree), "--json").returncode == 2

@@ -12,9 +12,35 @@ python -S ironmate.py replace --help
 python -S ironmate.py pipeline --help
 python -S ironmate.py layout --help
 python -S ironmate.py xlsx --help
+python -S ironmate.py xml --help
 ```
 
 Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.
+
+### Generic XML and OOXML structure interchange
+
+```sh
+python -S ironmate.py xml to-json input.xml -o tree.json
+python -S ironmate.py xml from-json tree.json -o restored.xml
+python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
+```
+
+The stdlib-only `ironlib.xml_structure` module uses an explicit ordered JSON node tree
+(`ironmate-xml-structure/1`), with qualified names, namespace declarations, attributes,
+mixed text, CDATA, comments and processing instructions. Reparse and structural comparison
+are required before serialization succeeds. The limits are UTF-8 XML 1.0, 1 MiB XML,
+64 element levels, 20,000 nodes, and no DTD/entity declarations. Namespace prefixes
+and QName-valued attribute strings remain available. The original XML declaration,
+lexical whitespace outside the root, quote choices, entity spelling and empty-element
+syntax are not byte-preserved. Use TalkCompress for exact byte transport.
+
+An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
+one explicitly named XML or relationship part without extracting paths. The resulting
+tree can be converted back to XML, and the existing package replacement APIs can apply
+such a part. Office-specific validation/construction remains in the PPTX and XLSX owners.
+There is no arbitrary XML-to-PPTX/XLSX semantic conversion or promise that modifying
+an arbitrary part preserves a valid Office package. RDF/XML graph interpretation remains
+with ONTO/RDFLib; this XML tool neither extracts triples nor evaluates OWL/SHACL.
 
 ## Reproducibility and tests
 

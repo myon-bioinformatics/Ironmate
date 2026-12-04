@@ -759,3 +759,25 @@ def test_xprobe_lock_follows_canonical_source_main():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_vendor_loader_delegates_exact_source_and_failure_cleanup(tmp_path, monkeypatch):
+    provider = load_vendored("ironmate_cli_args", "vendor/cli_args.py")
+    name = "ironmate_cli_args_loader_regression"
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    first = tmp_path / "first.py"
+    second = tmp_path / "second.py"
+    first.write_text("VALUE = 7\n", encoding="utf-8")
+    second.write_text("raise RuntimeError('broken')\n", encoding="utf-8")
+    try:
+        module = load_vendored(name, first)
+        assert module is provider.load_vendored(name, first)
+        assert module.VALUE == 7
+        with pytest.raises(ImportError, match="another source"):
+            load_vendored(name, second)
+        sys.modules.pop(name)
+        with pytest.raises(RuntimeError, match="broken"):
+            load_vendored(name, second)
+        assert name not in sys.modules
+    finally:
+        sys.modules.pop(name, None)

@@ -92,9 +92,9 @@ def test_skip(): pass
 
 def _product_reports(collector):
     inputs = collector["with"]
-    assert inputs["log-only"] == "${{ needs.ci-scope.outputs.product == 'false' }}"
+    assert inputs["log-only"] == "${{ needs.ci-scope.outputs.product_changed == 'false' }}"
     expression = inputs["expected-reports"]
-    prefix = "${{ needs.ci-scope.outputs.product == 'false' && '[]' || '"
+    prefix = "${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '"
     suffix = "' }}"
     assert expression.startswith(prefix) and expression.endswith(suffix)
     return json.loads(expression[len(prefix):-len(suffix)])
@@ -159,7 +159,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
                        ('junit.xml' if path.endswith('/') else Path(path).name))
     collector = jobs['failure-identity']
     assert collector['needs'] == ['ci-scope', 'test', 'marp-integration', 'actionlint']
-    assert collector['if'] == ("${{ !cancelled() && (needs.ci-scope.outputs.product != 'false' "
+    assert collector['if'] == ("${{ !cancelled() && (needs.ci-scope.outputs.product_changed != 'false' "
                                "|| contains(needs.*.result, 'failure')) }}")
     assert collector['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert collector['permissions'] == {'contents': 'read', 'actions': 'read'}
@@ -195,8 +195,16 @@ def test_setup_junit_runs_before_tests_and_is_collected():
         assert record["if"] == upload["if"] == "${{ !cancelled() }}"
         assert record["run"].endswith(" " + upload["with"]["path"])
         tracked = [step["id"] for step in steps[:index - 2] if "id" in step]
+        outcomes = record["env"]["SETUP_OUTCOMES"].splitlines()
+        if job == "test":
+            assert outcomes.pop(0) == "Shared change detection=${{ needs.ci-scope.result }}"
+            scope = jobs["ci-scope"]
+            assert scope["uses"].endswith("/reusable-change-detection.yml@main")
+            assert jobs[job]["needs"] == "ci-scope"
+            assert steps[index]["env"]["RUN_ALL"] == "${{ needs.ci-scope.outputs.run_all }}"
+            assert steps[index]["env"]["SELECTED_SUITES"] == "${{ needs.ci-scope.outputs.selected_suites }}"
         assert [line.partition(".outcome")[0].split("steps.", 1)[1]
-                for line in record["env"]["SETUP_OUTCOMES"].splitlines()] == tracked
+                for line in outcomes] == tracked
         artifact = upload["with"]["name"]
         filename = Path(upload["with"]["path"]).name
         expected.append(artifact + "/" + filename)

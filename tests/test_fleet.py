@@ -1,15 +1,14 @@
 """🚢 Fleet contracts through the parent's shared checks (vendor/fleet_check.py): its locked bytes, and scripts."""
-import importlib.util
 import json
 import re
 from hashlib import sha256
 import unittest
 from pathlib import Path
 
+from ironlib.vendor_loader import load_vendored
+
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("ironmate_fleet_check", ROOT / "vendor/fleet_check.py")
-fleet = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(fleet)
+fleet = load_vendored("ironmate_fleet_check", "vendor/fleet_check.py")
 
 
 class VendorLock(unittest.TestCase):

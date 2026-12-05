@@ -104,6 +104,21 @@ class WorkflowConsolidation(unittest.TestCase):
                         source, replacements=replacements, check=check,
                         seed=42, count=1)
                     self.assertGreater(report["candidate_total"], 1, report)
+                    # Aggregate the actual workflow reference trials through
+                    # the canonical receipt verifier, not a second detector.
+                    evidence = [{"id": path, "report": report}]
+                    metrics = probe.detection_metrics([], mutation_reports=evidence)
+                    coverage = metrics["metrics"]["mutation_detection"]
+                    self.assertEqual(coverage["selected"], report["candidate_total"])
+                    self.assertEqual(coverage["rate"], 1.0)
+                    # This test observes mutations, not the other labeled cases.
+                    self.assertFalse(metrics["complete"])
+                    corrupted = dict(report)
+                    corrupted["mutations"] = list(report["mutations"])
+                    corrupted["mutations"][1] = dict(corrupted["mutations"][0])
+                    with self.assertRaisesRegex(ValueError, "duplicate mutation site"):
+                        probe.detection_metrics([], mutation_reports=[
+                            {"id": path, "report": corrupted}])
                     self.assertEqual(sampled["candidate_total"],
                                      report["candidate_total"], sampled)
                     self.assertEqual(sampled["selected_count"], 1, sampled)

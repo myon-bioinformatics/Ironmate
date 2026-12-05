@@ -1,7 +1,6 @@
 """🧰 Tooling: shared nano_apt, CLI-only .cjs scripts, the CLI contract, known-vulnerability checks, parent tools and pins, repository hygiene and the vendored files."""
 
 import hashlib
-import importlib.util
 import json
 import py_compile
 import re
@@ -602,19 +601,16 @@ def test_vendored_markdown_and_web_ui_replace_input_nul(source, expected):
 # ═══ · vendor mermaid bridge ═════════════════════════════════════════════════════════════════════════════
 # Contract tests for reusing vendor Markdown's opaque Mermaid helpers.
 
-VENDOR_MERMAID_BRIDGE_VENDOR = ROOT / "vendor" / "markdown.py"
+def test_mermaid_and_pipeline_share_canonical_markdown():
+    from ironlib import pptx_pipeline
 
-
-def vendor_markdown():
-    spec = importlib.util.spec_from_file_location("ironmate_vendor_markdown", VENDOR_MERMAID_BRIDGE_VENDOR)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    assert markdown is load_vendored("ironmate_markdown", "vendor/markdown.py")
+    assert pptx_pipeline.markdown_table_to_rows is markdown.markdown_table_to_rows
+    assert Path(markdown.__file__).resolve() == ROOT / "vendor/markdown.py"
+    assert "ironmate_vendor_markdown" not in sys.modules
 
 
 def test_mermaid_flowchart_roundtrip_without_custom_parser():
-    markdown = vendor_markdown()
     source = 'flowchart LR\n  A["Box A"] --> B["Box B"]\n  B --> C["Box C"]'
     fenced = markdown.mermaid_block(source)
     assert markdown.extract_mermaid_blocks(fenced) == [source]
@@ -622,7 +618,6 @@ def test_mermaid_flowchart_roundtrip_without_custom_parser():
 
 
 def test_mermaid_opaque_source_does_not_claim_editable_pptx():
-    markdown = vendor_markdown()
     source = 'flowchart RL\n  C["Box C"] --> A["Box A"]'
     fenced = markdown.mermaid_block(source)
     assert markdown.extract_mermaid_blocks(fenced) == [source]

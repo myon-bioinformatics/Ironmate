@@ -115,7 +115,8 @@ class WorkflowConsolidation(unittest.TestCase):
                     corruptions = {name: deepcopy(report) for name in (
                         "duplicate-site", "omitted-trial-with-rewritten-counts",
                         "invented-offset", "source-digest", "mutant-digest",
-                        "line", "column", "seed", "status", "passed", "trial-order")}
+                        "line", "column", "seed", "status", "passed", "trial-order",
+                        "plan-digest")}
                     corruptions["duplicate-site"]["mutations"][1] = deepcopy(report["mutations"][0])
                     omitted = corruptions["omitted-trial-with-rewritten-counts"]
                     omitted["mutations"].pop()
@@ -123,6 +124,7 @@ class WorkflowConsolidation(unittest.TestCase):
                         omitted[key] -= 1
                     corruptions["invented-offset"]["mutations"][0]["offset"] = len(source) + 1
                     corruptions["source-digest"]["source_sha256"] = "0" * 64
+                    corruptions["plan-digest"]["plan_sha256"] = "0" * 64
                     corruptions["mutant-digest"]["mutations"][0]["mutant_sha256"] = "0" * 64
                     corruptions["line"]["mutations"][0]["line"] += 1
                     corruptions["column"]["mutations"][0]["column"] += 1
@@ -137,6 +139,19 @@ class WorkflowConsolidation(unittest.TestCase):
                         {"name": name, "value": receipt, "raises": ValueError}
                         for name, receipt in corruptions.items()])
                     self.assertTrue(trials["passed"], trials)
+                    # All selected mutations can stay identical while the declared
+                    # request or its resource limits change. Neither is the same plan.
+                    for altered_context in (
+                        dict(context, count=max(context["count"], report["candidate_total"]) + 1),
+                        dict(context, max_bytes=1_000_001),
+                        dict(context, max_candidates=10001),
+                    ):
+                        with self.subTest(altered_context=tuple(
+                                key for key in altered_context
+                                if altered_context[key] != context.get(key))):
+                            with self.assertRaisesRegex(ValueError, "plan digest"):
+                                probe.verify_reference_mutation_receipt(
+                                    report, context=altered_context)
                     self.assertEqual(sampled["candidate_total"],
                                      report["candidate_total"], sampled)
                     self.assertEqual(sampled["selected_count"], 1, sampled)

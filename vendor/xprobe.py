@@ -1696,11 +1696,16 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
     Cases: id, kind (seeded/normal/recurrence/manual_replay), flagged (bool or
     None for unobserved/error). Manual findings: id, prior_scan (missed/not_run),
     regression_id (a positive replay case id or None). Mutation reports are
-    {id, report} pairs containing xprobe.reference-mutations/1 receipts.
+    {id, report, context} rows containing xprobe.reference-mutations/1 receipts.
+    Context supplies the independently known source, replacements, seed and
+    count (optional max_bytes/max_candidates) to reconstruct planned trials.
+    Without context, rates remain available but cannot certify completeness.
     Rates are fractions over conclusive trials; empty denominators are None.
     Missing/unselected/error cases remain visible and cannot certify a pass.
     Historical discoveries are counted separately from synthetic test misses.
-    No detector, case generator, storage engine or caller policy is inferred.
+    Context checks do not re-execute or authenticate the observed verdicts.
+    The caller owns the expected report inventory and context provenance.
+    No detector, storage engine or caller policy is inferred.
     """
     def sequence(value):
         if not isinstance(value, (list, tuple)):
@@ -1743,13 +1748,17 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
                "false_positive": observed_rate("normal"),
                "recurrence_detection": observed_rate("recurrence")}
     detected = survived = errors = candidates = selected = 0
-    incomplete_reports = []
+    incomplete_reports, unbound_reports = [], []
     report_ids = set()
     for row in sequence(mutation_reports):
         key = identity(row, report_ids)
         report = row.get("report")
         if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/1":
             raise ValueError("invalid mutation receipt schema")
+        if (type(report.get("seed")) is not int
+                or not isinstance(report.get("source_sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", report["source_sha256"]) is None):
+            raise ValueError("invalid mutation source or seed evidence")
         counts = [report.get(name) for name in
                   ("detected", "survived", "errors", "candidate_total", "selected_count")]
         if any(type(v) is not int or v < 0 for v in counts):
@@ -1775,6 +1784,11 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
                         (not isinstance(error, str) or not error))
                     or (mutation["status"] != "error" and error is not None)):
                 raise ValueError("inconsistent mutation error evidence")
+            if (any(type(mutation.get(field)) is not int or mutation[field] < 1
+                    for field in ("line", "column"))
+                    or not isinstance(mutation.get("mutant_sha256"), str)
+                    or re.fullmatch(r"[0-9a-f]{64}", mutation["mutant_sha256"]) is None):
+                raise ValueError("invalid mutation location or digest evidence")
             sites.add((rule, offset))
         if report.get("all_candidates_selected") is not (n > 0 and n == t):
             raise ValueError("inconsistent mutation selection completeness")
@@ -1782,9 +1796,30 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
         missing = report.get("missing_rules")
         if not isinstance(baseline, dict) or not isinstance(missing, list):
             raise ValueError("missing mutation baseline evidence")
-        baseline_ok = baseline.get("accepted") is True and baseline.get("error_type") is None
+        if (not {"accepted", "error_type"} <= baseline.keys()
+                or (baseline["accepted"] is not None and type(baseline["accepted"]) is not bool)
+                or (baseline["accepted"] is None and
+                    (not isinstance(baseline["error_type"], str) or not baseline["error_type"]))
+                or (baseline["accepted"] is not None and baseline["error_type"] is not None)):
+            raise ValueError("inconsistent mutation baseline evidence")
+        if (any(type(rule) is not int or rule < 0 for rule in missing)
+                or len(set(missing)) != len(missing)):
+            raise ValueError("invalid missing mutation rules")
+        baseline_ok = baseline["accepted"] is True
         if n and (not baseline_ok or missing):
             raise ValueError("mutation trials without accepted baseline")
+        expected_pass = bool(baseline_ok and not missing and t and n == t and d == n)
+        expected_status = ("incomplete" if baseline["error_type"] else
+                           "baseline_rejected" if not baseline_ok else
+                           "missing_reference" if not t or missing else
+                           "incomplete" if e else "survived" if s else
+                           "detected" if n == t else "incomplete")
+        if report.get("passed") is not expected_pass or report.get("status") != expected_status:
+            raise ValueError("inconsistent mutation outcome summary")
+        if "context" in row:
+            _verify_reference_mutation_context(report, row["context"])
+        else:
+            unbound_reports.append(key)
         if not (baseline_ok and not missing and t and n == t and not e
                 and report.get("all_candidates_selected") is True):
             incomplete_reports.append(key)
@@ -1819,7 +1854,7 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
     rated = [metrics[k] for k in ("deliberate_detection", "false_positive",
                                  "recurrence_detection", "mutation_detection")]
     complete = (all(m["denominator"] and not m["inconclusive"] for m in rated)
-                and not incomplete_reports
+                and not incomplete_reports and not unbound_reports
                 and all(v is not None for v in groups["manual_replay"]))
     passed = (complete and not pending and all(v is True for v in groups["manual_replay"])
               and metrics["false_positive"]["numerator"] == 0
@@ -1828,7 +1863,8 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
                        metrics["mutation_detection"])))
     return {"schema": "xprobe-detection-metrics/1", "complete": bool(complete),
             "passed": bool(passed), "metrics": metrics,
-            "incomplete_mutation_reports": sorted(incomplete_reports)}
+            "incomplete_mutation_reports": sorted(incomplete_reports),
+            "unbound_mutation_reports": sorted(unbound_reports)}
 
 
 def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
@@ -1920,21 +1956,11 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
             "mutants": mutants}
 
 
-def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
-                              max_bytes=1_000_000, max_candidates=10000):
-    """Replay single-site literal reference mutations against a caller's check.
-
-    Each (current, replacement) pair is an explicit fault hypothesis, not an
-    inferred rename. The check must return True for acceptance and False for
-    rejection. Exceptions are incomplete evidence, never a detected mutant.
-    A fully detected sample is still incomplete if candidates were not selected.
-    The original source is immutable; no checkout writes or execution by this
-    function. The caller owns the check's effects and runtime.
-    """
-    from hashlib import sha256
-
-    if not isinstance(source, str) or not callable(check):
-        raise TypeError("expected source text and a callable check")
+def _reference_mutation_plan(source, *, replacements, seed, count,
+                             max_bytes=1_000_000, max_candidates=10000):
+    """Validate and select literal sites without executing a detector."""
+    if not isinstance(source, str):
+        raise TypeError("expected source text")
     if type(seed) is not int or type(count) is not int or not 1 <= count <= 1000:
         raise ValueError("expected integer seed and count in 1..1000")
     _limit(max_bytes, "max_bytes")
@@ -1966,6 +1992,64 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
                 raise ValueError("mutant exceeds byte limit")
             candidates.append((index, pos))
             pos = source.find(current, pos + len(current))
+    random.Random(seed).shuffle(candidates)
+    return raw, rules, candidates, missing
+
+
+def _reference_mutation_value(source, rules, index, pos):
+    from hashlib import sha256
+
+    current, replacement = rules[index]
+    mutant = source[:pos] + replacement + source[pos + len(current):]
+    return mutant, {
+        "rule": index, "offset": pos, "line": source.count("\n", 0, pos) + 1,
+        "column": pos - source.rfind("\n", 0, pos),
+        "mutant_sha256": sha256(mutant.encode("utf-8")).hexdigest(),
+    }
+
+
+def _verify_reference_mutation_context(report, context):
+    """Bind a structurally checked receipt to a caller-owned source and plan."""
+    from hashlib import sha256
+
+    required = {"source", "replacements", "seed", "count"}
+    if (not isinstance(context, dict) or not required <= context.keys()
+            or context.keys() - required - {"max_bytes", "max_candidates"}):
+        raise ValueError("invalid mutation context: source, replacements, seed and count required")
+    raw, rules, candidates, missing = _reference_mutation_plan(**context)
+    if (report["source_sha256"] != sha256(raw).hexdigest()
+            or report["seed"] != context["seed"]):
+        raise ValueError("mutation source or seed does not match context")
+    if report["candidate_total"] != len(candidates) or report["missing_rules"] != missing:
+        raise ValueError("mutation candidate plan does not match context")
+    selected = (candidates[:context["count"]]
+                if report["baseline"]["accepted"] is True and not missing else [])
+    if report["selected_count"] != len(selected):
+        raise ValueError("mutation selection does not match context")
+    for observed, (index, pos) in zip(report["mutations"], selected):
+        _, expected = _reference_mutation_value(context["source"], rules, index, pos)
+        if any(observed.get(key) != value for key, value in expected.items()):
+            raise ValueError("mutation trial does not match context")
+
+
+def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
+                              max_bytes=1_000_000, max_candidates=10000):
+    """Replay single-site literal reference mutations against a caller's check.
+
+    Each (current, replacement) pair is an explicit fault hypothesis, not an
+    inferred rename. The check must return True for acceptance and False for
+    rejection. Exceptions are incomplete evidence, never a detected mutant.
+    A fully detected sample is still incomplete if candidates were not selected.
+    The original source is immutable; no checkout writes or execution by this
+    function. The caller owns the check's effects and runtime.
+    """
+    from hashlib import sha256
+
+    if not isinstance(source, str) or not callable(check):
+        raise TypeError("expected source text and a callable check")
+    raw, rules, candidates, missing = _reference_mutation_plan(
+        source, replacements=replacements, seed=seed, count=count,
+        max_bytes=max_bytes, max_candidates=max_candidates)
 
     def checked(value):
         outcome = check(value)
@@ -1976,9 +2060,6 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
     def observe(name, value, expected):
         result = run_cases(checked, [{"name": name, "value": value, "expected": expected}])
         return result["results"][0]
-
-    def digest(text):
-        return sha256(text.encode("utf-8")).hexdigest()
 
     baseline = observe("baseline", source, True)
     report = {"schema": "xprobe.reference-mutations/1", "seed": seed,
@@ -1995,20 +2076,13 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
         report["status"] = "missing_reference"
         return report
 
-    random.Random(seed).shuffle(candidates)
     selected = candidates[:count]
     for index, pos in selected:
-        current, replacement = rules[index]
-        mutant = source[:pos] + replacement + source[pos + len(current):]
+        mutant, trial = _reference_mutation_value(source, rules, index, pos)
         result = observe(f"{index}:{pos}", mutant, False)
         status = ("error" if result["error_type"] else
                   "detected" if result["passed"] else "survived")
-        report["mutations"].append({
-            "rule": index, "offset": pos, "line": source.count("\n", 0, pos) + 1,
-            "column": pos - source.rfind("\n", 0, pos),
-            "mutant_sha256": digest(mutant), "status": status,
-            "error_type": result["error_type"],
-        })
+        report["mutations"].append(dict(trial, status=status, error_type=result["error_type"]))
         report["errors" if status == "error" else status] += 1
     report["selected_count"] = len(selected)
     report["all_candidates_selected"] = len(selected) == len(candidates)

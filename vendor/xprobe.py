@@ -22,7 +22,7 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "openxml_relationship_target", "openxml_relationships",
            "python_import_references", "discover_import_references", "duplicate_python_symbols",
            "python_call_references", "discover_call_references",
-           "probe_reference_mutations", "relocation_probe", "rename_python_names",
+           "probe_reference_mutations", "verify_reference_mutation_receipt", "relocation_probe", "rename_python_names",
            "detection_metrics", "python_scope_bindings", "relocation_factor_cases",
            "python_ast_mutation_catalog"]
 
@@ -1690,6 +1690,94 @@ def run_cases(function, cases):
     return {"passed": all(r["passed"] for r in results), "results": results}
 
 
+def _evidence_sequence(value):
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("expected an explicit sequence of evidence rows")
+    if len(value) > 10000:
+        raise ValueError("evidence row limit")
+    return value
+
+
+def _validate_reference_mutation_receipt(report):
+    """Validate internal consistency of one receipt, without rating the detector."""
+    if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/1":
+        raise ValueError("invalid mutation receipt schema")
+    if (type(report.get("seed")) is not int
+            or not isinstance(report.get("source_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", report["source_sha256"]) is None):
+        raise ValueError("invalid mutation source or seed evidence")
+    counts = [report.get(name) for name in
+              ("detected", "survived", "errors", "candidate_total", "selected_count")]
+    if any(type(v) is not int or v < 0 for v in counts):
+        raise ValueError("invalid mutation counts")
+    d, s, e, t, n = counts
+    rows = _evidence_sequence(report.get("mutations"))
+    statuses = [m.get("status") if isinstance(m, dict) else None for m in rows]
+    if (d + s + e != n or n > t or len(rows) != n
+            or statuses.count("detected") != d or statuses.count("survived") != s
+            or statuses.count("error") != e):
+        raise ValueError("inconsistent mutation counts")
+    # Coverage counts distinct declared rule/site trials, not merely rows.
+    # Different rules may legitimately yield the same mutant digest.
+    sites = set()
+    for mutation in rows:
+        rule, offset = mutation.get("rule"), mutation.get("offset")
+        error = mutation.get("error_type")
+        if (type(rule) is not int or rule < 0 or type(offset) is not int or offset < 0
+                or (rule, offset) in sites):
+            raise ValueError("invalid or duplicate mutation site")
+        if ("error_type" not in mutation
+                or (mutation["status"] == "error" and
+                    (not isinstance(error, str) or not error))
+                or (mutation["status"] != "error" and error is not None)):
+            raise ValueError("inconsistent mutation error evidence")
+        if (any(type(mutation.get(field)) is not int or mutation[field] < 1
+                for field in ("line", "column"))
+                or not isinstance(mutation.get("mutant_sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", mutation["mutant_sha256"]) is None):
+            raise ValueError("invalid mutation location or digest evidence")
+        sites.add((rule, offset))
+    if report.get("all_candidates_selected") is not (n > 0 and n == t):
+        raise ValueError("inconsistent mutation selection completeness")
+    baseline = report.get("baseline")
+    missing = report.get("missing_rules")
+    if not isinstance(baseline, dict) or not isinstance(missing, list):
+        raise ValueError("missing mutation baseline evidence")
+    if (not {"accepted", "error_type"} <= baseline.keys()
+            or (baseline["accepted"] is not None and type(baseline["accepted"]) is not bool)
+            or (baseline["accepted"] is None and
+                (not isinstance(baseline["error_type"], str) or not baseline["error_type"]))
+            or (baseline["accepted"] is not None and baseline["error_type"] is not None)):
+        raise ValueError("inconsistent mutation baseline evidence")
+    if (any(type(rule) is not int or rule < 0 for rule in missing)
+            or len(set(missing)) != len(missing)):
+        raise ValueError("invalid missing mutation rules")
+    baseline_ok = baseline["accepted"] is True
+    if n and (not baseline_ok or missing):
+        raise ValueError("mutation trials without accepted baseline")
+    expected_pass = bool(baseline_ok and not missing and t and n == t and d == n)
+    expected_status = ("incomplete" if baseline["error_type"] else
+                       "baseline_rejected" if not baseline_ok else
+                       "missing_reference" if not t or missing else
+                       "incomplete" if e else "survived" if s else
+                       "detected" if n == t else "incomplete")
+    if report.get("passed") is not expected_pass or report.get("status") != expected_status:
+        raise ValueError("inconsistent mutation outcome summary")
+
+
+def verify_reference_mutation_receipt(report, *, context):
+    """Validate a receipt against independently supplied source and trial plan.
+
+    Returns None for consistent evidence (including failures, errors and
+    incomplete samples); raises ValueError for malformed or mismatched evidence.
+    Context is required. No detector is run, no input is modified, and no rate
+    or aggregate pass/fail judgment is produced. This establishes consistency,
+    not authenticity of execution or truthfulness of the recorded verdicts.
+    """
+    _validate_reference_mutation_receipt(report)
+    _verify_reference_mutation_context(report, context)
+
+
 def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
     """Aggregate labeled detector observations and existing mutation receipts.
 
@@ -1707,13 +1795,6 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
     The caller owns the expected report inventory and context provenance.
     No detector, storage engine or caller policy is inferred.
     """
-    def sequence(value):
-        if not isinstance(value, (list, tuple)):
-            raise ValueError("expected an explicit sequence of evidence rows")
-        if len(value) > 10000:
-            raise ValueError("evidence row limit")
-        return value
-
     def identity(row, seen):
         if not isinstance(row, dict):
             raise ValueError("evidence row must be an object")
@@ -1730,7 +1811,7 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
 
     groups = {kind: [] for kind in ("seeded", "normal", "recurrence", "manual_replay")}
     ids, by_id = set(), {}
-    for row in sequence(cases):
+    for row in _evidence_sequence(cases):
         key = identity(row, ids)
         kind, flag = row.get("kind"), row.get("flagged")
         if (not isinstance(kind, str) or kind not in groups or "flagged" not in row
@@ -1750,76 +1831,18 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
     detected = survived = errors = candidates = selected = 0
     incomplete_reports, unbound_reports = [], []
     report_ids = set()
-    for row in sequence(mutation_reports):
+    for row in _evidence_sequence(mutation_reports):
         key = identity(row, report_ids)
         report = row.get("report")
-        if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/1":
-            raise ValueError("invalid mutation receipt schema")
-        if (type(report.get("seed")) is not int
-                or not isinstance(report.get("source_sha256"), str)
-                or re.fullmatch(r"[0-9a-f]{64}", report["source_sha256"]) is None):
-            raise ValueError("invalid mutation source or seed evidence")
-        counts = [report.get(name) for name in
-                  ("detected", "survived", "errors", "candidate_total", "selected_count")]
-        if any(type(v) is not int or v < 0 for v in counts):
-            raise ValueError("invalid mutation counts")
-        d, s, e, t, n = counts
-        rows = sequence(report.get("mutations"))
-        statuses = [m.get("status") if isinstance(m, dict) else None for m in rows]
-        if (d + s + e != n or n > t or len(rows) != n
-                or statuses.count("detected") != d or statuses.count("survived") != s
-                or statuses.count("error") != e):
-            raise ValueError("inconsistent mutation counts")
-        # Coverage counts distinct declared rule/site trials, not merely rows.
-        # Different rules may legitimately yield the same mutant digest.
-        sites = set()
-        for mutation in rows:
-            rule, offset = mutation.get("rule"), mutation.get("offset")
-            error = mutation.get("error_type")
-            if (type(rule) is not int or rule < 0 or type(offset) is not int or offset < 0
-                    or (rule, offset) in sites):
-                raise ValueError("invalid or duplicate mutation site")
-            if ("error_type" not in mutation
-                    or (mutation["status"] == "error" and
-                        (not isinstance(error, str) or not error))
-                    or (mutation["status"] != "error" and error is not None)):
-                raise ValueError("inconsistent mutation error evidence")
-            if (any(type(mutation.get(field)) is not int or mutation[field] < 1
-                    for field in ("line", "column"))
-                    or not isinstance(mutation.get("mutant_sha256"), str)
-                    or re.fullmatch(r"[0-9a-f]{64}", mutation["mutant_sha256"]) is None):
-                raise ValueError("invalid mutation location or digest evidence")
-            sites.add((rule, offset))
-        if report.get("all_candidates_selected") is not (n > 0 and n == t):
-            raise ValueError("inconsistent mutation selection completeness")
-        baseline = report.get("baseline")
-        missing = report.get("missing_rules")
-        if not isinstance(baseline, dict) or not isinstance(missing, list):
-            raise ValueError("missing mutation baseline evidence")
-        if (not {"accepted", "error_type"} <= baseline.keys()
-                or (baseline["accepted"] is not None and type(baseline["accepted"]) is not bool)
-                or (baseline["accepted"] is None and
-                    (not isinstance(baseline["error_type"], str) or not baseline["error_type"]))
-                or (baseline["accepted"] is not None and baseline["error_type"] is not None)):
-            raise ValueError("inconsistent mutation baseline evidence")
-        if (any(type(rule) is not int or rule < 0 for rule in missing)
-                or len(set(missing)) != len(missing)):
-            raise ValueError("invalid missing mutation rules")
-        baseline_ok = baseline["accepted"] is True
-        if n and (not baseline_ok or missing):
-            raise ValueError("mutation trials without accepted baseline")
-        expected_pass = bool(baseline_ok and not missing and t and n == t and d == n)
-        expected_status = ("incomplete" if baseline["error_type"] else
-                           "baseline_rejected" if not baseline_ok else
-                           "missing_reference" if not t or missing else
-                           "incomplete" if e else "survived" if s else
-                           "detected" if n == t else "incomplete")
-        if report.get("passed") is not expected_pass or report.get("status") != expected_status:
-            raise ValueError("inconsistent mutation outcome summary")
         if "context" in row:
-            _verify_reference_mutation_context(report, row["context"])
+            verify_reference_mutation_receipt(report, context=row["context"])
         else:
+            _validate_reference_mutation_receipt(report)
             unbound_reports.append(key)
+        d, s, e, t, n = (report[name] for name in
+                         ("detected", "survived", "errors", "candidate_total", "selected_count"))
+        baseline_ok = report["baseline"]["accepted"] is True
+        missing = report["missing_rules"]
         if not (baseline_ok and not missing and t and n == t and not e
                 and report.get("all_candidates_selected") is True):
             incomplete_reports.append(key)
@@ -1833,7 +1856,7 @@ def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
                                          unselected=candidates - selected)
 
     manual_ids, pending, confirmed_misses, unobserved = set(), [], 0, 0
-    for row in sequence(manual_findings):
+    for row in _evidence_sequence(manual_findings):
         key = identity(row, manual_ids)
         prior = row.get("prior_scan")
         if prior not in ("missed", "not_run"):
@@ -1991,7 +2014,9 @@ def _reference_mutation_plan(source, *, replacements, seed, count,
             if len(raw) - len(current.encode("utf-8")) + len(replacement.encode("utf-8")) > max_bytes:
                 raise ValueError("mutant exceeds byte limit")
             candidates.append((index, pos))
-            pos = source.find(current, pos + len(current))
+            # Each start offset is an independent single-site hypothesis, even
+            # when its literal overlaps another candidate.
+            pos = source.find(current, pos + 1)
     random.Random(seed).shuffle(candidates)
     return raw, rules, candidates, missing
 
@@ -2037,7 +2062,8 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
     """Replay single-site literal reference mutations against a caller's check.
 
     Each (current, replacement) pair is an explicit fault hypothesis, not an
-    inferred rename. The check must return True for acceptance and False for
+    inferred rename. Overlapping occurrences are separate candidate sites.
+    The check must return True for acceptance and False for
     rejection. Exceptions are incomplete evidence, never a detected mutant.
     A fully detected sample is still incomplete if candidates were not selected.
     The original source is immutable; no checkout writes or execution by this

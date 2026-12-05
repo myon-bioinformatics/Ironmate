@@ -23,7 +23,7 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "python_import_references", "discover_import_references", "duplicate_python_symbols",
            "python_call_references", "discover_call_references",
            "probe_reference_mutations", "verify_reference_mutation_receipt", "relocation_probe", "rename_python_names",
-           "detection_metrics", "python_scope_bindings", "relocation_factor_cases",
+           "python_scope_bindings", "relocation_factor_cases",
            "python_ast_mutation_catalog"]
 
 
@@ -1776,118 +1776,6 @@ def verify_reference_mutation_receipt(report, *, context):
     """
     _validate_reference_mutation_receipt(report)
     _verify_reference_mutation_context(report, context)
-
-
-def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
-    """Aggregate labeled detector observations and existing mutation receipts.
-
-    Cases: id, kind (seeded/normal/recurrence/manual_replay), flagged (bool or
-    None for unobserved/error). Manual findings: id, prior_scan (missed/not_run),
-    regression_id (a positive replay case id or None). Mutation reports are
-    {id, report, context} rows containing xprobe.reference-mutations/1 receipts.
-    Context supplies the independently known source, replacements, seed and
-    count (optional max_bytes/max_candidates) to reconstruct planned trials.
-    Without context, rates remain available but cannot certify completeness.
-    Rates are fractions over conclusive trials; empty denominators are None.
-    Missing/unselected/error cases remain visible and cannot certify a pass.
-    Historical discoveries are counted separately from synthetic test misses.
-    Context checks do not re-execute or authenticate the observed verdicts.
-    The caller owns the expected report inventory and context provenance.
-    No detector, storage engine or caller policy is inferred.
-    """
-    def identity(row, seen):
-        if not isinstance(row, dict):
-            raise ValueError("evidence row must be an object")
-        key = row.get("id")
-        if not isinstance(key, str) or not key.strip() or key in seen:
-            raise ValueError("missing or duplicate evidence id")
-        seen.add(key)
-        return key
-
-    def fraction(numerator, denominator, total):
-        return {"numerator": numerator, "denominator": denominator, "total": total,
-                "inconclusive": total - denominator,
-                "rate": numerator / denominator if denominator else None}
-
-    groups = {kind: [] for kind in ("seeded", "normal", "recurrence", "manual_replay")}
-    ids, by_id = set(), {}
-    for row in _evidence_sequence(cases):
-        key = identity(row, ids)
-        kind, flag = row.get("kind"), row.get("flagged")
-        if (not isinstance(kind, str) or kind not in groups or "flagged" not in row
-                or (flag is not None and type(flag) is not bool)):
-            raise ValueError("invalid detection case")
-        groups[kind].append(flag)
-        by_id[key] = (kind, flag)
-
-    def observed_rate(kind):
-        values = groups[kind]
-        return fraction(sum(v is True for v in values),
-                        sum(v is not None for v in values), len(values))
-
-    metrics = {"deliberate_detection": observed_rate("seeded"),
-               "false_positive": observed_rate("normal"),
-               "recurrence_detection": observed_rate("recurrence")}
-    detected = survived = errors = candidates = selected = 0
-    incomplete_reports, unbound_reports = [], []
-    report_ids = set()
-    for row in _evidence_sequence(mutation_reports):
-        key = identity(row, report_ids)
-        report = row.get("report")
-        if "context" in row:
-            verify_reference_mutation_receipt(report, context=row["context"])
-        else:
-            _validate_reference_mutation_receipt(report)
-            unbound_reports.append(key)
-        d, s, e, t, n = (report[name] for name in
-                         ("detected", "survived", "errors", "candidate_total", "selected_count"))
-        baseline_ok = report["baseline"]["accepted"] is True
-        missing = report["missing_rules"]
-        if not (baseline_ok and not missing and t and n == t and not e
-                and report.get("all_candidates_selected") is True):
-            incomplete_reports.append(key)
-        detected += d
-        survived += s
-        errors += e
-        candidates += t
-        selected += n
-    metrics["mutation_detection"] = fraction(detected, detected + survived, candidates)
-    metrics["mutation_detection"].update(selected=selected, errors=errors,
-                                         unselected=candidates - selected)
-
-    manual_ids, pending, confirmed_misses, unobserved = set(), [], 0, 0
-    for row in _evidence_sequence(manual_findings):
-        key = identity(row, manual_ids)
-        prior = row.get("prior_scan")
-        if prior not in ("missed", "not_run"):
-            raise ValueError("manual discovery requires explicit prior scan status")
-        confirmed_misses += prior == "missed"
-        unobserved += prior == "not_run"
-        regression = row.get("regression_id")
-        if regression is not None and (not isinstance(regression, str) or regression not in by_id
-                                       or by_id[regression][0] == "normal"):
-            raise ValueError("unknown or nonpositive manual regression case")
-        if regression is None or by_id[regression][1] is not True:
-            pending.append(key)
-    metrics["manual_discoveries"] = {
-        "count": len(manual_ids), "confirmed_prior_misses": confirmed_misses,
-        "prior_scan_not_run": unobserved, "covered": len(manual_ids) - len(pending),
-        "pending_regressions": sorted(pending),
-    }
-    rated = [metrics[k] for k in ("deliberate_detection", "false_positive",
-                                 "recurrence_detection", "mutation_detection")]
-    complete = (all(m["denominator"] and not m["inconclusive"] for m in rated)
-                and not incomplete_reports and not unbound_reports
-                and all(v is not None for v in groups["manual_replay"]))
-    passed = (complete and not pending and all(v is True for v in groups["manual_replay"])
-              and metrics["false_positive"]["numerator"] == 0
-              and all(m["numerator"] == m["denominator"] for m in
-                      (metrics["deliberate_detection"], metrics["recurrence_detection"],
-                       metrics["mutation_detection"])))
-    return {"schema": "xprobe-detection-metrics/1", "complete": bool(complete),
-            "passed": bool(passed), "metrics": metrics,
-            "incomplete_mutation_reports": sorted(incomplete_reports),
-            "unbound_mutation_reports": sorted(unbound_reports)}
 
 
 def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
@@ -4265,8 +4153,6 @@ def main(argv=None):
                         help="--duplicate-symbols: retain exact names or normalize declared identifiers")
     modes.add_argument("--retired-import", action="append", metavar="NAME",
                        help="Find explicit references to an old dotted import name; repeat for OR (0 clean, 1 findings, 2 incomplete)")
-    modes.add_argument("--detection-metrics", metavar="FILE",
-                       help="Aggregate explicit detector evidence JSON; 0 pass, 1 findings, 2 incomplete")
     modes.add_argument("--call-reference", action="append", metavar="NAME",
                        help="Find exact Python call spellings; repeat for OR (0 clean, 1 findings, 2 incomplete)")
     parser.add_argument("--argument-pattern", action="append", metavar="GLOB",
@@ -4337,27 +4223,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.text_report and args.read_text_file is None:
         parser.error("--text-report requires --read-text")
-    if args.detection_metrics is not None:
-        try:
-            _limit(args.max_bytes, "max_bytes")
-            if args.detection_metrics == "-":
-                raw = sys.stdin.buffer.read(args.max_bytes + 1)
-            else:
-                with open(args.detection_metrics, "rb") as stream:
-                    raw = stream.read(args.max_bytes + 1)
-            if len(raw) > args.max_bytes:
-                raise ValueError("detection evidence exceeds max_bytes")
-            evidence = json.loads(raw)
-            if not isinstance(evidence, dict) or evidence.get("schema") != "xprobe-detection-evidence/1":
-                raise ValueError("invalid detection evidence schema")
-            report = detection_metrics(evidence["cases"],
-                                       mutation_reports=evidence["mutation_reports"],
-                                       manual_findings=evidence["manual_findings"])
-        except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
-            print(type(error).__name__, file=sys.stderr)
-            return 2
-        print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
-        return 2 if not report["complete"] else (0 if report["passed"] else 1)
     if args.xml_inventory is not None:
         try:
             _limit(args.max_bytes, "max_bytes")

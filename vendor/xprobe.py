@@ -1700,12 +1700,14 @@ def _evidence_sequence(value):
 
 def _validate_reference_mutation_receipt(report):
     """Validate internal consistency of one receipt, without rating the detector."""
-    if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/1":
+    if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/2":
         raise ValueError("invalid mutation receipt schema")
     if (type(report.get("seed")) is not int
             or not isinstance(report.get("source_sha256"), str)
-            or re.fullmatch(r"[0-9a-f]{64}", report["source_sha256"]) is None):
-        raise ValueError("invalid mutation source or seed evidence")
+            or re.fullmatch(r"[0-9a-f]{64}", report["source_sha256"]) is None
+            or not isinstance(report.get("plan_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", report["plan_sha256"]) is None):
+        raise ValueError("invalid mutation source, plan or seed evidence")
     counts = [report.get(name) for name in
               ("detected", "survived", "errors", "candidate_total", "selected_count")]
     if any(type(v) is not int or v < 0 for v in counts):
@@ -1909,6 +1911,16 @@ def _reference_mutation_plan(source, *, replacements, seed, count,
     return raw, rules, candidates, missing
 
 
+def _reference_mutation_plan_digest(rules, *, seed, count, max_bytes, max_candidates):
+    """Bind every declared rule and limit, even when no trial is executed."""
+    from hashlib import sha256
+
+    plan = {"replacements": rules, "seed": seed, "count": count,
+            "max_bytes": max_bytes, "max_candidates": max_candidates}
+    return sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=True).encode("ascii")).hexdigest()
+
+
 def _reference_mutation_value(source, rules, index, pos):
     from hashlib import sha256
 
@@ -1933,6 +1945,12 @@ def _verify_reference_mutation_context(report, context):
     if (report["source_sha256"] != sha256(raw).hexdigest()
             or report["seed"] != context["seed"]):
         raise ValueError("mutation source or seed does not match context")
+    plan_digest = _reference_mutation_plan_digest(
+        rules, seed=context["seed"], count=context["count"],
+        max_bytes=context.get("max_bytes", 1_000_000),
+        max_candidates=context.get("max_candidates", 10000))
+    if report["plan_sha256"] != plan_digest:
+        raise ValueError("mutation declared plan digest does not match context")
     if report["candidate_total"] != len(candidates) or report["missing_rules"] != missing:
         raise ValueError("mutation candidate plan does not match context")
     selected = (candidates[:context["count"]]
@@ -1975,9 +1993,11 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
         result = run_cases(checked, [{"name": name, "value": value, "expected": expected}])
         return result["results"][0]
 
+    plan_digest = _reference_mutation_plan_digest(
+        rules, seed=seed, count=count, max_bytes=max_bytes, max_candidates=max_candidates)
     baseline = observe("baseline", source, True)
-    report = {"schema": "xprobe.reference-mutations/1", "seed": seed,
-              "source_sha256": sha256(raw).hexdigest(),
+    report = {"schema": "xprobe.reference-mutations/2", "seed": seed,
+              "source_sha256": sha256(raw).hexdigest(), "plan_sha256": plan_digest,
               "candidate_total": len(candidates), "missing_rules": missing,
               "selected_count": 0, "all_candidates_selected": False,
               "baseline": {"accepted": baseline["value"], "error_type": baseline["error_type"]},

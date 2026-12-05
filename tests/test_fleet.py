@@ -1,6 +1,7 @@
 """🚢 Fleet contracts through the parent's shared checks (vendor/fleet_check.py): its locked bytes, and scripts."""
 import json
 import re
+from copy import deepcopy
 from hashlib import sha256
 import unittest
 from pathlib import Path
@@ -90,35 +91,57 @@ class WorkflowConsolidation(unittest.TestCase):
             source = (ROOT / path).read_text(encoding="utf-8")
             def check(value):
                 return not probe.search_text(value, retired, regex=True, max_matches=1)
-            report = probe.probe_reference_mutations(
-                source, replacements=replacements, check=check, seed=42, count=128)
+            context = {"source": source, "replacements": replacements,
+                       "seed": 42, "count": 128}
+            report = probe.probe_reference_mutations(check=check, **context)
             with self.subTest(path=path):
                 self.assertTrue(report["all_candidates_selected"], report)
                 self.assertTrue(report["passed"], report)
                 self.assertGreater(report["detected"], 0)
+                # Bind the observed trials to this actual source and plan;
+                # counts alone cannot establish which references were checked.
+                metrics = probe.detection_metrics([], mutation_reports=[
+                    {"id": path, "report": report, "context": context}])
+                coverage = metrics["metrics"]["mutation_detection"]
+                self.assertEqual(coverage["selected"], report["candidate_total"])
+                self.assertEqual(coverage["rate"], 1.0)
+                self.assertEqual(metrics["unbound_mutation_reports"], [])
+                self.assertEqual(metrics["incomplete_mutation_reports"], [])
+                # This test observes mutations, not the other labeled cases.
+                self.assertFalse(metrics["complete"])
 
                 if path == ".github/workflows/ci.yml":
                     # A real reference sample may detect every selected mutant
                     # without covering all of the declared workflow references.
-                    sampled = probe.probe_reference_mutations(
-                        source, replacements=replacements, check=check,
-                        seed=42, count=1)
+                    sampled_context = dict(context, count=1)
+                    sampled = probe.probe_reference_mutations(check=check, **sampled_context)
                     self.assertGreater(report["candidate_total"], 1, report)
-                    # Aggregate the actual workflow reference trials through
-                    # the canonical receipt verifier, not a second detector.
-                    evidence = [{"id": path, "report": report}]
-                    metrics = probe.detection_metrics([], mutation_reports=evidence)
-                    coverage = metrics["metrics"]["mutation_detection"]
-                    self.assertEqual(coverage["selected"], report["candidate_total"])
-                    self.assertEqual(coverage["rate"], 1.0)
-                    # This test observes mutations, not the other labeled cases.
-                    self.assertFalse(metrics["complete"])
-                    corrupted = dict(report)
-                    corrupted["mutations"] = list(report["mutations"])
-                    corrupted["mutations"][1] = dict(corrupted["mutations"][0])
-                    with self.assertRaisesRegex(ValueError, "duplicate mutation site"):
-                        probe.detection_metrics([], mutation_reports=[
-                            {"id": path, "report": corrupted}])
+                    corruptions = {name: deepcopy(report) for name in (
+                        "duplicate-site", "omitted-trial-with-rewritten-counts",
+                        "invented-offset", "source-digest", "mutant-digest",
+                        "line", "column", "seed", "status", "passed", "trial-order")}
+                    corruptions["duplicate-site"]["mutations"][1] = deepcopy(report["mutations"][0])
+                    omitted = corruptions["omitted-trial-with-rewritten-counts"]
+                    omitted["mutations"].pop()
+                    for key in ("candidate_total", "selected_count", "detected"):
+                        omitted[key] -= 1
+                    corruptions["invented-offset"]["mutations"][0]["offset"] = len(source) + 1
+                    corruptions["source-digest"]["source_sha256"] = "0" * 64
+                    corruptions["mutant-digest"]["mutations"][0]["mutant_sha256"] = "0" * 64
+                    corruptions["line"]["mutations"][0]["line"] += 1
+                    corruptions["column"]["mutations"][0]["column"] += 1
+                    corruptions["seed"]["seed"] += 1
+                    corruptions["status"]["status"] = "survived"
+                    corruptions["passed"]["passed"] = False
+                    corruptions["trial-order"]["mutations"].reverse()
+
+                    def verify(receipt):
+                        return probe.detection_metrics([], mutation_reports=[
+                            {"id": path, "report": receipt, "context": context}])
+                    trials = probe.run_cases(verify, [
+                        {"name": name, "value": receipt, "raises": ValueError}
+                        for name, receipt in corruptions.items()])
+                    self.assertTrue(trials["passed"], trials)
                     self.assertEqual(sampled["candidate_total"],
                                      report["candidate_total"], sampled)
                     self.assertEqual(sampled["selected_count"], 1, sampled)
@@ -126,7 +149,21 @@ class WorkflowConsolidation(unittest.TestCase):
                     self.assertFalse(sampled["all_candidates_selected"], sampled)
                     self.assertFalse(sampled["passed"], sampled)
                     self.assertEqual(sampled["status"], "incomplete", sampled)
-                    self.assertEqual((ROOT / path).read_text(encoding="utf-8"), source)
+                    partial = probe.detection_metrics([], mutation_reports=[
+                        {"id": path, "report": sampled, "context": sampled_context}])
+                    self.assertEqual(partial["metrics"]["mutation_detection"]["rate"], 1.0)
+                    self.assertEqual(partial["metrics"]["mutation_detection"]["unselected"],
+                                     report["candidate_total"] - 1)
+                    self.assertEqual(partial["incomplete_mutation_reports"], [path])
+                    self.assertFalse(partial["passed"])
+                    # A detector that accepts every mutant is valid observed
+                    # evidence of surviving faults, not a malformed receipt.
+                    survived = probe.probe_reference_mutations(check=lambda value: True, **context)
+                    survivor_metrics = verify(survived)
+                    self.assertEqual(survivor_metrics["metrics"]["mutation_detection"]["rate"], 0.0)
+                    self.assertEqual(survivor_metrics["incomplete_mutation_reports"], [])
+                    self.assertFalse(survivor_metrics["passed"])
+                self.assertEqual((ROOT / path).read_text(encoding="utf-8"), source)
 
     def test_canonical_ci_preserves_product_and_lint_handoffs(self):
         self.assertFalse((ROOT / ".github/workflows/actionlint.yml").exists())

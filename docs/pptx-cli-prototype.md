@@ -1,6 +1,6 @@
 # PPTX attribute CLI — prototype contract (Issue #80)
 
-Current CLI: Python >=3.11 and standard-library native OOXML. TOML uses stdlib tomllib. Earlier milestones below are historical.
+Current CLI: Python >=3.12 and standard-library native OOXML. TOML uses stdlib tomllib. Earlier milestones below are historical.
 
 ## Example
 

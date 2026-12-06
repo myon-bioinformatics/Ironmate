@@ -1,6 +1,6 @@
 """Test-only fixture: generate a small editable PPTX from limited Markdown.
 
-Python 3.11+. This is only a test helper, not a general-purpose Markdown or
+Python 3.12+. This is only a test helper, not a general-purpose Markdown or
 MarP parser. It uses the canonical native slide specification and renderer.
 """
 import argparse, json, sys

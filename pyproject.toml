@@ -6,7 +6,7 @@
 name = "ironmate"
 version = "0.0.0"
 description = "Document and image conversion checks"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 [dependency-groups]
 # Feature groups for opt-in installs. `dev` includes all of them, so

@@ -35,7 +35,6 @@ def test_preview_keeps_playwright_and_the_pypdf_page_call():
     assert "import playwright" not in script
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="Ironmate requires Python >= 3.11")
 def test_installed_or_path_pypdf_counts_the_synthetic_page(tmp_path):
     pytest.importorskip("pypdf")
     pdf = tmp_path / "one-page.pdf"

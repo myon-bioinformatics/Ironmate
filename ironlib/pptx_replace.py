@@ -1,4 +1,4 @@
-"""Conservative PPTX attribute replacement prototype. Python 3.11+."""
+"""Conservative PPTX attribute replacement prototype. Python 3.12+."""
 import io, json, tomllib
 from contextlib import ExitStack
 from hashlib import sha256

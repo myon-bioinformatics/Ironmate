@@ -4,7 +4,7 @@
 One command fetches the pure wheel (sha256 checked), runs the same call
 ``pptx_preview.py`` uses, installs that wheel into a fresh venv, runs the
 call again, and compares the two results. Playwright is not imported.
-``typing_extensions`` is not expected on Python 3.11 or newer.
+``typing_extensions`` is not expected on Python 3.12 or newer.
 """
 from __future__ import annotations
 
@@ -105,10 +105,9 @@ def compare(cache: Path) -> dict:
             check=True,
             timeout=180,
         )
-        if sys.version_info >= (3, 11):
-            probe = subprocess.run([str(py), "-c", "import typing_extensions"], capture_output=True, timeout=30)
-            if probe.returncode == 0:
-                raise SystemExit("typing_extensions was installed on Python >= 3.11")
+        probe = subprocess.run([str(py), "-c", "import typing_extensions"], capture_output=True, timeout=30)
+        if probe.returncode == 0:
+            raise SystemExit("typing_extensions was installed on Python >=3.12")
         installed_obs = _run([str(py), script, "count", str(pdf)], None)
     if ".whl/" not in wheel_obs["origin"]:
         raise SystemExit(f"wheel run did not import from the wheel: {wheel_obs['origin']}")

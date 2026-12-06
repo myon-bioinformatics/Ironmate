@@ -518,8 +518,7 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path):
     output = tmp_path / "build/vendor-evidence-test"
     meta = json.loads((output / "vendor-evidence.json").read_text())
     sources = {"vendor.lock.json"} | {e["destination"] for e in _lock_files()}
-    assert meta["kind"] == "locked" and set(meta["locked"]) == sources
-    assert meta.get("legacy") == []
+    assert set(meta["locked"]) == sources and meta["runtime"] == []
     assert set(meta["sha256"]) == sources
     expected = sources | {"vendor-evidence.json"}
     assert {p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()} == expected

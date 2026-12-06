@@ -17,6 +17,11 @@ process and returns at once, so slower setup (uv sync, npm ci) can overlap the d
 A later ``--install --state FILE`` waits for it, skips ``update`` when the same packages
 were fetched, and installs from the downloaded files. apt itself still runs one at a time.
 
+``--no-remove`` requires ``--install``. Before changing packages, simulate the
+same pinned transaction with removals forbidden, then apply with apt-get's
+own --no-remove guard. A rejected simulation stops the transaction. A
+satisfied list still requires no apt operations.
+
 ``--strict`` is for CI steps that must install something: a missing apt-get/dpkg-query or a
 list with no packages exits 2 instead of being reported as ``apt_unavailable`` / satisfied.
 
@@ -179,11 +184,15 @@ def close_archives(archives, restored, apt_get, prefix, ran, keep_record=False):
             "changed": now != restored, "autoclean": autoclean}
 
 
-def install(todo, apt_get, prefix, result, log_path, download_only=False, skip_update=False, options=()):
-    """update + install (or only download); True when every step exits 0. Records the log summary."""
+def install(todo, apt_get, prefix, result, log_path, download_only=False, skip_update=False, options=(), *, no_remove=False):
+    """Update and install/download; optionally simulate a no-removal transaction first."""
     steps = [] if skip_update else [prefix + [apt_get] + ACQUIRE + ["update"]]
-    steps.append(prefix + [apt_get] + ACQUIRE + list(options) + ["install", "-y", "--no-install-recommends"]
-                 + (["--download-only"] if download_only else []) + todo)
+    command = prefix + [apt_get] + ACQUIRE + list(options)
+    arguments = ["install", "-y", "--no-install-recommends"] + (["--download-only"] if download_only else []) + todo
+    if no_remove:
+        command += ["--no-remove"]
+        steps.append(command + ["--simulate"] + arguments)
+    steps.append(command + arguments)
     ok, log = True, (open(log_path, "x", encoding="utf-8") if log_path else None)
     try:
         for step in steps:
@@ -303,6 +312,8 @@ def main(argv=None):
                         help="package list file (one group); repeat for several groups")
     parser.add_argument("--install", action="store_true",
                         help="apt-get update + install what is missing (default: report only)")
+    parser.add_argument("--no-remove", action="store_true",
+                        help="simulate first and refuse package removals during the real install")
     parser.add_argument("--download-only", action="store_true",
                         help="apt-get update + download what is missing, without installing")
     parser.add_argument("--background", action="store_true",
@@ -327,6 +338,8 @@ def main(argv=None):
         parser.error("--github-output needs --archives")
     if args.download_only and args.install:
         parser.error("--download-only and --install are mutually exclusive")
+    if args.no_remove and not args.install:
+        parser.error("--no-remove requires --install")
     started = time.monotonic()
     try:
         packages = merge(args.list)
@@ -386,7 +399,7 @@ def main(argv=None):
                         result["joined"] = {"state": final.get("status") if final else "none",
                                             "waited": round(waited, 3), "skipped_update": skip}
                     ok = install(todo, apt_get, prefix, result, args.log, args.download_only, skip,
-                                 archive_options(archives))
+                                 archive_options(archives), no_remove=args.no_remove)
                     if archives:
                         result["archives"] = close_archives(archives, restored, apt_get, prefix, ran=ok,
                                                             keep_record=args.download_only)

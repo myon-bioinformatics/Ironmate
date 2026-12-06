@@ -39,7 +39,6 @@ def test_cccc_nano_apt_lock_identity_and_no_legacy_setup():
     assert hashlib.sha256(source).hexdigest() == entry["sha256"]
     assert len(entry["commit"]) == len(entry["blob_sha"]) == 40
     assert entry["ref"] == "main"
-    assert entry["blob_sha"] == "0952b3046db52e262a5d26dbed3e471b4a357934"
     license, = [item for item in lock["files"]
                 if item["destination"] == "vendor/CaChereCyCle-LICENSE"]
     assert license["repository"] == entry["repository"]
@@ -589,7 +588,7 @@ def test_vendored_markdown_and_web_ui_replace_input_nul(source, expected):
     assert html == expected
     assert "\x00" not in html
 
-    document = markdown.markdown_to_web_ui_v1(source)
+    document = markdown.markdown_to_pswb_v1(source)
     assert expected in document
     assert "\x00" not in document
 
@@ -630,8 +629,8 @@ class VendorModuleIntegrationTest(unittest.TestCase):
         self.assertTrue(callable(ascii_artist.render_diagram))
 
     def test_vendor_markdown_smoke(self):
-        self.assertTrue(hasattr(markdown, "markdown_to_web_ui_v1"))
-        html = markdown.markdown_to_web_ui_v1(
+        self.assertTrue(hasattr(markdown, "markdown_to_pswb_v1"))
+        html = markdown.markdown_to_pswb_v1(
             "# Hello\n",
             title="Ironmate",
             theme="modern",
@@ -640,12 +639,12 @@ class VendorModuleIntegrationTest(unittest.TestCase):
         self.assertIn('class="ui-panel"', html)
 
     def test_generated_consumer_examples_remain_text_safe(self):
-        markdown_html = markdown.markdown_to_web_ui_v1(
+        markdown_html = markdown.markdown_to_pswb_v1(
             "body",
             title="<unsafe>",
         )
         ascii_art = ascii_artist.generate_box("<unsafe> & text", style="ascii")
-        ascii_html = markdown.markdown_to_web_ui_v1(
+        ascii_html = markdown.markdown_to_pswb_v1(
             markdown.code_block(ascii_art, "text"),
             title="<ascii>",
         )
@@ -657,7 +656,7 @@ class VendorModuleIntegrationTest(unittest.TestCase):
 
 # ═══ · canonical xprobe lock ═══════════════════════════════════════════════════════════════════════════
 
-def test_xprobe_lock_pins_canonical_source_and_license():
+def test_xprobe_lock_follows_canonical_source_and_license():
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     entry, = [item for item in lock["files"] if item["destination"] == "vendor/xprobe.py"]
     license_entry, = [item for item in lock["files"]
@@ -665,7 +664,8 @@ def test_xprobe_lock_pins_canonical_source_and_license():
     assert (entry["repository"], entry["source"]) == ("myon-bioinformatics/xprobe", "xprobe.py")
     assert (license_entry["repository"], license_entry["source"]) == (entry["repository"], "LICENSE")
     assert re.fullmatch(r"[0-9a-f]{40}", entry["commit"])
-    assert entry["ref"] == entry["commit"] == license_entry["ref"] == license_entry["commit"]
+    assert entry["ref"] == license_entry["ref"] == "main"  # 🔁 own sources follow main
+    assert entry["commit"] == license_entry["commit"]
 
 
 if __name__ == "__main__":

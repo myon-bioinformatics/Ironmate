@@ -262,7 +262,7 @@ def test_workflow_uses_locked_marp_tools():
     render = next(s for s in marp_steps if s.get('name') == 'Run real Markdown to Marp to PPTX and history integration')
     assert render['env']['IRONMATE_RUN_MARP_INTEGRATION'] == '1'
     assert render['env']['IRONMATE_RUN_UNO_INTEGRATION'] == '1'
-    # Reuse the same pinned producer/consumer lane; do not run a second fixture generator.
+    # Reuse the same producer/consumer lane; do not run a second fixture generator.
     for step_id, repository, variable in (
         ('tracking_ont', 'OnTautoLogy', 'IRONMATE_TRACKING_ONT_ROOT'),
         ('tracking_tc', 'TalkCompress', 'IRONMATE_TRACKING_TC_ROOT'),
@@ -271,7 +271,7 @@ def test_workflow_uses_locked_marp_tools():
         checkout = next(s for s in marp_steps if s.get('id') == step_id)
         assert checkout['with']['repository'] == f'myon-bioinformatics/{repository}'
         ref = checkout['with']['ref']
-        assert len(ref) == 40 and all(ch in '0123456789abcdef' for ch in ref)
+        assert ref == 'main'  # 🔁 own sources follow main
         assert render['env'][variable] == checkout['with']['path']
         assert marp_steps.index(checkout) < marp_steps.index(render)
     for kind in ('pptx', 'xlsx', 'docx'):

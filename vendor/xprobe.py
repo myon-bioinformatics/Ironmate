@@ -8,7 +8,7 @@ import ast, codecs, fnmatch, importlib, importlib.util, json, os, random, re, st
 from pathlib import Path
 
 __version__ = "0.4.0"
-__all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "resource_probe",
+__all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_call", "resource_probe",
            "inspect_text", "inspect_environment", "scan_config",
            "known_bad_cases", "generate_cases", "corpus_to_json",
            "corpus_from_json", "merge_cases", "cases_from_junit", "main",
@@ -219,6 +219,8 @@ def _delete_python_definitions(source, names):
 
     Preserve physical line endings for diagnostic locations. Reject any edit
     that changes the remaining Python AST, including detached decorators.
+    Both source and candidate must compile before observations, even if the
+    caller's observer would not import the edited file.
     This is not scope-aware dead-code analysis.
     """
     import io
@@ -230,7 +232,11 @@ def _delete_python_definitions(source, names):
             or len(set(names)) != len(names)):
         raise ValueError("expected unique explicit Python definition names")
     try:
+        compile(source, "<xprobe-deletion-source>", "exec", dont_inherit=True)
         tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise ValueError("deletion source does not compile") from exc
+    try:
         encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
         lines = list(io.StringIO(source.decode(encoding), newline=""))
         removed = []
@@ -257,9 +263,10 @@ def _delete_python_definitions(source, names):
                               type_ignores=tree.type_ignores)
         if ast.dump(ast.parse(candidate)) != ast.dump(expected):
             raise ValueError("deletion changes unrelated Python statements")
+        compile(candidate, "<xprobe-deletion-candidate>", "exec", dont_inherit=True)
         return candidate
     except SyntaxError as exc:
-        raise ValueError("invalid Python definition deletion") from exc
+        raise ValueError("deletion candidate does not compile") from exc
 
 
 def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_order=2):
@@ -308,7 +315,10 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                      python_rename_scopes=None):
     """Compare observations of a declared file set at two physical placements.
 
-    files maps original POSIX-relative file names to relocated names.
+    files maps original portable POSIX-relative file names to relocated names.
+    Windows device names, invalid characters, trailing dot/space components,
+    and inconsistent case spellings of shared directories are rejected on
+    every host before either observation.
     observe(workspace, placements) receives a fresh temporary directory and
     original-name -> absolute staged Path mapping; return comparable bytes.
     A raised Exception denotes a failed execution. A baseline failure is not
@@ -342,22 +352,42 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     if not callable(observe):
         raise TypeError("observe must be callable")
 
+    # A portable subset of POSIX-relative paths: Win32 device names and
+    # trailing dot/space aliases are not ordinary filesystem destinations.
+    devices = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+        prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³"
+    }
+
     def parts(name):
-        if not isinstance(name, str) or "\\" in name or ":" in name or "\x00" in name:
+        if not isinstance(name, str):
             raise ValueError("expected POSIX-relative file name")
         result = tuple(name.split("/"))
         if any(part in ("", ".", "..") for part in result):
             raise ValueError("expected POSIX-relative file name")
+        for part in result:
+            if (part.endswith((".", " "))
+                    or any(ord(char) < 32 or char in '<>:"\\|?*' for char in part)
+                    or part.partition(".")[0].rstrip(" ").upper() in devices):
+                raise ValueError("nonportable file placement")
         return result
 
     def validate_layout(names):
         seen = set()
+        directories = {}
         for name in names:
-            key = tuple(part.casefold() for part in parts(name))
+            spelling = parts(name)
+            # Canonical equivalents can alias even on case-sensitive APFS.
+            # Keep the caller's spelling in paths; normalize only for comparison.
+            key = tuple(unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
+                        for part in spelling)
             if key in seen:
                 raise ValueError("duplicate file placement")
             seen.add(key)
-        if any(key[:i] in seen for key in seen for i in range(1, len(key))):
+            for i in range(1, len(key)):
+                prefix = key[:i]
+                if directories.setdefault(prefix, spelling[:i]) != spelling[:i]:
+                    raise ValueError("ambiguous directory spelling")
+        if seen & directories.keys():
             raise ValueError("file placement conflicts with a directory")
 
     validate_layout(files)
@@ -1701,6 +1731,24 @@ def run_cases(function, cases):
     return {"passed": all(r["passed"] for r in results), "results": results}
 
 
+def timed_call(call):
+    """Return (result, elapsed_ns) for exactly one untraced synchronous call.
+
+    The caller supplies the workload, order, validation and missingness policy.
+    Exceptions propagate; there is no retry, allocation trace or aggregation.
+    """
+    import time, tracemalloc
+
+    if tracemalloc.is_tracing():
+        raise RuntimeError("timing requires inactive tracemalloc")
+    start = time.perf_counter_ns()
+    result = call()
+    elapsed = time.perf_counter_ns() - start
+    if tracemalloc.is_tracing():
+        raise RuntimeError("workload started tracemalloc during timing")
+    return result, elapsed
+
+
 def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0):
     """Measure an explicit in-process workload and check its result and peak.
 
@@ -1709,7 +1757,6 @@ def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0
     Timings are separate untraced calls (caller controls repeatability/warmth).
     No RSS, isolation, timeout, hard memory cap, ratio or implicit output size.
     """
-    import time
     import tracemalloc
 
     if not callable(call) or not callable(check):
@@ -1741,13 +1788,7 @@ def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0
 
     wall_ns = []
     for _ in range(timing_repeats):
-        if tracemalloc.is_tracing():
-            raise RuntimeError("timing requires inactive tracemalloc")
-        start = time.perf_counter_ns()
-        result = call()
-        elapsed = time.perf_counter_ns() - start
-        if tracemalloc.is_tracing():
-            raise RuntimeError("workload started tracemalloc during timing")
+        result, elapsed = timed_call(call)
         wall_ns.append(elapsed)
         semantic_passed = checked(result) and semantic_passed
         del result
@@ -3138,13 +3179,16 @@ _PORTABILITY_ERRORS = ("too_new", "removed", "unparsable")
 _PORTABILITY_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "build", "dist", ".tox"}
 
 
-def _guarded_imports(tree):
-    """Import nodes the code guards: inside ``try`` blocks whose handlers catch ImportError
-    (or broader), or under ``if sys.version_info ...`` checks."""
-    guarded = set()
-    for node in ast.walk(tree):
+def _walk_import_guards(tree):
+    """Yield nodes in ast.walk order with inherited import-guard status."""
+    from collections import deque
+
+    pending = deque([(tree, False)])
+    while pending:
+        node, guarded = pending.popleft()
+        yield node, guarded
         bodies = []
-        if isinstance(node, ast.Try):
+        if not guarded and isinstance(node, ast.Try):
             names = set()
             for handler in node.handlers:
                 kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
@@ -3153,12 +3197,12 @@ def _guarded_imports(tree):
                     names.add("ImportError")
             if names & {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}:
                 bodies = node.body
-        elif isinstance(node, ast.If) and any(isinstance(n, ast.Attribute) and n.attr == "version_info"
+        elif not guarded and isinstance(node, ast.If) and any(isinstance(n, ast.Attribute) and n.attr == "version_info"
                                               for n in ast.walk(node.test)):
             bodies = node.body + node.orelse
-        for child in bodies:
-            guarded |= {id(n) for n in ast.walk(child)}
-    return guarded
+        guarded_children = {id(child) for child in bodies}
+        pending.extend((child, guarded or id(child) in guarded_children)
+                       for child in ast.iter_child_nodes(node))
 
 
 _SUBPROCESS_TEXT = {"run", "check_output", "Popen", "call", "check_call"}
@@ -3250,8 +3294,7 @@ def portability_findings(root=".", *, min_python=None, max_python=(3, 14), local
             findings.append({"path": label, "line": getattr(error, "lineno", None) or 1, "kind": "unparsable",
                              "detail": type(error).__name__})
             continue
-        guarded = _guarded_imports(tree)
-        for node in ast.walk(tree):
+        for node, guarded in _walk_import_guards(tree):
             if locale_io and (why := _locale_io(node)):
                 findings.append({"path": label, "line": node.lineno, "kind": "locale_io", "detail": why})
                 continue
@@ -3261,13 +3304,13 @@ def portability_findings(root=".", *, min_python=None, max_python=(3, 14), local
                 modules = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
             else:
                 continue
-            if id(node) in guarded:
+            if guarded:
                 continue
-            top = modules[0].split(".")[0]
-            removed = _REMOVED_IN.get(top)
-            if removed and removed <= max_python:
-                findings.append({"path": label, "line": node.lineno, "kind": "removed",
-                                 "detail": f"{top} was removed in {removed[0]}.{removed[1]}"})
+            for top in dict.fromkeys(module.split(".")[0] for module in modules):
+                removed = _REMOVED_IN.get(top)
+                if removed and removed <= max_python:
+                    findings.append({"path": label, "line": node.lineno, "kind": "removed",
+                                     "detail": f"{top} was removed in {removed[0]}.{removed[1]}"})
             for module in modules:
                 added = _ADDED_IN.get(module)
                 if added and added > min_python:

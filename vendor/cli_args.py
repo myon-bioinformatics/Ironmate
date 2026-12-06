@@ -1,4 +1,4 @@
-"""Reusable CLI building blocks. Python 3.11+, standard library only.
+"""Reusable CLI building blocks. Python 3.12+, standard library only.
 
 Importing this module never parses argv or starts a subprocess.
 External tools keep their own option semantics; pass their argv unchanged.
@@ -6,7 +6,7 @@ External tools keep their own option semantics; pass their argv unchanged.
 from __future__ import annotations
 
 import argparse, base64, fnmatch, json, math, os, re, shutil, subprocess, sys, tempfile
-from collections import deque; from collections.abc import Sequence as SequenceABC; from dataclasses import asdict, dataclass, field; from difflib import get_close_matches; from pathlib import Path; from threading import Event, Lock, RLock, Thread; from typing import Any, Callable, Iterable, Mapping, Sequence, TextIO
+from collections import deque; from collections.abc import Sequence as SequenceABC; from dataclasses import asdict, dataclass, field; from difflib import get_close_matches; from pathlib import Path; from threading import Event, Lock, RLock, Thread; from typing import Any, BinaryIO, Callable, Iterable, Mapping, Sequence, TextIO
 
 
 __version__ = "0.0.0"
@@ -18,7 +18,7 @@ __all__ = [
     "named_path", "int_range", "positive_seconds", "requested_format", "write_error",
     "EXIT_OK", "EXIT_FAILURE", "EXIT_USAGE", "EXIT_PARTIAL",
     "Command", "CommandResult", "run_command", "CliResult", "run_cli", "uv_python_command",
-    "render_output", "write_output", "pytest_command", "trim_output",
+    "render_output", "write_output", "pytest_command", "suite_paths", "trim_output",
     "pytest_summary", "build_env", "NodeNotFoundError", "is_node_target",
     "resolve_node", "node_command", "run_node", "node_or_command",
     "remote_repository", "github_file_urls", "github_links", "ls_remote", "load_vendored",
@@ -600,24 +600,74 @@ def run_command(command: Command, *, cwd: str | os.PathLike[str] | None = None,
                 env: Mapping[str, str] | None = None,
                 stdin: str | bytes | None = None,
                 max_output_bytes: int | None = None,
-                encoding: str = "utf-8", capture: bool = True) -> CommandResult:
+                encoding: str = "utf-8", capture: bool = True, check: bool = False,
+                stdout_file: BinaryIO | None = None, merge_stderr: bool = False) -> CommandResult:
     """Run a command without a shell; capture text by default.
 
-    Nonzero exits are results. Launch failures raise OSError. Timeout returns
-    partial output and no exit code. env, if provided, replaces the environment.
+    Nonzero exits are results unless check=True, which raises standard subprocess
+    exceptions for nonzero exit, timeout or incomplete output. Checked dry runs
+    are invalid. Launch failures raise OSError. Unchecked timeout returns partial
+    output and no exit code. env, if provided, replaces the environment.
     Input accepts text (encoded with ``encoding``) or raw bytes (including NUL
-    records). No newline is appended. Output is buffered; streaming, binary
-    output and process-tree cleanup are outside this contract. When
-    max_output_bytes is set, stdout/stderr share a byte cap and the child is
-    stopped on overflow. With capture=False, inherit all three process streams
-    instead (for a live CLI); stdout/stderr in the result are empty, and stdin
-    payloads and output caps are not allowed. Exit and timeout reporting is the same.
+    records). No newline is appended. When max_output_bytes is set, captured
+    stdout/stderr share a byte cap and the child is stopped on overflow.
+    With capture=False, inherit the process streams; optionally redirect stdout
+    to a caller-owned writable regular binary file and merge stderr there
+    with merge_stderr=True. Direct output is not captured in the result;
+    stdin payloads and output caps are not allowed in this mode. The caller
+    owns the file, including its size, lifetime and partial output on failure.
+    No file is opened, truncated or closed by this API. Exit and timeout
+    reporting is the same; process-tree cleanup is outside this contract.
     """
+    if type(check) is not bool:
+        raise TypeError("check must be bool")
+    if check and dry_run:
+        raise ValueError("checked execution cannot be a dry run")
     result, _, _ = _run_command_with_bytes(
         command, cwd=cwd, timeout=timeout, dry_run=dry_run, env=env,
         stdin=stdin, max_output_bytes=max_output_bytes, encoding=encoding, capture=capture,
+        stdout_file=stdout_file, merge_stderr=merge_stderr,
     )
+    if check:
+        _require_command_exit(result, timeout, result.stdout, result.stderr, (0,))
     return result
+
+
+def _require_command_exit(result, timeout, stdout, stderr, allowed_codes):
+    if result.timed_out:
+        raise subprocess.TimeoutExpired(result.argv, timeout, output=stdout, stderr=stderr)
+    if result.output_limited:
+        raise subprocess.SubprocessError("command exceeded the output byte limit")
+    if result.returncode is None:
+        raise subprocess.SubprocessError("command has no observed exit status")
+    if result.returncode not in allowed_codes:
+        raise subprocess.CalledProcessError(
+            result.returncode, result.argv, output=stdout, stderr=stderr,
+        )
+
+
+def run_command_bytes(command: Command, *, cwd: str | os.PathLike[str] | None = None,
+                      timeout: float | None = None, env: Mapping[str, str] | None = None,
+                      stdin: bytes | None = None, max_output_bytes: int | None = None,
+                      allowed_codes: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[bytes]:
+    """Capture exact bytes and require a complete exit in the explicitly allowed set.
+
+    This is the checked binary contract, not a text re-encoding or another
+    subprocess runner. Timeout, incomplete output and missing exit status
+    always fail, even when nonzero exit codes are permitted. Launch failures
+    propagate. The returned streams and exception diagnostics preserve bytes.
+    """
+    if (not isinstance(allowed_codes, tuple) or not allowed_codes
+            or any(type(code) is not int for code in allowed_codes)):
+        raise ValueError("allowed_codes must be a nonempty tuple of integers")
+    if stdin is not None and not isinstance(stdin, bytes):
+        raise TypeError("binary stdin must be bytes or None")
+    result, stdout, stderr = _run_command_with_bytes(
+        command, cwd=cwd, timeout=timeout, env=env, stdin=stdin,
+        max_output_bytes=max_output_bytes, capture=True,
+    )
+    _require_command_exit(result, timeout, stdout, stderr, allowed_codes)
+    return subprocess.CompletedProcess(result.argv, result.returncode, stdout, stderr)
 
 
 def _run_command_with_bytes(command: Command, *, cwd: str | os.PathLike[str] | None = None,
@@ -625,12 +675,28 @@ def _run_command_with_bytes(command: Command, *, cwd: str | os.PathLike[str] | N
                             env: Mapping[str, str] | None = None,
                             stdin: str | bytes | None = None,
                             max_output_bytes: int | None = None,
-                            encoding: str = "utf-8", capture: bool = True) -> tuple[CommandResult, bytes, bytes]:
+                            encoding: str = "utf-8", capture: bool = True,
+                            stdout_file: BinaryIO | None = None,
+                            merge_stderr: bool = False) -> tuple[CommandResult, bytes, bytes]:
     """Like run_command, but also return captured stdout/stderr as raw bytes for the CLI."""
     if type(dry_run) is not bool:
         raise TypeError("dry_run must be bool")
     if type(capture) is not bool:
         raise TypeError("capture must be bool")
+    if type(merge_stderr) is not bool:
+        raise TypeError("merge_stderr must be bool")
+    if stdout_file is not None and capture:
+        raise ValueError("stdout_file requires capture=False")
+    if merge_stderr and stdout_file is None:
+        raise ValueError("merge_stderr requires stdout_file")
+    if stdout_file is not None:
+        import io
+        import stat
+
+        if not isinstance(stdout_file, (io.BufferedIOBase, io.RawIOBase)):
+            raise TypeError("stdout_file must be an open binary file")
+        if not stdout_file.writable() or not stat.S_ISREG(os.fstat(stdout_file.fileno()).st_mode):
+            raise ValueError("stdout_file must be a writable regular file")
     if not capture and (stdin is not None or max_output_bytes is not None):
         raise ValueError("inherited streams cannot use stdin payload or max_output_bytes")
     if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
@@ -650,9 +716,16 @@ def _run_command_with_bytes(command: Command, *, cwd: str | os.PathLike[str] | N
             command, data, cwd=cwd, timeout=timeout, env=env, limit=max_output_bytes,
             encoding=encoding,
         )
+    redirect = {}
+    if stdout_file is not None:
+        stdout_file.flush()
+        redirect["stdout"] = stdout_file
+        if merge_stderr:
+            redirect["stderr"] = subprocess.STDOUT
     try:
         completed = subprocess.run(command.argv, cwd=cwd, timeout=timeout, env=env,
-                                   input=data, capture_output=capture, shell=False, check=False)
+                                   input=data, capture_output=capture, shell=False, check=False,
+                                   **redirect)
     except subprocess.TimeoutExpired as exc:
         return _command_result_with_bytes(command, None, exc.stdout, exc.stderr, True,
                                           timed_out=True, encoding=encoding)
@@ -919,6 +992,26 @@ def pytest_command(paths: Sequence[str] = (), *, quiet: bool = False,
             .passthrough(extra).positional(*path_tokens))
 
 
+def suite_paths(root: str | os.PathLike[str], run_all: str | None, selected_suites: str | None,
+                pattern: str = "tests/{}.py") -> list[str]:
+    """Test files for the shared change detection's outputs; [] means run the whole suite.
+
+    Only ``run_all == "false"`` with a JSON list of plain names ([a-z0-9_]) narrows the
+    run, and only when every ``pattern.format(name)`` file exists under ``root``.
+    """
+    if run_all != "false":
+        return []
+    try:
+        names = json.loads(selected_suites or "")
+    except ValueError:
+        return []
+    if not isinstance(names, list) or not names or not all(
+            isinstance(name, str) and re.fullmatch(r"[a-z0-9_]+", name) for name in names):
+        return []
+    paths = list(dict.fromkeys(pattern.format(name) for name in names))
+    return paths if all((Path(root) / path).is_file() for path in paths) else []
+
+
 def trim_output(text: str, *, head: int = 40, tail: int = 40, bounded_memory: bool = False) -> str:
     """Keep the first ``head`` and last ``tail`` lines with an explicit omission marker.
 
@@ -1150,7 +1243,7 @@ def github_links(repository: str, *, ref: str | None = None, path: str | None = 
 
 def ls_remote(repository: str, ref: str = "HEAD", *, timeout: float | None = 60) -> str | None:
     """The commit ``ref`` points at in ``OWNER/NAME`` on GitHub (or a git URL), asked once with no prompt; None when the
-    repository or ref is missing, git is absent, the network fails or it times out."""
+    repository or ref is missing, git is absent, the network fails or it times out. Exact refs (HEAD or a complete\n    refs/... name) must return exactly one valid row for that ref; ambiguity or malformed output fails closed."""
     url = repository if "://" in repository or repository.startswith("git@") else github_links(repository)["repository"]
     if url.startswith("-") or ref.startswith("-"):
         raise ValueError("repository and ref must not start with '-'")
@@ -1161,14 +1254,14 @@ def ls_remote(repository: str, ref: str = "HEAD", *, timeout: float | None = 60)
                              env=env, stdin=b"")
     except OSError:
         return None
-    if result.returncode == 0:
-        for line in result.stdout.splitlines():
-            fields = line.split()
-            if len(fields) != 2 or not re.fullmatch(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", fields[0]):
-                continue
-            if ref == "HEAD" or (ref.startswith("refs/") and not any(c in ref for c in "*?[")):
-                if fields[1] != ref:
-                    continue
+    if result.returncode != 0:
+        return None
+    exact = ref == "HEAD" or (ref.startswith("refs/") and not any(c in ref for c in "*?["))
+    rows = [line.split() for line in result.stdout.splitlines() if line.strip()]
+    if exact and (len(rows) != 1 or len(rows[0]) != 2 or rows[0][1] != ref):
+        return None
+    for fields in rows:
+        if len(fields) == 2 and re.fullmatch(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", fields[0]):
             return fields[0]
     return None
 

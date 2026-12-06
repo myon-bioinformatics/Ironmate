@@ -19,7 +19,7 @@ on:
       - package.json
       - package-lock.json
       - scripts/pptxgen_render.mjs
-      - scripts/pptxgen_allowlist.json
+      - ironlib/ironmate_cli.py
       - .github/workflows/pptx-review.yml
   push:
     branches: [main]
@@ -40,7 +40,7 @@ on:
       - package.json
       - package-lock.json
       - scripts/pptxgen_render.mjs
-      - scripts/pptxgen_allowlist.json
+      - ironlib/ironmate_cli.py
       - .github/workflows/pptx-review.yml
 permissions:
   contents: read

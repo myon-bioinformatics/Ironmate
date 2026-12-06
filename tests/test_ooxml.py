@@ -2078,8 +2078,8 @@ def test_min_writer_rejects_what_it_cannot_write():
 def test_min_writer_needs_neither_node_nor_npm_packages(tmp_path, monkeypatch):
     # Writing is Python only: no Node.js on PATH, no node_modules (npm ci --omit=dev has no ExcelJS).
     (tmp_path / 'scripts').mkdir()
-    for name in ('xlsx_io.mjs', 'xlsx_allowlist.json'):
-        shutil.copy(Path(xlsx_render.ROOT) / 'scripts' / name, tmp_path / 'scripts' / name)
+    shutil.copy(Path(xlsx_render.ROOT) / 'scripts' / 'xlsx_io.mjs',
+                tmp_path / 'scripts' / 'xlsx_io.mjs')
     monkeypatch.setattr(xlsx_render, 'ROOT', tmp_path)
     from ironlib import ironmate_cli
 
@@ -2092,12 +2092,12 @@ def test_min_writer_needs_neither_node_nor_npm_packages(tmp_path, monkeypatch):
         write_workbook(spec, 'exceljs')
 
 
-@pytest.mark.parametrize("package,entry,allowlist", [
-    ("pptxgenjs", "pptxgen_render.mjs", "pptxgen_allowlist.json"),
-    ("exceljs", "xlsx_io.mjs", "xlsx_allowlist.json"),
+@pytest.mark.parametrize("package,entry", [
+    ("pptxgenjs", "pptxgen_render.mjs"),
+    ("exceljs", "xlsx_io.mjs"),
 ])
 def test_office_node_delegates_only_after_package_and_script_checks(
-    tmp_path, monkeypatch, package, entry, allowlist
+    tmp_path, monkeypatch, package, entry
 ):
     from types import SimpleNamespace
     from ironlib import ironmate_cli
@@ -2105,9 +2105,6 @@ def test_office_node_delegates_only_after_package_and_script_checks(
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     script = scripts / entry
-    script.write_text("// test fixture", encoding="utf-8")
-    policy = scripts / allowlist
-    policy.write_text('{"scripts":[]}', encoding="utf-8")
     calls = []
 
     class MissingNode(FileNotFoundError):
@@ -2121,7 +2118,7 @@ def test_office_node_delegates_only_after_package_and_script_checks(
     monkeypatch.setattr(ironmate_cli, "load_vendored", lambda *_: cli)
     with pytest.raises(RuntimeError, match="not allowlisted"):
         ironmate_cli.run_office_node(tmp_path, package, "arg with spaces", operation="test")
-    policy.write_text(json.dumps({"scripts": ["scripts/" + entry]}), encoding="utf-8")
+    script.write_text("// test fixture", encoding="utf-8")
     with pytest.raises(RuntimeError, match="not installed"):
         ironmate_cli.run_office_node(tmp_path, package, "arg with spaces", operation="test")
     assert calls == []
@@ -2143,6 +2140,35 @@ def test_office_node_delegates_only_after_package_and_script_checks(
     cli.run_node = lambda *a, **kw: SimpleNamespace(returncode=7, timed_out=False, stdout="", stderr="bad")
     with pytest.raises(RuntimeError, match=r"exit 7.*bad"):
         ironmate_cli.run_office_node(tmp_path, package, operation="test")
+
+
+@pytest.mark.parametrize("package,entry", [
+    ("pptxgenjs", "pptxgen_render.mjs"),
+    ("exceljs", "xlsx_io.mjs"),
+])
+@pytest.mark.parametrize("outside", [False, True])
+def test_office_node_rejects_redirected_entry(tmp_path, monkeypatch, package, entry, outside):
+    from ironlib import ironmate_cli
+
+    root = tmp_path / "root"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    redirected = (tmp_path if outside else scripts) / "unapproved.mjs"
+    redirected.write_text("// unapproved", encoding="utf-8")
+    try:
+        (scripts / entry).symlink_to(redirected)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable on this platform")
+    dependency = root / "node_modules" / package
+    dependency.mkdir(parents=True)
+    (dependency / "package.json").write_text("{}", encoding="utf-8")
+
+    def unexpected(*args):
+        pytest.fail("redirected entry reached Node provider")
+
+    monkeypatch.setattr(ironmate_cli, "load_vendored", unexpected)
+    with pytest.raises(RuntimeError, match="not allowlisted"):
+        ironmate_cli.run_office_node(root, package, operation="test")
 
 
 def test_unknown_engines_are_rejected():

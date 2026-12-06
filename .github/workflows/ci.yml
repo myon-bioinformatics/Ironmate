@@ -75,7 +75,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         id: setup_uv
         with:
           version: "latest"
@@ -237,7 +237,7 @@ jobs:
             dragowing.py
             vendor/tools/stdlib_min/plotly_min.py
           sparse-checkout-cone-mode: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         id: setup_uv
         with:
           version: "latest"

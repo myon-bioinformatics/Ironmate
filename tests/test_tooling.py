@@ -353,7 +353,7 @@ class RepositoryHygieneTest(unittest.TestCase):
             ".github/workflows/pptx-review.yml",
         ):
             text = (ROOT / relative).read_text(encoding="utf-8")
-            self.assertIn("astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1", text)
+            self.assertIn("astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2", text)
             self.assertIn("uv run --locked ", text)
 
     def test_dependency_cap_detector_accepts_lower_bounds(self):

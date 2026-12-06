@@ -19,20 +19,20 @@ from pathlib import Path
 from ironlib.vendor_loader import load_vendored
 
 
+# The package-to-entry mapping is the allowlist: no writable sidecar policy.
 _OFFICE_NODE_SCRIPTS = {
-    "pptxgenjs": ("scripts/pptxgen_render.mjs", "scripts/pptxgen_allowlist.json"),
-    "exceljs": ("scripts/xlsx_io.mjs", "scripts/xlsx_allowlist.json"),
+    "pptxgenjs": "scripts/pptxgen_render.mjs",
+    "exceljs": "scripts/xlsx_io.mjs",
 }
 
 
 def run_office_node(root, package, *args, operation):
     """Apply the Office script/package policy, then delegate execution to cli_args."""
     root = Path(root).resolve()
-    entry, allowlist = _OFFICE_NODE_SCRIPTS[package]
+    entry = _OFFICE_NODE_SCRIPTS[package]
     script = (root / entry).resolve()
-    allowed = json.loads((root / allowlist).read_text(encoding="utf-8"))
     if (not script.is_relative_to(root)
-            or script.relative_to(root).as_posix() not in allowed.get("scripts", [])
+            or script.relative_to(root).as_posix() != entry
             or not script.is_file()):
         raise RuntimeError(f"{package} renderer is not allowlisted")
     if not (root / "node_modules" / package / "package.json").is_file():

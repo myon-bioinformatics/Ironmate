@@ -4,11 +4,11 @@ Importing this module performs no I/O. Probes execute only caller-supplied
 callables, and are not a sandbox or a timeout mechanism.
 """
 
-import ast, codecs, errno, fnmatch, importlib, importlib.util, json, os, random, re, stat, unicodedata, xml.etree.ElementTree as ET
+import ast, codecs, fnmatch, importlib, importlib.util, json, os, random, re, stat, unicodedata, xml.etree.ElementTree as ET
 from pathlib import Path
 
 __version__ = "0.4.0"
-__all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
+__all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "resource_probe",
            "inspect_text", "inspect_environment", "scan_config",
            "known_bad_cases", "generate_cases", "corpus_to_json",
            "corpus_from_json", "merge_cases", "cases_from_junit", "main",
@@ -124,6 +124,8 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     collisions (even outside the selected function) and unmatched AST sites
     fail closed. Only LF and CRLF physical line endings are supported.
     Bare CR is rejected because tokenizer and AST line handling can differ.
+    Both the source and candidate must compile without execution; invalid
+    rename configurations are rejected before any relocation observation.
     This is not a general-purpose refactoring engine.
     """
     import io
@@ -148,7 +150,11 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     if len(set(names.values())) != len(names) or set(names) & set(names.values()):
         raise ValueError("overlapping or duplicate rename targets")
 
-    tree = ast.parse(source)
+    try:
+        tree = ast.parse(source)
+        compile(tree, "<xprobe-rename-source>", "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        raise ValueError("rename source does not compile") from exc
     encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
     original = source.decode(encoding)
     # tokenize receives readline-delimited bytes, whereas ast.parse accepts
@@ -199,7 +205,12 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     result = "".join(pieces).encode(encoding)
     if len(result) > max_bytes:
         raise ValueError("mutated source exceeds max_bytes")
-    ast.parse(result)
+    # AST parsing alone accepts some compiler-invalid names (e.g. an
+    # assignment to __debug__) and unknown __future__ features.
+    try:
+        compile(result, "<xprobe-rename-candidate>", "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        raise ValueError("rename candidate does not compile") from exc
     return result
 
 
@@ -1690,6 +1701,63 @@ def run_cases(function, cases):
     return {"passed": all(r["passed"] for r in results), "results": results}
 
 
+def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0):
+    """Measure an explicit in-process workload and check its result and peak.
+
+    Prepare inputs/caches before calling. A call must finish the work and must
+    not change tracing state; check(result) returns bool outside measurement.
+    Timings are separate untraced calls (caller controls repeatability/warmth).
+    No RSS, isolation, timeout, hard memory cap, ratio or implicit output size.
+    """
+    import time
+    import tracemalloc
+
+    if not callable(call) or not callable(check):
+        raise TypeError("call and check must be callable")
+    for name, value in (("input_bytes", input_bytes), ("max_peak_bytes", max_peak_bytes)):
+        if type(value) is not int or value < 0:
+            raise ValueError(name + " must be a nonnegative integer")
+    if type(timing_repeats) is not int or not 0 <= timing_repeats <= 100:
+        raise ValueError("timing_repeats must be an integer in 0..100")
+    if tracemalloc.is_tracing():
+        raise RuntimeError("resource_probe requires inactive tracemalloc")
+
+    def checked(result):
+        passed = check(result)
+        if type(passed) is not bool:
+            raise TypeError("check must return bool")
+        return passed
+
+    tracemalloc.start()
+    try:
+        result = call()
+        if not tracemalloc.is_tracing():
+            raise RuntimeError("workload stopped tracemalloc")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    semantic_passed = checked(result)
+    del result
+
+    wall_ns = []
+    for _ in range(timing_repeats):
+        if tracemalloc.is_tracing():
+            raise RuntimeError("timing requires inactive tracemalloc")
+        start = time.perf_counter_ns()
+        result = call()
+        elapsed = time.perf_counter_ns() - start
+        if tracemalloc.is_tracing():
+            raise RuntimeError("workload started tracemalloc during timing")
+        wall_ns.append(elapsed)
+        semantic_passed = checked(result) and semantic_passed
+        del result
+    budget_passed = peak <= max_peak_bytes
+    return {"schema": "xprobe.resource-probe/1", "input_bytes": input_bytes,
+            "tracemalloc_peak_bytes": peak, "max_peak_bytes": max_peak_bytes,
+            "wall_ns_samples": wall_ns, "semantic_passed": semantic_passed,
+            "budget_passed": budget_passed, "passed": semantic_passed and budget_passed}
+
+
 def _evidence_sequence(value):
     if not isinstance(value, (list, tuple)):
         raise ValueError("expected an explicit sequence of evidence rows")
@@ -2806,98 +2874,28 @@ def _decode_node_process_bytes(data):
     return data.decode("utf-8", errors="replace")
 
 
-def _node_backend_error(exc, package, node):
-    """Map vendored ``NodeNotFoundError`` to legacy ``load_*`` exception types."""
-    message = str(exc)
-    if node is not None and "node executable not found: " in message:
-        path = os.fspath(node)
-        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path) from exc
-    # The shared launcher collapses rejected PATH candidates into not-found.
-    # Probe that same candidate explicitly to retain the useful version error.
-    if node is None and "node executable not found" in message:
-        import shutil
-        discovered = shutil.which("node")
-        if discovered:
-            launcher = _njs_launch_module()
-            try:
-                launcher.resolve_node(node=discovered, env_var=None)
-            except launcher.NodeNotFoundError as probe_exc:
-                message = str(probe_exc)
-    version = re.search(r"must be \d+ or newer \(found (\d+)\)", message)
-    if version is not None:
-        raise RuntimeError(
-            f"needs Node 26+ with {package} (npm i --no-save {package}); "
-            f"found Node {version.group(1)}"
-        ) from exc
-    raise RuntimeError(
-        f"needs Node 26+ with {package} (npm i --no-save {package}); node not found"
-    ) from exc
-
-
-def _map_njs_launch_error(exc, command, timeout):
-    """Map vendored ``LaunchError`` to legacy ``load_*`` subprocess shapes."""
-    import subprocess
-
-    if exc.code == "ELAUNCHSTDINCLOSED":
-        status = exc.status if exc.status is not None else -1
-        return subprocess.CompletedProcess(command, status, exc.stdout, exc.stderr)
-    if exc.code == "ELAUNCHFAILURE" and "timed out" in str(exc):
-        raise subprocess.TimeoutExpired(
-            cmd=command,
-            timeout=timeout,
-            output=exc.stdout,
-            stderr=exc.stderr,
-        ) from exc
-    raise exc
-
-
-def _xprobe_node_run(target, *args, timeout=30, **kwargs):
-    njs_launch = _njs_launch_module()
-    run_kwargs = dict(kwargs)
-    node = run_kwargs.pop("node", None)
-    env_var = run_kwargs.pop("env_var", None)
-    run_kwargs.pop("probe", None)
-    executable = njs_launch.resolve_node(node=node, env_var=env_var)
-    command = njs_launch.node_command(
-        target, *args, node=executable, probe=False, env_var=env_var
-    )
-    try:
-        return njs_launch.run(
-            target,
-            *args,
-            timeout=timeout,
-            node=executable,
-            probe=False,
-            env_var=env_var,
-            **run_kwargs,
-        )
-    except njs_launch.LaunchError as exc:
-        return _map_njs_launch_error(exc, command, timeout)
-
-
 def _node_load(kind, text, node, timeout):
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     if kind not in ("yaml-failsafe", "yaml-core"):
         raise ValueError("unknown YAML reader")
-    package = "js-yaml"
     njs_launch = _njs_launch_module()
     try:
-        done = _xprobe_node_run(
-            "-e", _NODE_LOADER, kind, input=text, node=node, timeout=timeout, check=False
-        )
-    except njs_launch.NodeNotFoundError as exc:
-        _node_backend_error(exc, package, node)
-    if done.returncode:
-        reason = _decode_node_process_bytes(done.stderr).strip()
+        done = njs_launch.run("-e", _NODE_LOADER, kind, input=text, node=node, env_var=None,
+                              timeout=timeout, check=False)
+        status, out, err = done.returncode, done.stdout, done.stderr
+    except njs_launch.LaunchError as exc:
+        if exc.code != "ELAUNCHSTDINCLOSED":  # the loader may finish before reading all input
+            raise
+        status, out, err = (-1 if exc.status is None else exc.status), exc.stdout, exc.stderr
+    if status:
+        reason = _decode_node_process_bytes(err).strip()
         if reason.startswith("missing:"):
-            raise RuntimeError(
-                f"needs Node 26+ with {package} (npm i --no-save {package}): {reason[8:][:200]}"
-            )
+            raise RuntimeError(f"needs js-yaml (npm i --no-save js-yaml): {reason[8:][:200]}")
         raise ValueError(
             f"invalid {kind.split('-')[0].upper()}: {reason.removeprefix('parse:')[:300]}"
         )
-    return json.loads(_decode_node_process_bytes(done.stdout))
+    return json.loads(_decode_node_process_bytes(out))
 
 
 def load_toml(text):
@@ -4486,7 +4484,7 @@ def main(argv=None):
             text = Path(path).read_text(encoding="utf-8")
             try:
                 value = load_toml(text) if kind == "toml" else load_yaml(text, schema="core" if kind == "yaml-core" else "failsafe")
-            except RuntimeError as error:
+            except (RuntimeError, OSError) as error:
                 # Node is required only for this mode. Name the missing piece;
                 # other commands keep their existing type-only stderr.
                 print(error, file=sys.stderr)

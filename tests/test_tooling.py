@@ -657,13 +657,15 @@ class VendorModuleIntegrationTest(unittest.TestCase):
 
 # ═══ · canonical xprobe lock ═══════════════════════════════════════════════════════════════════════════
 
-def test_xprobe_lock_follows_canonical_source_main():
-    import json
-    from pathlib import Path
-
-    lock = json.loads((Path(__file__).resolve().parents[1] / "vendor.lock.json").read_text())
-    entry = next(item for item in lock["files"] if item["destination"] == "vendor/xprobe.py")
-    assert (entry["repository"], entry["source"], entry["ref"]) == ("myon-bioinformatics/xprobe", "xprobe.py", "main")
+def test_xprobe_lock_pins_canonical_source_and_license():
+    lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
+    entry, = [item for item in lock["files"] if item["destination"] == "vendor/xprobe.py"]
+    license_entry, = [item for item in lock["files"]
+                      if item["destination"] == "vendor/xprobe-LICENSE"]
+    assert (entry["repository"], entry["source"]) == ("myon-bioinformatics/xprobe", "xprobe.py")
+    assert (license_entry["repository"], license_entry["source"]) == (entry["repository"], "LICENSE")
+    assert re.fullmatch(r"[0-9a-f]{40}", entry["commit"])
+    assert entry["ref"] == entry["commit"] == license_entry["ref"] == license_entry["commit"]
 
 
 if __name__ == "__main__":

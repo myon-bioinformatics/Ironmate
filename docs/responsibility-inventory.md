@@ -35,7 +35,7 @@ At this inventory revision, the local `vendor-catalog.json` had **31 suggested/r
 Current `pyproject.toml` still declares `requires-python = ">=3.11"`;
 the program-wide intended floor is 3.12, requiring a separate package/lock/CI review.
 
-The largest evidence items include `docs/evidence/studio-quality-selection/results.json` (553,267 bytes), and 231 paths under `docs/evidence/studio-quality/` (734,870 bytes). They are storage candidates **only if** fixtures, publication, analyses and reproducibility references have been audited. No historical measurements were deleted in this PR.
+The retired Image Studio measurements (`image-studio/`, `studio-quality*/`, `studio-delivery/`, `studio-clipboard/`) and `docs/image-comparison.md`, which described the removed `image_compare.py`, were dropped after the compare/quality code moved to PySaiyanWeBoo; they remain at `97a745133f1168a2ba8134fc3fbb8516b8d63e56`.
 
 ## Findings and order of operations
 
@@ -43,7 +43,7 @@ The largest evidence items include `docs/evidence/studio-quality-selection/resul
 2. **Removed — unused vendor copies:** the WebP conversion scripts, HelpYouBuildServer, OCI cost analysis and `yourself` are absent from main at `fbb28ce74cbfc9865b09b29df565607f17294eae`. Do not re-enroll them from the historical inventory without a real Office consumer.
 3. **Split — Office export and browser editing:** `ironlib/studio_model.cjs` retains native Office export. PSWB owns browser pixel-grid and workspace history; the copied APIs are absent from current Ironmate. Portfolio pin migration and publication are verified separately.
 4. **Moved — survey research:** the 3-Way/5-Way survey, survey holdout, adaptive fingerprint, bounded-error sensing, instance scene and stream adapter docs and their evidence live with their code in [PythDRagoras](https://github.com/myon-bioinformatics/PythDRagoras/tree/main/docs).
-5. **Next — archive evidence scope:** classify `docs/evidence/studio-quality*`, `studio-delivery/` and `image-studio/` into referenced regression fixtures, immutable study data and unused former UI screenshots. Retire unused files and stale links after negative-reference tests, not by directory-name heuristics.
+5. **Retired — Image Studio evidence:** nothing in the fleet referenced it outside this repository, and its code is gone; read it at `97a745133f1168a2ba8134fc3fbb8516b8d63e56` if needed.
 6. **Next — CI/packaging:** remove obsolete tests/workflows only when no unique verification is lost. Keep Marp real conversion, UNO, corrupt OOXML, XLSX and vendor-source identity checks. Consider moving the Python floor to 3.12 after updating lock/CI together. Keep `nano_apt` under CCCC ownership.
 
 ## Acceptance and completion

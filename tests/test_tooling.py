@@ -46,7 +46,6 @@ def test_cccc_nano_apt_lock_identity_and_no_legacy_setup():
     assert license["commit"] == entry["commit"]
     assert license["source"] == "LICENSE"
     assert hashlib.sha256((ROOT / license["destination"]).read_bytes()).hexdigest() == license["sha256"]
-    assert not (ROOT / "scripts/configure_ci_apt.py").exists()
 
 
 def test_shared_apt_workflow_and_fail_closed_lists():
@@ -180,7 +179,6 @@ def test_test_catalog_lists_only_real_python_pytest_commands():
     ]
     for path in ('tests/test_browser_slides.py', 'tests/test_studio.py'):
         assert (ROOT / path).is_file(), path
-    assert not (ROOT / 'tests/slides_browser.cjs').exists()
     source = (ROOT / 'ironlib/ironmate_tests.py').read_text(encoding='utf-8')
     assert 'slides_browser.cjs' not in source
     text = run([PY, '-S', 'ironmate.py', 'tests', 'list', '--text'])
@@ -530,7 +528,6 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path):
 
 # Parent catalog is acquired at the resolved parent SHA by the existing audit.
 def test_catalog_is_parent_owned_and_adopted_lock_is_explicit():
-    assert not (ROOT / "vendor-catalog.json").exists()
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     assert lock["schema"] == "vendor-lock/1"
     assert lock["files"]

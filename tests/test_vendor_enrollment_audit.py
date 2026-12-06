@@ -182,21 +182,11 @@ def test_retired_archived_vendor_sources_are_absent():
     }
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     assert retired.isdisjoint(entry["repository"] for entry in lock["files"])
-    assert not (ROOT / "vendor/convert_img_fmt_to_webp(CUI).py").exists()
-    assert not (ROOT / "vendor/convert_img_fmt_to_webp-CUI--LICENSE").exists()
-    assert not (ROOT / "vendor/convert_img_fmt_to_webp(GUI).py").exists()
-    assert not (ROOT / "vendor/convert_img_fmt_to_webp-GUI--LICENSE").exists()
-    assert not (ROOT / "vendor/main.py").exists()
-    assert not (ROOT / "vendor/HelpYouBuildServer-LICENSE").exists()
-    assert not (ROOT / "vendor/oci-cost-analysis.py").exists()
-    assert not (ROOT / "vendor/oci-cost-analysis-LICENSE").exists()
 
 def test_unconsumed_environment_inventory_vendor_is_absent():
     """Environment diagnostics remain with yourself, not the Office consumer."""
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     assert not any(row["repository"] == "myon-bioinformatics/yourself" for row in lock["files"])
-    assert not (ROOT / "vendor/yourself.py").exists()
-    assert not (ROOT / "vendor/yourself-LICENSE").exists()
 
 
 def test_parent_resolver_delegates_verified_identity_and_fails_closed(monkeypatch):

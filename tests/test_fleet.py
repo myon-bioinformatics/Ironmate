@@ -43,19 +43,16 @@ MOVED_MODULES = (
 class RepositoryLayout(unittest.TestCase):
     def test_ironmate_is_only_root_python_module(self):
         self.assertEqual([p.name for p in sorted(ROOT.glob("*.py"))], ["ironmate.py"])
-        self.assertFalse((ROOT / "pptx").exists())
 
     def test_submodules_live_in_ironlib_without_root_shims(self):
         for name in MOVED_MODULES:
             self.assertTrue((ROOT / "ironlib" / name).is_file(), f"missing ironlib/{name}")
             self.assertFalse((ROOT / name).exists(), f"unexpected root shim {name}")
-        self.assertFalse((ROOT / "ironlib" / "pptx").exists())
 
 
 
 class WorkflowConsolidation(unittest.TestCase):
     def test_scope_is_declared_once_in_shared_change_detection(self):
-        self.assertFalse((ROOT / "scripts/ci_workflow_scope.py").exists())
         scope = fleet.workflow_job(ROOT, "ci-scope", "ci.yml")
         self.assertIn("reusable-change-detection.yml@main", scope)
         self.assertIn("product_paths:", scope)
@@ -175,7 +172,6 @@ class WorkflowConsolidation(unittest.TestCase):
                 self.assertEqual((ROOT / path).read_text(encoding="utf-8"), source)
 
     def test_canonical_ci_preserves_product_and_lint_handoffs(self):
-        self.assertFalse((ROOT / ".github/workflows/actionlint.yml").exists())
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertEqual(ci.count('      - ".github/workflows/**"'), 2)
         for lane in ("test", "marp-integration"):

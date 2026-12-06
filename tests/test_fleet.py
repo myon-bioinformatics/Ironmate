@@ -169,6 +169,35 @@ class WorkflowConsolidation(unittest.TestCase):
                     self.assertTrue(survived["all_candidates_selected"])
                     self.assertFalse(survived["passed"])
                     self.assertEqual(survived["status"], "survived")
+                    # A failed baseline or observer is not proof of detection.
+                    rejected = probe.probe_reference_mutations(
+                        check=lambda value: False, **context)
+                    self.assertEqual(rejected["status"], "baseline_rejected")
+                    self.assertFalse(rejected["passed"])
+                    self.assertEqual(rejected["selected_count"], 0)
+                    self.assertIsNone(verify(rejected))
+
+                    def broken_observer(value):
+                        if value != source:
+                            raise RuntimeError("injected observation failure")
+                        return True
+
+                    errored = probe.probe_reference_mutations(
+                        check=broken_observer, **context)
+                    self.assertEqual(errored["status"], "incomplete")
+                    self.assertFalse(errored["passed"])
+                    self.assertEqual(errored["detected"], 0)
+                    self.assertEqual(errored["errors"], errored["selected_count"])
+                    self.assertIsNone(verify(errored))
+
+                    absent_context = dict(context, replacements=(
+                        *replacements, ("__absent_ironmate_probe_reference__", "retired")))
+                    absent = probe.probe_reference_mutations(check=check, **absent_context)
+                    self.assertEqual(absent["status"], "missing_reference")
+                    self.assertFalse(absent["passed"])
+                    self.assertEqual(absent["selected_count"], 0)
+                    self.assertIsNone(probe.verify_reference_mutation_receipt(
+                        absent, context=absent_context))
                 self.assertEqual((ROOT / path).read_text(encoding="utf-8"), source)
 
     def test_canonical_ci_preserves_product_and_lint_handoffs(self):

@@ -68,17 +68,17 @@
       "repository": "myon-bioinformatics/xprobe",
       "source": "xprobe.py",
       "destination": "vendor/xprobe.py",
-      "ref": "main",
-      "commit": "8ce48e0bc651fa0e877150f061ed6f05e1264f3a",
-      "blob_sha": "8ae69da57fe2e6db752da233b620b48c58db15ec",
-      "sha256": "cfc448a858f253561d3a09748cb8b2a6a7fa77486ffad73ffc8d52eb20821ebd"
+      "ref": "75be3af5ae45cae4ccb32396f0ad39591001da7b",
+      "commit": "75be3af5ae45cae4ccb32396f0ad39591001da7b",
+      "blob_sha": "90b59d43960f790c3ef741aeb33915358c04144d",
+      "sha256": "da9c04f5213cf4ace9ce4efc7428d0081cf4a912ee616ebbf62d2ddb9b85f11e"
     },
     {
       "repository": "myon-bioinformatics/xprobe",
       "source": "LICENSE",
       "destination": "vendor/xprobe-LICENSE",
-      "ref": "main",
-      "commit": "8ce48e0bc651fa0e877150f061ed6f05e1264f3a",
+      "ref": "75be3af5ae45cae4ccb32396f0ad39591001da7b",
+      "commit": "75be3af5ae45cae4ccb32396f0ad39591001da7b",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },

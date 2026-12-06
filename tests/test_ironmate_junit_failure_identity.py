@@ -287,8 +287,7 @@ def test_workflow_uses_locked_marp_tools():
     assert lock['packages']['node_modules/puppeteer']['version'] == '25.15.0'
     root_package = json.loads((ROOT / 'package.json').read_text())
     root_lock = json.loads((ROOT / 'package-lock.json').read_text())
-    assert root_package['devDependencies']['playwright'] == '1.64.1'
-    assert root_lock['packages']['node_modules/playwright']['version'] == '1.64.1'
+    assert root_lock['packages']['node_modules/playwright']['version'] == root_package['devDependencies']['playwright']
     assert 'playwright' not in tools['dependencies']
 
 

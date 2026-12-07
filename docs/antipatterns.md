@@ -11,13 +11,13 @@ replacement for them.
 
 - [markdown anti-pattern catalog](https://github.com/myon-bioinformatics/markdown/blob/main/docs/antipatterns.md)
 - [ascii_artist anti-pattern catalog](https://github.com/myon-bioinformatics/ascii_artist/blob/main/docs/antipatterns.md)
-- [mcp-toolcall-lab anti-pattern catalog](https://github.com/myon-bioinformatics/mcp-toolcall-lab/blob/main/docs/antipatterns.md)
+- [MAKIMONO anti-pattern catalog](https://github.com/myon-bioinformatics/MAKIMONO/blob/main/docs/antipatterns.md)
 
 ## Cross-repository stable IDs
 
 | ID | Observed in | Failure class | Preferred contract |
 | --- | --- | --- | --- |
-| `HOST_FSTRING_FOREIGN_BRACES` | [markdown #64](https://github.com/myon-bioinformatics/markdown/pull/64), [ascii_artist #5](https://github.com/myon-bioinformatics/ascii_artist/pull/5); aggregated in mcp-toolcall-lab | A Python f-string embeds brace-heavy JavaScript/CSS/JSON as if it were plain text, so foreign-language braces are parsed as host interpolation and CI can fail at import/collection time | Keep the embedded program in a plain literal/template, replace only explicit sentinels (for example `__REPO__` / `__BASE__`), and compile/import generator scripts in CI |
+| `HOST_FSTRING_FOREIGN_BRACES` | [markdown #64](https://github.com/myon-bioinformatics/markdown/pull/64), [ascii_artist #5](https://github.com/myon-bioinformatics/ascii_artist/pull/5); aggregated in MAKIMONO | A Python f-string embeds brace-heavy JavaScript/CSS/JSON as if it were plain text, so foreign-language braces are parsed as host interpolation and CI can fail at import/collection time | Keep the embedded program in a plain literal/template, replace only explicit sentinels (for example `__REPO__` / `__BASE__`), and compile/import generator scripts in CI |
 
 ## Incident: repository-diagnostics horizontal rollout
 
@@ -29,7 +29,7 @@ JavaScript braces inside a Python f-string caused import/collection-time
 See the owning catalogs for the detailed incident and regression guidance:
 [markdown](https://github.com/myon-bioinformatics/markdown/blob/main/docs/antipatterns.md),
 [ascii_artist](https://github.com/myon-bioinformatics/ascii_artist/blob/main/docs/antipatterns.md),
-and [mcp-toolcall-lab](https://github.com/myon-bioinformatics/mcp-toolcall-lab/blob/main/docs/antipatterns.md).
+and [MAKIMONO](https://github.com/myon-bioinformatics/MAKIMONO/blob/main/docs/antipatterns.md).
 
 ## PR #37–#44 verification and hygiene lessons
 

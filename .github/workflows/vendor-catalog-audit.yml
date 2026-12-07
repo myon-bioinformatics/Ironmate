@@ -6,7 +6,7 @@ on:
       - tests/test_vendor_enrollment_audit.py
       - vendor.lock.json
       - scripts/vendor_enrollment_audit.py
-      - scripts/parent_vendor_tools_resolve.py
+      - vendor/gh_identity.py
       - .github/workflows/vendor-catalog-audit.yml
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         id: parent-vendor-tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -S scripts/parent_vendor_tools_resolve.py --emit-github-actions
+        run: python -S vendor/gh_identity.py repo-identity myon-bioinformatics/myon-bioinformatics --expected-id 638801160 --expected-branch main --head-only --github-output "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/myon-bioinformatics

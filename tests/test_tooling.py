@@ -447,44 +447,21 @@ def test_parent_vendor_sync_checkout_resolves_parent_main_at_runtime():
         if s.get("with", {}).get("repository") == "myon-bioinformatics/myon-bioinformatics"
     )
     assert resolve < fetch
-    assert "parent_vendor_tools_resolve.py --emit-github-actions" in steps[resolve]["run"]
+    assert steps[resolve]["run"] == 'python -S vendor/gh_identity.py repo-identity myon-bioinformatics/myon-bioinformatics --expected-id 638801160 --expected-branch main --head-only --github-output "$GITHUB_OUTPUT"'
     assert steps[resolve]["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
     assert "steps.parent-vendor-tools.outputs.sha" in text
     assert "974da5eb9593df652b132e4b0f1a679f67422566" not in text
     assert "14ef53c8316015d1350e62ff9cce3301103e65a7" not in text
 
 
-def test_vendor_catalog_audit_resolves_parent_main_at_runtime(monkeypatch):
-    from scripts import parent_vendor_tools_resolve as resolver
-
+def test_vendor_catalog_audit_resolves_parent_main_at_runtime():
     path = ROOT / ".github/workflows/vendor-catalog-audit.yml"
     text = path.read_text(encoding="utf-8")
     assert "26c442bc51b8a2837fe2556782b2937f396932af" not in text
-    assert "parent_vendor_tools_resolve.py" in text
+    assert 'python -S vendor/gh_identity.py repo-identity myon-bioinformatics/myon-bioinformatics --expected-id 638801160 --expected-branch main --head-only --github-output "$GITHUB_OUTPUT"' in text
     assert "GITHUB_TOKEN" in text
     assert "steps.parent-vendor-tools.outputs.sha" in text
     assert "octolytics" not in text
-
-    repository = "myon-bioinformatics/myon-bioinformatics"
-    parent_id = 638801160
-    sha = "a" * 40
-    identity = mock.Mock()
-    identity.verified_repo_ref.return_value = {
-        "repository": repository, "repository_id": parent_id, "sha": sha,
-    }
-    monkeypatch.setattr(resolver, "_identity", lambda: identity)
-    assert resolver.resolve_parent_vendor_tools_head() == {
-        "repository": repository, "repository_id": parent_id,
-        "branch": "main", "sha": sha,
-    }
-    identity.verified_repo_ref.assert_called_once_with(
-        repository, "refs/heads/main", expected_id=parent_id, expected_branch="main",
-    )
-
-    identity.Error = RuntimeError
-    identity.verified_repo_ref.side_effect = identity.Error("repository ID mismatch")
-    with pytest.raises(SystemExit, match="parent repository/ref verification failed.*repository ID mismatch"):
-        resolver.resolve_parent_vendor_tools_head()
 
 
 def test_workflow_stages_locked_vendor_evidence(tmp_path):

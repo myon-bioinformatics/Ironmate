@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from ironlib.vendor_loader import load_vendored
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -121,7 +123,7 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     assert '"git", "diff", "--exit-code", "--", "vendor.lock.json", "vendor/"' in helper
     workflow_text = path.read_text(encoding="utf-8")
     assert 'cp build/vendor-enrollment-audit/proposed-vendor.lock.json vendor.lock.json' not in workflow_text
-    assert "parent_vendor_tools_resolve.py" in workflow_text
+    assert "gh_identity.py repo-identity myon-bioinformatics/myon-bioinformatics --expected-id 638801160" in workflow_text
     assert "steps.parent-vendor-tools.outputs.sha" in workflow_text
     checkout = next(s for s in steps if s.get('with', {}).get('path') == '.vendor-audit-tools')
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
@@ -136,17 +138,12 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
 
 @pytest.mark.network
 def test_workflow_compare_matches_live_parent_registry(tmp_path):
-    spec = importlib.util.spec_from_file_location(
-        "parent_vendor_tools_resolve",
-        ROOT / "scripts/parent_vendor_tools_resolve.py",
-    )
-    resolve = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(resolve)
-    fetch_parent_vendor_tool_files = resolve.fetch_parent_vendor_tool_files
-    resolve_parent_vendor_tools_head = resolve.resolve_parent_vendor_tools_head
-
-    resolved = resolve_parent_vendor_tools_head()
-    payloads = fetch_parent_vendor_tool_files(resolved["sha"])
+    ghi = load_vendored("ironmate_gh_identity", "vendor/gh_identity.py")
+    parent = "myon-bioinformatics/myon-bioinformatics"
+    sha = ghi.repo_identity(parent, expected_id=638801160, expected_branch="main")["head"]
+    read = lambda path: ghi.public_github_raw_bytes(parent, path, sha)
+    payloads = {"vendor-consumers.json": json.loads(read("vendor-consumers.json").decode("utf-8")),
+                "vendor_consumers.py": read("vendor_consumers.py"), "vendor_sync.py": read("vendor_sync.py")}
     registry = payloads["vendor-consumers.json"]
     tools = tmp_path / 'parent-tools'
     tools.mkdir()
@@ -189,25 +186,3 @@ def test_unconsumed_environment_inventory_vendor_is_absent():
     assert not any(row["repository"] == "myon-bioinformatics/yourself" for row in lock["files"])
 
 
-def test_parent_resolver_delegates_verified_identity_and_fails_closed(monkeypatch):
-    from scripts import parent_vendor_tools_resolve as resolve
-    ghi = resolve._identity()
-    calls = []
-
-    def verify(repository, ref, **kwargs):
-        calls.append((repository, ref, kwargs))
-        return {"repository": repository, "repository_id": kwargs["expected_id"],
-                "sha": "a" * 40}
-
-    monkeypatch.setattr(ghi, "verified_repo_ref", verify)
-    result = resolve.resolve_parent_vendor_tools_head()
-    assert result == {"repository": resolve.PARENT_REPOSITORY,
-                      "repository_id": resolve.EXPECTED_REPOSITORY_ID,
-                      "branch": "main", "sha": "a" * 40}
-    assert calls == [(resolve.PARENT_REPOSITORY, "refs/heads/main",
-                      {"expected_id": resolve.EXPECTED_REPOSITORY_ID, "expected_branch": "main"})]
-    def reject(*args, **kwargs):
-        raise ghi.Error("repository_identity_mismatch")
-    monkeypatch.setattr(ghi, "verified_repo_ref", reject)
-    with pytest.raises(SystemExit, match="repository_identity_mismatch"):
-        resolve.resolve_parent_vendor_tools_head()

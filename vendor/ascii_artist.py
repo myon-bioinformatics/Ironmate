@@ -1505,7 +1505,7 @@ def axis_fence_html(source):
 
 
 def axis_html(spec):
-    """Render an escaped, responsive SVG figure; no scripts or external assets."""
+    """Render an escaped SVG at readable native size with local horizontal scroll."""
     data = validate_axis(spec)
     height = 118 + 76 * len(data["rows"])
     left, right = 190, 766
@@ -1525,12 +1525,15 @@ def axis_html(spec):
 
     colors = {"neutral": "#617083", "info": "#5285bb", "success": "#329b83",
               "warning": "#c18d31", "danger": "#c64b4b"}
+    margin = {"left": "0 auto 0 0", "center": "0 auto", "right": "0 0 0 auto"}[data["align"]]
     parts = [
-        f'<figure class="ascii-artist-axis" style="text-align:{data["align"]};max-width:100%;margin:1em auto">',
+        f'<figure class="ascii-artist-axis" style="text-align:{data["align"]};min-width:0;max-width:100%;margin:1em auto">',
         f'<figcaption>{e(data["title"])}</figcaption>',
+        f'<div data-axis-scroll="" role="region" tabindex="0" aria-label="{e(data["title"])}" '
+        'style="min-width:0;max-width:100%;overflow-x:auto">',
         f'<svg viewBox="0 0 800 {height}" xmlns="http://www.w3.org/2000/svg" '
         f'role="img" aria-label="{e(data["title"])}" '
-        'style="width:100%;height:auto;max-width:800px;overflow:visible">',
+        f'style="display:block;width:800px;min-width:800px;height:auto;margin:{margin};overflow:visible">',
     ]
     axis_y = 65 + 76 * len(data["rows"])
     top_y = 28
@@ -1555,7 +1558,7 @@ def axis_html(spec):
                      f'stroke="{color}" stroke-width="1.5"{dash}/>')
         if reg["label"]:
             parts.append(f'<text x="{(xa+xb)/2:.3f}" y="{top_y-10}" text-anchor="middle" '
-                         f'fill="{color}" font-size="13" font-weight="600">{e(reg["label"])}</text>')
+                         f'fill="currentColor" font-size="13" font-weight="600">{e(reg["label"])}</text>')
 
     for index, row in enumerate(data["rows"]):
         y = 53 + index * 76
@@ -1580,7 +1583,7 @@ def axis_html(spec):
                 points_left = lower_side == (direction == "ltr")
                 arrow = "←" if points_left else "→"
                 parts.append(f'<text x="{coord:.3f}" y="{y-14}" text-anchor="middle" '
-                             f'fill="{scolor}" font-size="17">{arrow}</text>')
+                             f'fill="currentColor" font-size="17">{arrow}</text>')
         for mark in row["markers"]:
             pos, color = x(mark["value"]), colors[mark["tone"]]
             shape = mark["symbol"]
@@ -1600,7 +1603,7 @@ def axis_html(spec):
                 parts.append(f'<text x="{pos:.3f}" y="{y+27}" text-anchor="middle" '
                              f'font-size="14" fill="currentColor">{e(mark["label"])}</text>')
 
-    parts.append('</svg>')
+    parts.append('</svg></div>')
     if data.get("legend"):
         parts.append(_color_legend_html((colors[item["tone"]], item["label"])
                                         for item in data["legend"]))

@@ -112,7 +112,7 @@ jobs:
           persist-credentials: false
       - name: Recreate locked vendor files from GitHub
         id: recreate_vendor
-        run: python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
+        run: python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json
       - name: Install pinned pptxgenjs and ExcelJS
         id: npm_packages
         run: npm ci
@@ -175,7 +175,7 @@ jobs:
       - name: Stage canonical vendor evidence
         if: always()
         run: >-
-          python -S .vendor-sync-tools/vendor_stage.py
+          python -S .vendor-sync-tools/tools/vendor_stage.py
           --output build/vendor-evidence-test
       - name: Preserve vendor lock used by this run
         if: always()

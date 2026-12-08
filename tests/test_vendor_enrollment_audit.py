@@ -127,7 +127,7 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     assert "steps.parent-vendor-tools.outputs.sha" in workflow_text
     checkout = next(s for s in steps if s.get('with', {}).get('path') == '.vendor-audit-tools')
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
-    assert {'vendor-catalog.json', 'vendor_catalog.py'} <= set(checkout['with']['sparse-checkout'].splitlines())
+    assert {'vendor-catalog.json', 'tools/vendor_catalog.py'} <= set(checkout['with']['sparse-checkout'].splitlines())
     audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
     assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json'
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
@@ -143,7 +143,7 @@ def test_workflow_compare_matches_live_parent_registry(tmp_path):
     sha = ghi.repo_identity(parent, expected_id=638801160, expected_branch="main")["head"]
     read = lambda path: ghi.public_github_raw_bytes(parent, path, sha)
     payloads = {"vendor-consumers.json": json.loads(read("vendor-consumers.json").decode("utf-8")),
-                "vendor_consumers.py": read("vendor_consumers.py"), "vendor_sync.py": read("vendor_sync.py")}
+                "vendor_consumers.py": read("tools/vendor_consumers.py"), "vendor_sync.py": read("tools/vendor_sync.py")}
     registry = payloads["vendor-consumers.json"]
     tools = tmp_path / 'parent-tools'
     tools.mkdir()

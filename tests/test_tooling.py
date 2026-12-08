@@ -409,7 +409,7 @@ def test_vendor_ci_verifies_lock_without_auto_updates():
     recreate = recreations[0]
     tests = [i for i, s in enumerate(steps) if "pytest " in s.get("run", "")]
     assert tests and recreate < min(tests)
-    assert steps[recreate]["run"] == "python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json"
+    assert steps[recreate]["run"] == "python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json"
     setup = next(s for s in steps if s.get("name") == "Record setup JUnit before tests")
     assert "steps.recreate_vendor.outcome" in setup["env"]["SETUP_OUTCOMES"]
     assert "steps.verify_vendor.outcome" not in setup["env"]["SETUP_OUTCOMES"]
@@ -471,14 +471,14 @@ def test_workflow_stages_locked_vendor_evidence(tmp_path):
         dest = tmp_path / entry["destination"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / entry["destination"], dest)
-    tools = ROOT / ".vendor-sync-tools"  # the parent checkout ci.yml makes
+    tools = ROOT / ".vendor-sync-tools" / "tools"  # the parent checkout ci.yml makes
     if not (tools / "vendor_stage.py").is_file():
         pytest.skip("parent vendor tools checkout not present")
     steps = _workflow()["jobs"]["test"]["steps"]
     stage = next(s for s in steps if s.get("name") == "Stage canonical vendor evidence")
     assert stage["if"] == "always()"
     command = stage["run"].replace(
-        "python -S .vendor-sync-tools/vendor_stage.py",
+        "python -S .vendor-sync-tools/tools/vendor_stage.py",
         shlex.quote(sys.executable) + " -S " + shlex.quote(str(tools / "vendor_stage.py")),
     )
     result = subprocess.run(

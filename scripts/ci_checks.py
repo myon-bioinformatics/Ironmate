@@ -139,7 +139,7 @@ def _cmd_verify_proposed_vendor_lock(args: argparse.Namespace) -> int:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / item["destination"], dest)
 
-    vendor_sync = str((ROOT / args.tools_dir / "vendor_sync.py").resolve())
+    vendor_sync = str((ROOT / args.tools_dir / "tools" / "vendor_sync.py").resolve())
     for action in ("enroll", "check"):
         res = _run([
             sys.executable, "-S", vendor_sync, action,

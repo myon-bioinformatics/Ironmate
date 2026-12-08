@@ -86,10 +86,12 @@ def test_song_arrangement_and_its_audio_plan_golden_bounds_and_cross_runtime():
         names = rng.sample(["Aメロ", "Bメロ", "サビ", "Bridge", "Outro"], rng.randrange(1, 5))
         text = "\n".join(f"{name} = {' '.join(rng.choice(chords) for _ in range(rng.randrange(1, 5)))}" for name in names)
         order = " ".join(rng.choice(names) for _ in range(rng.randrange(1, 7)))
-        cases.append([text, order, rng.choice("CDEFGAB"), rng.randrange(30, 301)])
+        cases.append([text, order, rng.choice(["C", "D♭", "Db", "C#", "D", "E♭", "E", "F", "F♯", "G♭", "G", "A♭", "A", "B♭", "Bb", "B"]),
+                      rng.randrange(30, 301)])
     cases += [["Verse = I V\nChorus = vi", "Chorus Verse Chorus", "C", bpm]
               for bpm in (137, 256, 30, 300)]
-    cases += [["A = I", "B", "C", 120], ["A = IX", "A", "C", 120], ["A = I", "A", "H", 120], ["A = I", "A", "constructor", 120], ["A = I", "A", "C", 29]]
+    cases += [["A = I", "B", "C", 120], ["A = IX", "A", "C", 120], ["A = I", "A", "H", 120], ["A = I", "A", "constructor", 120], ["A = I", "A", "C", 29],
+              ["A = I", "A", "B♭♭", 120], ["A = I", "A", "b", 120], ["A = I", "A", "♭", 120]]
     def python(text, order, key, bpm):
         try:
             return u.song_audio_plan(u.song_arrangement(text, order), key, bpm)
@@ -105,3 +107,13 @@ def test_song_arrangement_and_its_audio_plan_golden_bounds_and_cross_runtime():
             assert mine["starts_us"] == yours["starts_us"] and len(mine["notes"]) == len(yours["notes"])
             for a, b in zip(mine["notes"], yours["notes"]):
                 assert a["start_us"] == b["start_us"] and a["duration_us"] == b["duration_us"] and a["note"] == pytest.approx(b["note"], rel=1e-12)
+
+
+def test_every_key_of_the_octave_with_flats_and_sharps():
+    """🎹 The key is any of the octave's twelve (♭ / b / ♯ / #): B♭'s I starts on B♭4, and the spellings of one key agree."""
+    first = lambda key: u.song_audio_plan(u.song_arrangement("A = I", "A"), key, 120)["notes"][0]["note"]
+    assert first("B♭") == first("Bb") == first("A#") == first("A♯") == pytest.approx(440 * 2 ** (1 / 12))
+    assert [round(first(key)) for key in ("C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B")] == [
+        round(440 * 2 ** ((60 + tonic - 69) / 12)) for tonic in range(12)]
+    theirs = js_call('data.map(k=>m.planSong(m.arrangeSong("A = I","A"),k,120).notes[0].note)', ["E♭", "Eb", "D#", "G♭"])
+    assert theirs == pytest.approx([first("E♭")] * 3 + [first("G♭")], rel=1e-12)

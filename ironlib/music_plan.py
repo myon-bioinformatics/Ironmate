@@ -75,12 +75,14 @@ def song_arrangement(parts_text: str, order_text: str) -> list[dict[str, Any]]:
 
 
 def song_audio_plan(parts: list[dict[str, Any]], key: str, bpm: int) -> dict[str, Any]:
-    """🎵 ``song_arrangement``'s parts arpeggiated in the major ``key`` (C D E F G A B) at ``bpm`` (30–300), one chord tone each
+    """🎵 ``song_arrangement``'s parts arpeggiated in the major ``key`` (any of the octave's twelve: C D♭ D E♭ E F G♭ G A♭ A B♭ B;
+    ``b`` / ``#`` / ``♯`` spell them too, C♯ = D♭) at ``bpm`` (30–300), one chord tone each
     eighth note from middle C: roman numerals (``I``–``VII`` major, ``i``–``vii`` minor, ``dim`` / ``°``, ``7``). Returns
     ``{"notes": [{"note", "start_us", "duration_us"}], "starts_us": [...]}`` in integer microseconds (``note`` is frequency
     in Hz; ``starts_us`` marks each part). Start times are rounded from the absolute beat index, not accumulated rounded steps.
     The 85% articulation is applied before rounding. JS: ``planSong`` (music_plan.mjs), the same contract."""
-    tonic = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}.get(key) if isinstance(key, str) else None
+    match = re.fullmatch(r"([A-G])([#b♯♭]?)", key) if isinstance(key, str) else None
+    tonic = (_NATURALS[match[1]] + {"": 0, "#": 1, "♯": 1, "b": -1, "♭": -1}[match[2]]) % 12 if match else None
     if tonic is None or type(bpm) is not int or not 30 <= bpm <= 300:
         raise ValueError("キーまたはBPMを確認してください。")
     scale, degrees = (0, 2, 4, 5, 7, 9, 11), ("I", "II", "III", "IV", "V", "VI", "VII")

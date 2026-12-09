@@ -375,9 +375,7 @@ jobs:
     with:
       node-version: "26"
       junit-report: true
-      check: >-
-        python -S scripts/ci_checks.py sync-uv && npm ci &&
-        python -S scripts/ci_checks.py run-default-pytest --junitxml "$RUNNER_TEMP/follow-main-junit.xml"
+      check: python -S scripts/ci_checks.py run-default-pytest --npm-ci --junitxml "$RUNNER_TEMP/follow-main-junit.xml"
 
   failure-identity:
     needs: [ci-scope, test, marp-integration, actionlint, follow-main]

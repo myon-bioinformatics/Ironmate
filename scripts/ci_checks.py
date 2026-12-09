@@ -75,6 +75,10 @@ def _cmd_compile_tracked(_args: argparse.Namespace) -> int:
 
 
 def _cmd_run_default_pytest(args: argparse.Namespace) -> int:
+    if args.npm_ci:  # 🔁 follow-main has no setup steps: install the locked npm tree as the test job does
+        installed = _run(["npm", "ci"], cwd=Path.cwd())
+        if installed.returncode != 0:
+            return int(installed.returncode or 1)
     run_all = os.environ.get("RUN_ALL", "")
     selected = os.environ.get("SELECTED_SUITES", "")
     extra_tests: list[str] = []
@@ -165,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_pytest = sub.add_parser("run-default-pytest", help="Run full or pptx-inspect pytest suite")
     p_pytest.add_argument("--junitxml", default="build/test-results/pytest-3.15.xml")
+    p_pytest.add_argument("--npm-ci", action="store_true", help="Run npm ci first (the follow-main check)")
     p_pytest.set_defaults(func=_cmd_run_default_pytest)
 
     p_browser = sub.add_parser("locate-browser", help="Locate Chromium/Chrome executable on PATH")

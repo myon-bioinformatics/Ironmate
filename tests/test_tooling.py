@@ -393,6 +393,9 @@ def test_vendor_ci_verifies_lock_without_auto_updates():
     # 🔁 The schedule only adds the shared follow-main; the test job still verifies, never updates.
     assert ci["jobs"]["follow-main"]["if"] == "github.event_name == 'schedule'"
     assert ci["jobs"]["follow-main"]["uses"].endswith("/reusable-follow-main.yml@main")
+    # One canonical command (declarative RFP): the default suite after npm ci, as the test job runs it.
+    assert ci["jobs"]["follow-main"]["with"]["check"] == (
+        'python -S scripts/ci_checks.py run-default-pytest --npm-ci --junitxml "$RUNNER_TEMP/follow-main-junit.xml"')
     assert ci.get("permissions", {"contents": "read"}) == {"contents": "read"}
     jobs = ci["jobs"]
     assert "resolve-vendor" not in jobs

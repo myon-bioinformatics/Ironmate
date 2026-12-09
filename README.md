@@ -45,6 +45,14 @@ track in a `<part>` (name, voice, transposition, the major or minor key, notes i
 from its notes. It reads through `xml_structure`'s bounded parser (a DTD is refused) and holds no pitch arithmetic:
 the composer's order is QueRyu's, its notes SciSeqInfSuites'.
 
+📄📊📽 `ironlib.page_ooxml` says what a page shows as a Word, an Excel or a PowerPoint file: `page_bytes(kind, blocks,
+title, saved)` (`page_file` gives `{name, type, base64}` for a Pyodide room or Node). The page arrives already read into
+blocks (heading, text, quote, item, table, code, rule: PySaiyanWeBoo's header reads its own 💾 Markdown into them), so
+nothing here knows a page, Markdown or a browser. `.docx` is written here (Word's heading styles, tables, Meiryo);
+`.xlsx` goes through `xlsx_ooxml.write_package` (values only: a cell that starts with `=` stays words); `.pptx` puts
+`pptx_mapping.write_slide_xml` slides into `slide_shell.json`, a long slide going on over the next. For reading: none
+of them is opened again.
+
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
 and `xml_to_structure` is only an optional projection. XML is never routed through HTML

@@ -50,18 +50,17 @@ jobs:
             tools/vendor_catalog.py
             vendor-catalog.json
             tools/vendor_consumers.py
-            vendor-consumers.json
+            /vendor-consumers.*
           sparse-checkout-cone-mode: false
       - name: Network enrollment audit regressions
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          PARENT_VENDOR_AUDIT_ROOT: ${{ github.workspace }}/.vendor-audit-tools
+          PARENT_VENDOR_AUDIT_SHA: ${{ steps.parent-vendor-tools.outputs.sha }}
         run: uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py
       - name: Audit all recommended source and license identities
         env:
           PYTHONPATH: .vendor-audit-tools/tools
         run: python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json
-      - name: Compare parent consumer topology against committed Ironmate lock
-        run: python -S .vendor-audit-tools/tools/vendor_consumers.py compare --consumer myon-bioinformatics/Ironmate --lock vendor.lock.json --registry .vendor-audit-tools/vendor-consumers.json
       - name: Verify proposed candidates in a separate root
         run: python -S scripts/ci_checks.py verify-proposed-vendor-lock --tools-dir .vendor-audit-tools
       - name: Publish audit and proposed lock for review

@@ -35,10 +35,11 @@ def test_real_marp_review_html_pdf_and_final_native_table(tmp_path):
     table_source = tmp_path / 'native.csv'
     table_source.write_text('Native header\nPPTX_NATIVE_ONLY\n')
     cli = Path(__file__).resolve().parents[1] / 'ironmate.py'
+    sha = os.environ.get('IRONMATE_TEST_SHA', 'a' * 40)
+    run_id = os.environ.get('GITHUB_RUN_ID', 'local')
     process = subprocess.run([sys.executable, str(cli), 'pipeline', str(source), '--review', str(out),
                               '--marp', os.environ['IRONMATE_MARP_BIN'],
-                              '--review-sha', os.environ.get('IRONMATE_TEST_SHA', 'a' * 40),
-                              '--review-run-id', os.environ.get('GITHUB_RUN_ID', 'local'),
+                              '--review-sha', sha, '--review-run-id', run_id,
                               '--table', str(table_source), '--table-slide', '2',
                               '--table-region', '1', '4', '8', '2'],
                              capture_output=True, text=True, check=True, timeout=180)
@@ -57,9 +58,14 @@ def test_real_marp_review_html_pdf_and_final_native_table(tmp_path):
     table = Presentation(out / 'final.pptx').slides[1].shapes[-1].table
     assert table.cell(1, 0).text == 'PPTX_NATIVE_ONLY'
     assert preview['captures'][0]['sha256'] != preview['captures'][1]['sha256']
-    for entry in preview['captures']:
-        data = (out / entry['screenshot']).read_bytes()
-        assert hashlib.sha256(data).hexdigest() == entry['sha256']
+    for index, entry in enumerate(preview['captures'], 1):
+        relative = f'slides/slide-{index:03d}.png'
+        data = (out / relative).read_bytes()
+        assert {key: value for key, value in entry.items() if key != 'viewport'} == {
+            'schema': 'browser-screenshot-evidence/1', 'engine': 'playwright',
+            'run_id': run_id, 'head_sha': sha, 'screenshot': relative,
+            'size_bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+        }
         import struct
         w, h = struct.unpack('>II', data[16:24])
         assert w >= 640 and h >= 360 and abs(w / h - 16 / 9) < .01
@@ -67,7 +73,7 @@ def test_real_marp_review_html_pdf_and_final_native_table(tmp_path):
 
 @pytest.mark.skipif(os.environ.get('IRONMATE_RUN_REVIEW') != '1',
                     reason='optional real Chromium preview lane not enabled')
-@pytest.mark.parametrize('problem', ['broken-image', 'wrong-count', 'bad-pdf'])
+@pytest.mark.parametrize('problem', ['broken-image', 'wrong-count', 'bad-pdf', 'bad-png-crc'])
 def test_real_preview_rejects_bad_assets_page_counts_and_pdf(tmp_path, monkeypatch, problem):
     # Test only the HTML preview adapter, without assuming a PowerPoint viewer.
     directory = tmp_path / 'preview'
@@ -79,10 +85,29 @@ def test_real_preview_rejects_bad_assets_page_counts_and_pdf(tmp_path, monkeypat
     if problem == 'bad-pdf':
         from playwright.sync_api import Page
         monkeypatch.setattr(Page, 'pdf', lambda self, **kw: Path(kw['path']).write_bytes(b'%PDF-broken'))
+    mutated = []
+    if problem == 'bad-png-crc':
+        from playwright.sync_api import Locator
+        screenshot = Locator.screenshot
+
+        def corrupt_crc(locator, **kwargs):
+            data = screenshot(locator, **kwargs)
+            assert data.startswith(b'\x89PNG\r\n\x1a\n') and data[12:16] == b'IHDR'
+            damaged = data[:29] + bytes([data[29] ^ 1]) + data[30:]
+            Path(kwargs['path']).write_bytes(damaged)
+            mutated.append(damaged)
+            return damaged
+
+        monkeypatch.setattr(Locator, 'screenshot', corrupt_crc)
     from pypdf.errors import PdfReadError
     expected = PdfReadError if problem == 'bad-pdf' else ValueError
-    match = {'broken-image': 'broken image', 'wrong-count': 'slide counts', 'bad-pdf': None}[problem]
+    match = {'broken-image': 'broken image', 'wrong-count': 'slide counts',
+             'bad-pdf': None, 'bad-png-crc': 'CRC'}[problem]
     with pytest.raises(expected, match=match):
         pptx_preview.render_preview_html(html, directory, expected_slides=2 if problem == 'wrong-count' else 1,
                                     sha='a' * 40, run_id='reject', timeout=1500)
     assert not (directory / 'review.json').exists()  # Only review() may publish a completion record.
+    if problem == 'bad-png-crc':
+        assert len(mutated) == 1
+        assert (directory / 'slides/slide-001.png').read_bytes() == mutated[0]
+        assert not (directory / 'preview.pdf').exists()

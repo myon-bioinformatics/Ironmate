@@ -1,5 +1,6 @@
 """📄📊📽 page_ooxml: a page's blocks as a Word, an Excel or a PowerPoint file (ironlib/page_ooxml.py)."""
-import base64, io, posixpath, random, re
+import base64, io, posixpath, random, re, subprocess, sys
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -8,6 +9,7 @@ import pytest
 from ironlib import page_ooxml as u
 from ironlib import pptx_mapping, pptx_ooxml, xlsx_ooxml
 
+ROOT = Path(__file__).resolve().parents[1]
 TITLE, SAVED = 'P / "save"?', "2026-12-09T02:30:00.123Z"
 
 
@@ -106,6 +108,17 @@ def test_page_exports_keep_the_last_supported_slide_and_table_and_refuse_overflo
     assert book["sheets"][-1]["rows"][0][0]["v"] == "marker-99"
     with pytest.raises(ValueError, match="at most 99 tables"):
         u.page_file("xlsx", tables, "t")
+
+
+def test_each_kind_loads_only_its_own_writer():
+    """A caller that vendors page_ooxml for one kind needs only that kind's files: a docx with nothing else of ironlib."""
+    script = ("import sys\nfrom ironlib import page_ooxml as u\n"
+              "seen = lambda: sorted(name for name in sys.modules if name.startswith('ironlib.') and name != 'ironlib.page_ooxml')\n"
+              "assert seen() == [], seen()\nu.page_bytes('docx', [{'kind': 'text', 'text': 'x'}], 't')\nassert seen() == [], seen()\n"
+              "u.page_bytes('xlsx', [], 't')\nassert seen() == ['ironlib.xlsx_ooxml', 'ironlib.xlsx_spec', 'ironlib.xml_structure'], seen()\n"
+              "u.page_bytes('pptx', [], 't')\nassert 'ironlib.pptx_mapping' in seen()\n")
+    done = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 def test_page_file_is_json_and_what_is_not_a_page_is_refused():

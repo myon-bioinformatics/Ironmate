@@ -39,6 +39,8 @@ def parts(data):
     for name in texts:
         if name.endswith(".rels"):
             for relationship in trees[name]:
+                if relationship.get("TargetMode") == "External":      # a link leaves the package
+                    continue
                 assert posixpath.normpath(name.split("_rels/")[0] + relationship.get("Target")) in texts, (name, relationship.get("Target"))
     return texts
 
@@ -136,3 +138,113 @@ def test_page_file_is_json_and_what_is_not_a_page_is_refused():
         with pytest.raises(ValueError):
             u.page_bytes(*bad)
     assert re.fullmatch(r"[A-Za-z0-9+/=]+", made["base64"])
+
+
+RICH = [
+    {"kind": "heading", "level": 2, "text": "題 x y", "runs": [{"text": "題 "}, {"text": "x", "italic": True}, {"text": " "}, {"text": "y", "bold": True}]},
+    {"kind": "text", "text": "本文 太字 code 消し リンク。\n次", "runs": [
+        {"text": "本文 "}, {"text": "太字", "bold": True}, {"text": " "}, {"text": "code", "code": True}, {"text": " "},
+        {"text": "消し", "strike": True}, {"text": " "}, {"text": "リンク", "href": 'https://example.test/a?b=1&c="2"'.replace('"', "%22")},
+        {"text": "。\n次", "bold": True, "italic": True}]},
+    {"kind": "quote", "text": "[!NOTE]\n引用 強", "runs": [{"text": "[!NOTE]\n引用 "}, {"text": "強", "italic": True, "bold": True}]},
+    {"kind": "item", "depth": 0, "mark": "•", "text": "a"}, {"kind": "item", "depth": 1, "mark": "3.", "text": "b c",
+                                                              "runs": [{"text": "b "}, {"text": "c", "bold": True}]},
+    {"kind": "item", "depth": 0, "mark": "☐", "text": "todo"}, {"kind": "item", "depth": 0, "mark": "☑", "text": "done"},
+    {"kind": "table", "rows": [["h1", "h2"], ["a\nb", ""]]},
+    {"kind": "code", "lang": "latex", "text": "E = mc^2\n\nx < y"}, {"kind": "code", "lang": "", "text": "plain"},
+    {"kind": "code", "lang": "mermaid", "text": "graph TD; A-->B"}, {"kind": "rule"},
+    {"kind": "text", "text": "![絵](pic.png) 脚注[^1]"}, {"kind": "text", "text": "• not an item"}]
+
+
+def test_a_word_file_keeps_emphasis_and_links_and_opens_again_as_it_was_given():
+    """📄 runs (bold, italic, strike, code, a link) are Word's own; a fence's language rides along unseen; file_blocks gives it all back."""
+    data = u.page_bytes("docx", RICH, "文書", SAVED)
+    files = parts(data)
+    document, links = files["word/document.xml"], ET.fromstring(files["word/_rels/document.xml.rels"])
+    assert "<w:b/>" in document and "<w:strike/>" in document and "<w:vanish/>" in document and document.count("<w:hyperlink ") == 1
+    # a heading is bold and a quote leans by their styles: emphasis there is that look taken off, so it shows and comes back
+    assert '<w:pStyle w:val="Heading2"/></w:pPr>' in document and document.count('<w:b w:val="0"/>') == 1 and '<w:b/><w:i w:val="0"/>' in document
+    assert '<w:pStyle w:val="Quote"/>' in document and 'w:styleId="Quote"' in files["word/styles.xml"]
+    assert [(link.get("Id"), link.get("Target"), link.get("TargetMode")) for link in links][1:] == [
+        ("rId2", "https://example.test/a?b=1&c=%222%22", "External")]
+    assert 'r:id="rId2"' in document
+    assert u.file_blocks("docx", data) == {"title": "文書", "blocks": u.page_blocks(RICH)}
+    assert u.file_blocks("docx", base64.b64encode(data).decode()) == u.file_blocks("docx", data)      # a room hands base64 over
+    assert u.page_bytes("docx", u.file_blocks("docx", data)["blocks"], "文書", SAVED) == data            # and it writes the same file
+    # a workbook and a deck take the plain text; plain runs are dropped; an address that is not one is only words
+    for kind in ("xlsx", "pptx"):
+        assert u.page_bytes(kind, RICH, "t") == u.page_bytes(kind, [{k: v for k, v in block.items() if k != "runs"} for block in RICH], "t")
+    assert u.page_blocks([{"kind": "text", "runs": [{"text": "a"}, {"text": "b", "bold": 1, "href": "javascript:alert(1)"}]}]) == [
+        {"kind": "text", "text": "ab"}]
+    for bad in ("x", [1], [{"text": 1}], [{}] * 5001):
+        with pytest.raises(ValueError):
+            u.page_blocks([{"kind": "text", "text": "x", "runs": bad}])
+
+
+def test_a_file_word_itself_wrote_is_read_by_what_it_shows():
+    """Word's heading styles, lists (numbered here), Quote style, tables, emphasis and links; what is deleted or hidden is left out."""
+    w, r = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+    def p(inner, layout=""):
+        return f"<w:p><w:pPr>{layout}</w:pPr>{inner}</w:p>"
+
+    def t(text, props=""):
+        return f'<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+    def li(text, num, level=0):
+        return p(t(text), f'<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num}"/></w:numPr>')
+
+    document = (f'<w:document {w} {r}><w:body>' + p(t("My title"), '<w:pStyle w:val="Title"/>') + p(t("第一章"), '<w:pStyle w:val="1"/>')
+                + p(t("plain ") + t("bold", "<w:b/>") + t("off", '<w:b w:val="0"/>') + '<w:del><w:r><w:delText>gone</w:delText></w:r></w:del>'
+                    + '<w:ins>' + t("new") + '</w:ins>' + f'<w:hyperlink r:id="rId7">{t("link", "<w:i/>")}</w:hyperlink>'
+                    + '<w:hyperlink w:anchor="here">' + t(" inner") + '</w:hyperlink><w:r><w:tab/><w:t>tab</w:t><w:br/><w:t>line</w:t></w:r>')
+                + li("one", 1) + li("two", 1) + li("deep", 1, 1) + li("three", 1) + li("dot", 2) + li("first", 3)
+                + p(t("said ") + t("so", '<w:i w:val="0"/>') + t("!", "<w:i/>"), '<w:pStyle w:val="Quote"/>') + p(t("outline"), '<w:outlineLvl w:val="2"/>')
+                + p(t("pre") + t(" bold", "<w:b/>"), '<w:pStyle w:val="Pre"/>') + p(t("LibreOffice's"), '<w:pStyle w:val="BQ"/>')
+                + p(t("x = 1", '<w:rFonts w:ascii="Courier New"/>')) + p(t("y = 2", '<w:rFonts w:ascii="Courier New"/>')) + p("")
+                + "<w:tbl><w:tr><w:tc>" + p(t("a")) + p(t("b")) + "</w:tc><w:tc>" + p(t("c")) + "</w:tc></w:tr></w:tbl>"
+                + "<w:sdt><w:sdtContent>" + p(t("inside a control")) + "</w:sdtContent></w:sdt><w:sectPr/></w:body></w:document>")
+    styles = (f'<w:styles {w}><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="Pre"><w:name w:val="Preformatted Text"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="BQ"><w:name w:val="Block Quotation"/></w:style></w:styles>')
+    numbering = (f'<w:numbering {w}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>'
+                 '<w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/></w:lvl></w:abstractNum>'
+                 '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>'
+                 '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>'
+                 '<w:num w:numId="3"><w:abstractNumId w:val="0"/></w:num></w:numbering>')
+    rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId7" Type="x/hyperlink" Target="https://example.test/" TargetMode="External"/></Relationships>')
+
+    def docx(**files):
+        buffer = io.BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            for name, text in files.items():
+                archive.writestr(f"word/{name}", text)
+        return buffer.getvalue()
+
+    read = u.file_blocks("docx", docx(**{"document.xml": document, "styles.xml": styles, "numbering.xml": numbering,
+                                         "_rels/document.xml.rels": rels}))
+    assert read["title"] == "My title"
+    assert read["blocks"] == [
+        {"kind": "heading", "level": 1, "text": "第一章"},
+        {"kind": "text", "text": "plain boldoffnewlink inner\ttab\nline", "runs": [
+            {"text": "plain "}, {"text": "bold", "bold": True}, {"text": "offnew"}, {"text": "link", "italic": True, "href": "https://example.test/"},
+            {"text": " inner\ttab\nline"}]},
+        {"kind": "item", "depth": 0, "mark": "1.", "text": "one"}, {"kind": "item", "depth": 0, "mark": "2.", "text": "two"},
+        {"kind": "item", "depth": 1, "mark": "1.", "text": "deep"}, {"kind": "item", "depth": 0, "mark": "3.", "text": "three"},
+        {"kind": "item", "depth": 0, "mark": "•", "text": "dot"}, {"kind": "item", "depth": 0, "mark": "1.", "text": "first"},
+        {"kind": "quote", "text": "said so!", "runs": [{"text": "said "}, {"text": "so", "italic": True}, {"text": "!"}]}, {"kind": "heading", "level": 3, "text": "outline"},
+        {"kind": "code", "lang": "", "text": "pre bold"}, {"kind": "quote", "text": "LibreOffice's"},
+        {"kind": "code", "lang": "", "text": "x = 1\ny = 2"}, {"kind": "table", "rows": [["a\nb", "c"]]},
+        {"kind": "text", "text": "inside a control"}]
+    # what is not a Word file is refused in one way; a DTD is not opened; only a docx is opened again
+    entity, empty, broken = (docx(**{"document.xml": '<!DOCTYPE d [<!ENTITY a "aaaa">]>' + document}), docx(**{"other.xml": "<x/>"}),
+                             docx(**{"document.xml": "<w:document"}))
+    for bad, message in ((b"not a zip", "not a Word file"), ("not base64!", "not a Word file"), (empty, "not a Word file"),
+                         (broken, "not a Word file"), (entity, "DTD"), (u.page_bytes("xlsx", [], "t"), "not a Word file")):
+        with pytest.raises(ValueError, match=message):
+            u.file_blocks("docx", bad)
+    with pytest.raises(ValueError, match="only a docx"):
+        u.file_blocks("pptx", u.page_bytes("pptx", [], "t"))

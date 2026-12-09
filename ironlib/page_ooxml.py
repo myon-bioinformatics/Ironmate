@@ -3,7 +3,10 @@
 A page arrives as what it shows, already read into blocks (the caller's work: PySaiyanWeBoo's header reads its own
 Markdown into them). A block is ``{kind: heading, level, text}``, ``{kind: text | quote, text}``,
 ``{kind: item, depth, mark, text}``, ``{kind: table, rows}``, ``{kind: code, lang, text}`` or ``{kind: rule}``; every
-text is plain words. This module says them in Office's XML and knows nothing of pages, Markdown or a browser:
+text is plain words. A heading, text, quote or item may also say its text in ``runs``: pieces ``{text}`` with ``bold``,
+``italic``, ``strike``, ``code`` (true) and ``href`` (an http, https or mailto address) where they apply; a Word file
+keeps them, a workbook or a deck takes the plain ``text``. This module says them in Office's XML and knows nothing of
+pages, Markdown or a browser:
 
 * ``docx`` — a title, headings in Word's own heading styles, paragraphs, list items, tables, code in a fixed-width face;
 * ``xlsx`` — a ``page`` sheet with one block a row and every table on a sheet of its own (a plain decimal is a number),
@@ -12,8 +15,9 @@ text is plain words. This module says them in Office's XML and knows nothing of 
   each slide written by ``pptx_mapping.write_slide_xml`` into the package shell (``slide_shell.json``).
 
 Standard library only, so the same file is made by the CLI, by Node (``py_launch``) and in a Pyodide room. The same
-blocks give the same bytes. These files are for reading: nothing here opens one again. Each kind loads only its own
-writer, so a caller that vendors this module for ``docx`` alone needs no other file of ``ironlib``.
+blocks give the same bytes. A Word file is opened again by ``file_blocks`` (this module's own, or one Word wrote:
+its headings, lists, tables, emphasis and links); a workbook and a deck are for reading only. Each kind loads only its
+own writer, so a caller that vendors this module for ``docx`` alone needs no other file of ``ironlib``.
 """
 from __future__ import annotations
 
@@ -56,7 +60,23 @@ def page_blocks(blocks):
                 raise ValueError("a table has 1 to 1000 rows of 1 to 64 cells")
             item = {"kind": kind, "rows": [[_words(cell, "a cell", 32767) for cell in row] for row in rows]}
         elif kind in ("heading", "text", "quote", "item", "code"):
-            item = {"kind": kind, "text": _words(block.get("text"), "a block's text", 1 << 20)}
+            runs = block.get("runs")
+            if runs is not None and kind != "code":
+                if not isinstance(runs, list) or len(runs) > 5000 or not all(isinstance(run, dict) for run in runs):
+                    raise ValueError("runs is a list of at most 5000 pieces")
+                runs = [{"text": _words(run.get("text"), "a run's text", 1 << 20),
+                         **{name: True for name in ("bold", "italic", "strike", "code") if run.get(name) is True},
+                         **({"href": run["href"]} if isinstance(run.get("href"), str) and len(run["href"]) <= 2048
+                            and re.match(r"(?:https?://|mailto:)[^\s<>\"]+\Z", run["href"]) else {})} for run in runs]
+                runs = [run for run in runs if run["text"]]
+                runs = runs if any(run.keys() - {"text"} for run in runs) else None      # plain words need no runs
+            item = {"kind": kind, "text": _words(block["text"] if "text" in block or not block.get("runs") or kind == "code"
+                                                 else "".join(str(run.get("text", "")) for run in block["runs"]),
+                                                 "a block's text", 1 << 20)}
+            if runs and kind != "code":
+                item["runs"] = runs
+            if kind == "code":
+                item["lang"] = _words(block.get("lang", ""), "a code block's language", 64).strip()
             if kind == "heading":
                 if block.get("level") not in (1, 2, 3, 4, 5, 6) or isinstance(block["level"], bool):
                     raise ValueError("a heading's level is 1 to 6")
@@ -86,9 +106,12 @@ def _package(parts):
     return buffer.getvalue()
 
 
-def _relationships(rows):
+def _relationships(rows, outside=()):
+    """The package's own parts, then the addresses outside it (a document's links), numbered on."""
     return (f'{_HEAD}<Relationships xmlns="{_PACKAGE}/relationships">'
             + "".join(f'<Relationship Id="rId{n}" Type="{kind}" Target="{target}"/>' for n, (kind, target) in enumerate(rows, 1))
+            + "".join(f'<Relationship Id="rId{n}" Type="{_REL}/hyperlink" Target="{escape(target, {chr(34): "&quot;"})}" TargetMode="External"/>'
+                      for n, target in enumerate(outside, len(rows) + 1))
             + "</Relationships>")
 
 
@@ -113,20 +136,35 @@ def _docx(blocks, title, saved):
         return ("<w:r>" + (f"<w:rPr>{props}</w:rPr>" if props else "")
                 + "<w:br/>".join(f'<w:t xml:space="preserve">{escape(part)}</w:t>' for part in text.split("\n")) + "</w:r>")
 
-    def para(text, layout="", props=""):
-        return "<w:p>" + (f"<w:pPr>{layout}</w:pPr>" if layout else "") + run(text, props) + "</w:p>"
+    links, fixed, off = [], '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="MS Gothic" w:cs="Consolas"/>', ' w:val="0"'
+
+    def para(text, layout="", props="", lead="", flip=""):
+        """A paragraph of plain words, or of a block's runs: each piece in its own emphasis, a link as Word's hyperlink.
+        Where the paragraph's style already leans or thickens every word (``flip``), emphasis is that look taken off."""
+        said = lead
+        for piece in ([{"text": text}] if isinstance(text, str) else text.get("runs") or [{"text": text["text"]}]):
+            mine = (props + "".join(f"<w:{tag}{off if name == flip else ''}/>"
+                                    for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")) if piece.get(name))
+                    + (fixed if piece.get("code") else ""))
+            if piece.get("href"):
+                links.append(piece["href"])
+                said += (f'<w:hyperlink r:id="rId{len(links) + 1}">' + run(piece["text"], mine + '<w:color w:val="0563C1"/><w:u w:val="single"/>')
+                         + "</w:hyperlink>")
+            else:
+                said += run(piece["text"], mine)
+        return "<w:p>" + (f"<w:pPr>{layout}</w:pPr>" if layout else "") + said + "</w:p>"
 
     body = [para(title, '<w:pStyle w:val="Title"/>')]
     for block in blocks:
         if block["kind"] == "heading":
-            body.append(para(block["text"], f'<w:pStyle w:val="Heading{block["level"]}"/>'))
+            body.append(para(block, f'<w:pStyle w:val="Heading{block["level"]}"/>', flip="bold"))
         elif block["kind"] == "item":
-            body.append(para(block["mark"] + " " + block["text"], f'<w:ind w:left="{360 * (block["depth"] + 1)}" w:hanging="360"/>'))
+            body.append(para(block, f'<w:ind w:left="{360 * (block["depth"] + 1)}" w:hanging="360"/>', lead=run(block["mark"] + " ")))
         elif block["kind"] == "quote":
-            body.append(para(block["text"], '<w:ind w:left="720"/>', "<w:i/>"))
-        elif block["kind"] == "code":
-            body.append(para(block["text"], '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>',
-                             '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="MS Gothic" w:cs="Consolas"/>'))
+            body.append(para(block, '<w:pStyle w:val="Quote"/>', flip="italic"))
+        elif block["kind"] == "code":                         # its language rides along unseen (hidden text), so it opens as it was
+            body.append(para(block["text"], '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>', fixed,
+                             lead=run(block["lang"], "<w:vanish/>")))
         elif block["kind"] == "rule":
             body.append('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr></w:pPr></w:p>')
         elif block["kind"] == "table":
@@ -140,7 +178,7 @@ def _docx(blocks, title, saved):
                                        for cell in [*row, *[""] * (width - len(row))]) + "</w:tr>"
                     for n, row in enumerate(block["rows"])) + "</w:tbl>")
         else:
-            body.append(para(block["text"]))
+            body.append(para(block))
     styles = (
         f'{_HEAD}<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>'
         f'<w:rFonts w:ascii="{_FACE}" w:hAnsi="{_FACE}" w:eastAsia="{_FACE}" w:cs="{_FACE}"/><w:sz w:val="21"/><w:szCs w:val="21"/>'
@@ -151,8 +189,9 @@ def _docx(blocks, title, saved):
         + "".join(f'<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
                   f'<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="{n - 1}"/></w:pPr>'
                   f'<w:rPr><w:b/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>' for n, size in enumerate((36, 32, 28, 24, 22, 21), 1))
-        + "</w:styles>")
-    document = (f'{_HEAD}<w:document xmlns:w="{w}"><w:body>{"".join(body)}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        + '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/>'
+        '<w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:i/></w:rPr></w:style></w:styles>')
+    document = (f'{_HEAD}<w:document xmlns:w="{w}" xmlns:r="{_REL}"><w:body>{"".join(body)}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
                 '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>')
     types = (f'{_HEAD}<Types xmlns="{_PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
              f'<Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{kind}.document.main+xml"/>'
@@ -162,7 +201,8 @@ def _docx(blocks, title, saved):
                      ("_rels/.rels", _relationships([(_REL + "/officeDocument", "word/document.xml"),
                                                      (_PACKAGE + "/relationships/metadata/core-properties", "docProps/core.xml")])),
                      ("word/document.xml", document), ("word/styles.xml", styles),
-                     ("word/_rels/document.xml.rels", _relationships([(_REL + "/styles", "styles.xml")])), ("docProps/core.xml", _core(title, saved))])
+                     ("word/_rels/document.xml.rels", _relationships([(_REL + "/styles", "styles.xml")], links)),
+                     ("docProps/core.xml", _core(title, saved))])
 
 
 def _xlsx(blocks, title):
@@ -264,3 +304,156 @@ def page_file(kind, blocks, title="", saved="2000-01-01T00:00:00Z"):
     data = page_bytes(kind, blocks, title, saved)
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f\s]+', " ", title if isinstance(title, str) else "").strip()[:80].strip() or "page"
     return {"name": f"{name}.{kind}", "type": KINDS[kind], "base64": base64.b64encode(data).decode("ascii")}
+
+
+def file_blocks(kind, data):
+    """A Word file as ``{title, blocks}``: what ``page_bytes`` wrote comes back as it was given, and a file Word
+    itself wrote is read by what it shows. ``data`` is the file's bytes, or their base64 (a Pyodide room, Node).
+
+    Headings come from Word's heading styles (or an outline level), items from its lists (a bullet is ``•``, any
+    numbering ``1.`` … counted here) or from this module's marks, a quote from a quote style or an indented paragraph,
+    code from a preformatted style or a fixed-width face, runs from bold, italic, strike, a fixed-width face and
+    hyperlinks. Tracked deletions, hidden
+    text, pictures, headers, footers and notes are left out. At most 16 MiB of document XML; a DTD is refused.
+    """
+    if kind != "docx":
+        raise ValueError("only a docx is opened again")
+    from xml.etree import ElementTree as ET
+    try:
+        raw = data if isinstance(data, bytes) else base64.b64decode(data, validate=True)
+        with ZipFile(io.BytesIO(raw)) as archive:
+            sizes = {info.filename: info.file_size for info in archive.infolist()}
+            if sizes.get("word/document.xml", 0) > 16 << 20:
+                raise ValueError("a docx's document is at most 16 MiB")
+            parts = {name: archive.read(name) for name in ("word/document.xml", "word/styles.xml", "word/numbering.xml",
+                                                           "word/_rels/document.xml.rels") if sizes.get(name, 1 << 30) <= 16 << 20}
+        if any(b"<!DOCTYPE" in part or b"<!ENTITY" in part for part in parts.values()):
+            raise ValueError("a docx with a DTD is not opened")
+        trees = {name: ET.fromstring(part) for name, part in parts.items()}
+    except Exception as error:                                # not a zip, not base64, not XML: one message
+        if isinstance(error, ValueError) and "docx" in str(error):
+            raise
+        raise ValueError("not a Word file (.docx)") from error
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def val(node, path, default=None):
+        found = node.find(path.replace("w:", w)) if node is not None else None
+        return default if found is None else found.get(w + "val", "")
+
+    def on(props, name):
+        return props is not None and props.find(w + name) is not None and val(props, "w:" + name) not in ("0", "false", "none")
+
+    styles, numbering = {}, {}                                # style id → (its name, its outline level); (list, level) → its format
+    for style in trees.get("word/styles.xml", ET.Element("x")).iter(w + "style"):
+        styles[style.get(w + "styleId")] = ((val(style, "w:name") or "").lower(), val(style, "w:pPr/w:outlineLvl"))
+    lists = trees.get("word/numbering.xml", ET.Element("x"))
+    shapes = {shape.get(w + "abstractNumId"): {level.get(w + "ilvl"): val(level, "w:numFmt", "bullet") for level in shape.iter(w + "lvl")}
+              for shape in lists.iter(w + "abstractNum")}
+    for number in lists.iter(w + "num"):
+        numbering[number.get(w + "numId")] = shapes.get(val(number, "w:abstractNumId"), {})
+    targets = {link.get("Id"): link.get("Target", "") for link in trees.get("word/_rels/document.xml.rels", ET.Element("x"))
+               if link.get("TargetMode") == "External"}
+    blocks, title, counted = [], None, {}
+
+    def pieces(node, href=None, flip=""):
+        """The paragraph's runs: (text, emphasis, hidden) in order, through links, content controls and tracked insertions.
+        ``flip`` is the look the paragraph's style gives every word (a heading's bold, a quote's italic)."""
+        for child in node:
+            if child.tag == w + "r":
+                props = child.find(w + "rPr")
+                text = "".join(part.text or "" if part.tag == w + "t" else "\t" if part.tag == w + "tab" else "\n"
+                               for part in child if part.tag in (w + "t", w + "tab", w + "br", w + "cr"))
+                face = props.find(w + "rFonts").get(w + "ascii", "") if props is not None and props.find(w + "rFonts") is not None else ""
+                look = {name: True for name, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")) if on(props, tag)}
+                if flip and props is not None and props.find(w + flip[:1]) is not None:      # taken off where the style gives it
+                    look[flip] = not look.pop(flip, False)
+                    look = {name: value for name, value in look.items() if value}
+                if re.match(r"(?i)consolas|courier|menlo|monaco|.*\bmono", face):
+                    look["code"] = True
+                if href:
+                    look["href"] = href
+                yield text, look, on(props, "vanish")
+            elif child.tag == w + "hyperlink":
+                yield from pieces(child, targets.get(child.get("{" + _REL + "}id")), flip)
+            elif child.tag in (w + "ins", w + "smartTag", w + "sdt", w + "sdtContent"):
+                yield from pieces(child, href, flip)
+
+    def paragraph(node):
+        nonlocal title
+        layout = node.find(w + "pPr")
+        name, outline = styles.get(val(layout, "w:pStyle"), ("", None))
+        outline = val(layout, "w:outlineLvl", outline)
+        indent = layout.find(w + "ind") if layout is not None else None
+        left, hanging = ((int(indent.get(w + key, "0")) if indent is not None and indent.get(w + key, "0").lstrip("-").isdigit() else 0)
+                         for key in ("left", "hanging"))
+        level = re.fullmatch(r"heading ([1-6])", name)
+        headed = level or (outline or "").isdigit() and int(outline) < 6
+        quoted, fixed = re.search(r"\bquot", name), re.search(r"preformatted|plain text|\bcode\b", name)      # Word's and LibreOffice's names
+        read = list(pieces(node, flip="bold" if headed else "italic" if quoted else ""))
+        hidden = "".join(text for text, _, unseen in read if unseen)
+        runs = []
+        for text, look, unseen in read:
+            if unseen or not text:
+                continue
+            if runs and {k: v for k, v in runs[-1].items() if k != "text"} == look:
+                runs[-1]["text"] += text
+            else:
+                runs.append({"text": text, **look})
+        text = "".join(run["text"] for run in runs)
+        listed = layout.find(w + "numPr") if layout is not None else None
+        if name == "title" and title is None:
+            title = text.strip()
+        elif not text.strip():
+            if layout is not None and layout.find(w + "pBdr") is not None:
+                blocks.append({"kind": "rule"})
+        elif headed:
+            blocks.append({"kind": "heading", "level": int(level[1]) if level else int(outline) + 1, "text": text, "runs": runs})
+        elif fixed or all(run.get("code") for run in runs):   # this module's code carries its language unseen: two of them stay two
+            mine = any(unseen for _, _, unseen in read)
+            if not mine and blocks and blocks[-1]["kind"] == "code" and blocks[-1].pop("joins", False) is not None:
+                blocks[-1]["text"] += "\n" + text
+                blocks[-1]["joins"] = True
+            else:
+                blocks.append({"kind": "code", "lang": hidden.strip() if mine else "", "text": text, **({} if mine else {"joins": True})})
+        elif listed is not None:
+            depth = min(8, int(val(listed, "w:ilvl", "0") or 0))
+            key = val(listed, "w:numId")
+            if numbering.get(key, {}).get(str(depth), "bullet") == "bullet":
+                mark = "•"
+            else:
+                counted[key, depth] = counted.get((key, depth), 0) + 1
+                for deeper in [other for other in counted if other[0] == key and other[1] > depth]:
+                    del counted[deeper]
+                mark = f"{counted[key, depth]}."
+            blocks.append({"kind": "item", "depth": depth, "mark": mark, "text": text, "runs": runs})
+        elif hanging == 360 and left >= 360 and (marked := re.match(r"(•|☐|☑|[0-9]{1,4}\.) ", text)) and not runs[0].keys() - {"text"}:
+            runs[0]["text"] = runs[0]["text"][len(marked[0]):]
+            blocks.append({"kind": "item", "depth": min(8, left // 360 - 1), "mark": marked[1], "text": text[len(marked[0]):],
+                           "runs": [run for run in runs if run["text"]]})
+        elif quoted or left >= 720 and not hanging:
+            blocks.append({"kind": "quote", "text": text, "runs": runs})
+        else:
+            blocks.append({"kind": "text", "text": text, "runs": runs})
+
+    def body(node):
+        for child in node:
+            if child.tag == w + "p":
+                paragraph(child)
+            elif child.tag == w + "tbl":
+                rows = [["\n".join("".join(text for text, _, unseen in pieces(para) if not unseen) for para in cell.iter(w + "p")).strip()
+                         for cell in row.iter(w + "tc")] for row in child.iter(w + "tr")]
+                rows = [row[:64] for row in rows if row][:1000]
+                if rows:
+                    blocks.append({"kind": "table", "rows": rows})
+            elif child.tag in (w + "sdt", w + "sdtContent", w + "ins"):
+                body(child)
+
+    found = trees["word/document.xml"].find(w + "body") if "word/document.xml" in trees else None
+    if found is None:
+        raise ValueError("not a Word file (.docx)")
+    body(found)
+    for block in blocks:
+        block.pop("joins", None)
+        if block.get("runs") is not None and not any(run.keys() - {"text"} for run in block["runs"]):
+            del block["runs"]                                  # plain words need no runs
+    return {"title": title or "", "blocks": page_blocks(blocks[:5000])}

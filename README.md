@@ -51,7 +51,10 @@ blocks (heading, text, quote, item, table, code, rule: PySaiyanWeBoo's header re
 nothing here knows a page, Markdown or a browser. `.docx` is written here (Word's heading styles, tables, Meiryo);
 `.xlsx` goes through `xlsx_ooxml.write_package` (values only: a cell that starts with `=` stays words); `.pptx` puts
 `pptx_mapping.write_slide_xml` slides into `slide_shell.json`, a long slide going on over the next. Exports larger than 99 XLSX tables or 60 PPTX slides raise `ValueError` instead of dropping content.
-For reading: none of them is opened again.
+A heading, text, quote or item may say its words in `runs` (bold, italic, strike, code, an http(s) or mailto link): Word keeps them,
+a workbook and a deck take the plain text. `file_blocks("docx", data)` opens a Word file again as `{title, blocks}`: this module's own
+comes back as it was given (a fence's language rides along as hidden text), and one Word wrote is read by what it shows (heading
+styles, lists, tables, emphasis, links). A workbook and a deck are for reading only.
 
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),

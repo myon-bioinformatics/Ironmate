@@ -12,16 +12,14 @@ text is plain words. This module says them in Office's XML and knows nothing of 
   each slide written by ``pptx_mapping.write_slide_xml`` into the package shell (``slide_shell.json``).
 
 Standard library only, so the same file is made by the CLI, by Node (``py_launch``) and in a Pyodide room. The same
-blocks give the same bytes. These files are for reading: nothing here opens one again.
+blocks give the same bytes. These files are for reading: nothing here opens one again. Each kind loads only its own
+writer, so a caller that vendors this module for ``docx`` alone needs no other file of ``ironlib``.
 """
 from __future__ import annotations
 
 import base64, io, json, math, re, unicodedata
-from importlib.resources import files
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
-
-from ironlib import pptx_mapping, xlsx_ooxml
 
 KINDS = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
          "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -185,6 +183,7 @@ def _xlsx(blocks, title):
         else:
             first.append([block["kind"] + (str(block["level"]) if block["kind"] == "heading" else ""),
                           _item(block) if block["kind"] == "item" else block.get("text", "")])
+    from ironlib import xlsx_ooxml                                          # only a workbook needs the workbook writer
     sheets = [{"name": "page", "rows": [[{"v": label}, {"v": text} if text else None] for label, text in first]},
               *({"name": f"table {n}", "rows": [[cell(text) for text in row] for row in rows]} for n, rows in enumerate(tables, 1))]
     return xlsx_ooxml.write_package({"sheets": sheets})
@@ -196,6 +195,8 @@ def _rows(line):
 
 
 def _pptx(blocks, title, saved):
+    from importlib.resources import files                                   # only a deck needs the slide writer and its shell
+    from ironlib import pptx_mapping
     slides = [[title, []]]
     for block in blocks:
         if block["kind"] == "heading" and block["level"] <= 2:

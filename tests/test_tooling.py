@@ -389,8 +389,10 @@ def _lock_files(root=ROOT):
 def test_vendor_ci_verifies_lock_without_auto_updates():
     ci = _workflow()
     assert {"push", "pull_request"} <= set(ci["on"])
-    assert "schedule" not in ci["on"]
     assert "workflow_dispatch" not in ci["on"]
+    # 🔁 The schedule only adds the shared follow-main; the test job still verifies, never updates.
+    assert ci["jobs"]["follow-main"]["if"] == "github.event_name == 'schedule'"
+    assert ci["jobs"]["follow-main"]["uses"].endswith("/reusable-follow-main.yml@main")
     assert ci.get("permissions", {"contents": "read"}) == {"contents": "read"}
     jobs = ci["jobs"]
     assert "resolve-vendor" not in jobs

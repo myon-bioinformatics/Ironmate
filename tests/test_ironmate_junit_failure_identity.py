@@ -154,7 +154,7 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
         reports.append(upload['with']['name'] + '/' +
                        ('junit.xml' if path.endswith('/') else Path(path).name))
     collector = jobs['failure-identity']
-    assert collector['needs'] == ['ci-scope', 'test', 'marp-integration', 'actionlint']
+    assert collector['needs'] == ['ci-scope', 'test', 'marp-integration', 'actionlint', 'follow-main']
     assert collector['if'] == ("${{ !cancelled() && (needs.ci-scope.outputs.product_changed != 'false' "
                                "|| contains(needs.*.result, 'failure')) }}")
     assert collector['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
@@ -205,7 +205,7 @@ def test_setup_junit_runs_before_tests_and_is_collected():
         filename = Path(upload["with"]["path"]).name
         expected.append(artifact + "/" + filename)
     collector = jobs["failure-identity"]
-    assert collector["needs"] == ["ci-scope", *(job for job, _ in lanes), "actionlint"]
+    assert collector["needs"] == ["ci-scope", *(job for job, _ in lanes), "actionlint", "follow-main"]
     reports = _product_reports(collector)
     assert reports[-len(expected):] == expected
 

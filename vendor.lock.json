@@ -83,13 +83,22 @@
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },
     {
-      "repository": "myon-bioinformatics/myon-bioinformatics",
-      "source": "tools/browser_evidence.py",
-      "destination": "vendor/browser_evidence.py",
-      "ref": "main",
-      "commit": "5913e123582d1f2d6bc95c031a432495c1587d45",
-      "blob_sha": "dc3dbcca72aae45af1b7d10d2b51b1435c9cf896",
-      "sha256": "d5decc5ecfd522ec22d5919760a1a7bd0b7e4c9f6a9cff57f6e076766d6e853c"
+      "repository": "myon-bioinformatics/BrowserTestKit",
+      "ref": "ace374600f070d6ff8be8b7fcfe100d95419c792",
+      "commit": "ace374600f070d6ff8be8b7fcfe100d95419c792",
+      "source": "btk.py",
+      "destination": "vendor/btk.py",
+      "blob_sha": "f4e6a6c8cb5ac6c47818880d3c7dd5bdb80c433d",
+      "sha256": "e01e5ac9e26e5f6d0330d5b0d9552cd9fa8023f520e3fa074bace8b893e3e099"
+    },
+    {
+      "repository": "myon-bioinformatics/BrowserTestKit",
+      "ref": "ace374600f070d6ff8be8b7fcfe100d95419c792",
+      "commit": "ace374600f070d6ff8be8b7fcfe100d95419c792",
+      "source": "LICENSE",
+      "destination": "vendor/BrowserTestKit-LICENSE",
+      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
+      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },
     {
       "repository": "myon-bioinformatics/myon-bioinformatics",

@@ -7,7 +7,7 @@ from pathlib import Path
 def render_preview_html(html, directory, *, expected_slides, sha, run_id, timeout=15000):
     """Print/capture Marp HTML, not a rendering of the edited PPTX.
 
-    Uses existing Chromium and the checked-in shared browser_evidence validator.
+    Uses existing Chromium and the locked BrowserTestKit screenshot receipt API.
     The caller owns a new directory; a failure must not publish a success report.
     """
     html, directory = Path(html).resolve(), Path(directory).resolve()
@@ -22,7 +22,7 @@ def render_preview_html(html, directory, *, expected_slides, sha, run_id, timeou
         raise ValueError('timeout must be 100..60000 milliseconds')
     from playwright.sync_api import sync_playwright
     from pypdf import PdfReader
-    record = load_vendored("ironmate_browser_evidence", "vendor/browser_evidence.py").record
+    record_screenshot = load_vendored("ironmate_btk", "vendor/btk.py").record_screenshot
     shots = directory / 'slides'
     shots.mkdir()  # No stale image reuse.
     entries = []
@@ -52,7 +52,7 @@ def render_preview_html(html, directory, *, expected_slides, sha, run_id, timeou
                 page.set_viewport_size({'width': width, 'height': height})
                 image = shots / f'slide-{index + 1:03d}.png'
                 slide.screenshot(path=str(image), animations='disabled', timeout=timeout)
-                entry = record('playwright', image, directory, run_id=run_id, head_sha=sha)
+                entry = record_screenshot('playwright', image, directory, run_id=run_id, head_sha=sha)
                 entry['viewport'] = {'width': width, 'height': height}
                 entries.append(entry)
             pdf = directory / 'preview.pdf'

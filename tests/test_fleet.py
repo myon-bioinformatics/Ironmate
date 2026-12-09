@@ -11,7 +11,15 @@ fleet = load_vendored("ironmate_fleet_check", "vendor/fleet_check.py")
 
 class VendorLock(unittest.TestCase):
     def test_vendor_lock_matches_placed_bytes(self):
-        fleet.check_lock(ROOT)  # 🔁 own rows follow main: no accepted commit to pin
+        rows = fleet.check_lock(ROOT)
+        # Preview has one source-checked canonical provider, not the old parent's recorder.
+        self.assertEqual(rows["vendor/btk.py"]["repository"], "myon-bioinformatics/BrowserTestKit")
+        self.assertEqual(rows["vendor/btk.py"]["source"], "btk.py")
+        self.assertEqual(rows["vendor/btk.py"]["ref"], rows["vendor/btk.py"]["commit"])
+        self.assertNotIn("vendor/browser_evidence.py", rows)
+        self.assertFalse((ROOT / "vendor/browser_evidence.py").exists())
+        provider = load_vendored("ironmate_btk", "vendor/btk.py")
+        self.assertTrue(callable(provider.record_screenshot))
 
 
 # 🧰 Scripts: 📝 each one describes itself and ⌨️ one that reads sys.argv declares its arguments (argparse /

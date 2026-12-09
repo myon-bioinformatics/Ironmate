@@ -22,7 +22,7 @@ def test_a_song_is_written_as_parts_and_opens_as_typed():
     song = {"key": "B♭", "bpm": 137, "order": "Aメロ サビ", "lyrics": "ら <ら> & ら\n二行目", "tracks": [
         {"name": "メロディ", "voice": "piano", "transpose": -3, "text": "C4/4 -/8 D♭4 E♭4/2 G5/16 C-1/16 vi", "notes": timed(melody, 137)},
         {"name": "コード", "voice": "guitar", "chords": True, "text": "Aメロ = I V\nサビ = vi", "notes": timed([("C4", 8)] * 9, 137)},
-        {"name": "空", "voice": "drums", "text": "", "notes": []}]}
+        {"name": "空", "voice": "drums", "loop": True, "text": "", "notes": []}]}
     text = u.write_score(song)
     assert text.startswith('<?xml version="1.0" encoding="UTF-8"?>\n<score-partwise version="4.0">') and "<!DOCTYPE" not in text
     with xml_structure.parse_xml_document(text.encode()) as document:                    # the owner's bounded parser reads it
@@ -41,9 +41,10 @@ def test_a_song_is_written_as_parts_and_opens_as_typed():
     back = u.read_score(text)
     assert {name: back[name] for name in ("key", "bpm", "order", "lyrics")} == {
         "key": "B♭", "bpm": 137, "order": "Aメロ サビ", "lyrics": "ら <ら> & ら\n二行目"}
-    assert [(row["name"], row["voice"], row["transpose"], row["chords"], row.get("text")) for row in back["tracks"]] == [
-        ("メロディ", "piano", -3, False, "C4/4 -/8 D♭4 E♭4/2 G5/16 C-1/16 vi"), ("コード", "guitar", 0, True, "Aメロ = I V\nサビ = vi"),
-        ("空", "drums", 0, False, None)]
+    assert [(row["name"], row["voice"], row["transpose"], row["chords"], row["loop"], row.get("text")) for row in back["tracks"]] == [
+        ("メロディ", "piano", -3, False, False, "C4/4 -/8 D♭4 E♭4/2 G5/16 C-1/16 vi"), ("コード", "guitar", 0, True, False, "Aメロ = I V\nサビ = vi"),
+        ("空", "drums", 0, False, True, None)]
+    assert text.count('<miscellaneous-field name="loop">yes</miscellaneous-field>') == 1        # 🔁 the track that repeats to the song's end
     assert [(row["note"], row["value"]) for row in back["tracks"][0]["notes"]] == melody
     assert back["tracks"][2]["notes"] == []
     assert u.write_score({**back, "tracks": [{**row, "notes": song["tracks"][index]["notes"]} for index, row in enumerate(back["tracks"])]}) == text
@@ -105,7 +106,7 @@ def test_a_score_from_elsewhere_opens_from_its_notes():
       </measure></part></score-partwise>"""
     back = u.read_score(text)
     assert (back["key"], back["bpm"], back["order"], back["lyrics"]) == ("A", 96, "", "")   # 96.5 rounds to even
-    assert back["tracks"] == [{"name": "Flute", "voice": "", "transpose": 0, "chords": False, "notes": [
+    assert back["tracks"] == [{"name": "Flute", "voice": "", "transpose": 0, "chords": False, "loop": False, "notes": [
         {"note": "A4", "value": 4}, {"note": "A4", "value": 8}, {"note": "C#5", "value": 8},
         {"note": None, "value": 2}, {"note": None, "value": 4}, {"note": "F2", "value": 4}]}]
 

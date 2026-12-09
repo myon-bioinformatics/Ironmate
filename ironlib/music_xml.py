@@ -5,7 +5,7 @@ One ``<part>`` per track: its name (``part-name``), its voice (``instrument-name
 4/4 measures of sixteenths, a longer note tied over a bar line. The key is ``key/fifths`` (with ``mode`` minor for a
 minor key), the tempo ``sound/@tempo``.
 What a composer typed is kept beside the notes as ``miscellaneous-field`` entries (the song's ``order`` and ``lyrics``,
-a part's ``text`` and whether it plays ``chords``), so a saved song opens as it was typed; a part without that text
+a part's ``text``, whether it plays ``chords`` and whether it ``loop``s to the song's end), so a saved song opens as it was typed; a part without that text
 opens from its notes. No pitch arithmetic lives here: a note arrives and leaves as its name (``C#4``, ``Eb4``).
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ def _pieces(length, room=16):
 
 
 def write_score(score):
-    """MusicXML text of ``{key, bpm, tracks: [{name, voice, text, notes, transpose?, chords?}], order?, lyrics?}``.
+    """MusicXML text of ``{key, bpm, tracks: [{name, voice, text, notes, transpose?, chords?, loop?}], order?, lyrics?}``.
 
     ``notes`` is the track's timed score as typed, before its transposition: ``[{note, start_us, duration_us}]`` with
     ``note`` a name (``C4`` / ``C#4`` / ``Eb4``) or None for a rest, in start order. Times are read at ``bpm`` (30…300)
@@ -65,7 +65,7 @@ def write_score(score):
         if type(track.get("transpose", 0)) is not int or not -24 <= track.get("transpose", 0) <= 24:
             raise ValueError("transpose must be an integer from -24 to 24")
         entry = ET.SubElement(listed, "score-part", id=f"P{number}")
-        typed(entry, {"text": track.get("text"), "chords": "yes" if track.get("chords") else ""})
+        typed(entry, {"text": track.get("text"), **{name: "yes" if track.get(name) else "" for name in ("chords", "loop")}})
         ET.SubElement(entry, "part-name").text = track["name"]
         ET.SubElement(ET.SubElement(entry, "score-instrument", id=f"P{number}-I1"), "instrument-name").text = track["voice"]
     for number, track in enumerate(tracks, 1):
@@ -121,7 +121,7 @@ def write_score(score):
 
 
 def read_score(text):
-    """``{key, bpm, order, lyrics, tracks: [{name, voice, transpose, chords, notes, text?}]}`` of MusicXML text.
+    """``{key, bpm, order, lyrics, tracks: [{name, voice, transpose, chords, loop, notes, text?}]}`` of MusicXML text.
 
     ``notes`` is ``[{note, value}]``: a name or None (a rest) and its note value (1, 2, 4, 8 or 16), a longer or dotted
     length as several, chord tones after the first and grace notes left out; ``text`` is what was typed, when the
@@ -184,7 +184,7 @@ def read_score(text):
                         sixteenths = length // divisions
                     notes.extend({"note": name, "value": 16 // piece} for piece in _pieces(sixteenths))
             tracks.append({"name": said(entry, "part-name") or "", "voice": said(entry, "score-instrument", "instrument-name") or "",
-                           "transpose": transpose, "chords": kept.get("chords") == "yes", "notes": notes,
+                           "transpose": transpose, "chords": kept.get("chords") == "yes", "loop": kept.get("loop") == "yes", "notes": notes,
                            **({"text": kept["text"]} if kept.get("text") else {})})
         if not 1 <= len(tracks) <= 16:
             raise ValueError("expected 1..16 MusicXML parts")

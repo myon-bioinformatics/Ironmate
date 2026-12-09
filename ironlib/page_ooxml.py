@@ -174,12 +174,14 @@ def _xlsx(blocks, title):
             return None
         return {"v": (float(text) if "." in text else int(text)) if _NUMBER.match(text) else text}
 
-    tables = [block["rows"] for block in blocks if block["kind"] == "table"][:99]
+    tables = [block["rows"] for block in blocks if block["kind"] == "table"]
+    if len(tables) > 99:
+        raise ValueError("XLSX export supports at most 99 tables; split the page and retry")
     first, seen = [["title", title]], 0
     for block in blocks:
         if block["kind"] == "table":
             seen += 1
-            first.append(["table", f"table {seen}" if seen <= len(tables) else ""])
+            first.append(["table", f"table {seen}"])
         else:
             first.append([block["kind"] + (str(block["level"]) if block["kind"] == "heading" else ""),
                           _item(block) if block["kind"] == "item" else block.get("text", "")])
@@ -212,7 +214,8 @@ def _pptx(blocks, title, saved):
             page.append(line)
             used += _rows(line)
         pages.append((heading, page))
-    pages = pages[:60]
+    if len(pages) > 60:
+        raise ValueError("PPTX export supports at most 60 slides; split the page and retry")
     box = lambda name, y, h, size, lines, **run: {
         "op": "text", "name": name, "options": {"x": 0.5, "y": y, "w": 9, "h": h, "wrap": "square", "valign": "top"},
         "paragraphs": [{"runs": [{"text": line, "fontSize": size, "fontFace": _FACE, "color": "111111", **run}]} for line in lines]}
@@ -244,7 +247,8 @@ def _pptx(blocks, title, saved):
 
 def page_bytes(kind, blocks, title="", saved="2000-01-01T00:00:00Z"):
     """The file itself: ``kind`` is ``docx``, ``xlsx`` or ``pptx``, ``blocks`` what the page shows (``page_blocks``),
-    ``title`` its name and ``saved`` the UTC time written into its properties (``2026-12-09T03:20:00Z``)."""
+    ``title`` its name and ``saved`` the UTC time written into its properties (``2026-12-09T03:20:00Z``).
+    Raises ValueError instead of truncating XLSX beyond 99 tables or PPTX beyond 60 slides."""
     if kind not in KINDS:
         raise ValueError("kind is docx, xlsx or pptx")
     if not isinstance(saved, str) or not _SAVED.match(saved):

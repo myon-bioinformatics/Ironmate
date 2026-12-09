@@ -50,8 +50,8 @@ title, saved)` (`page_file` gives `{name, type, base64}` for a Pyodide room or N
 blocks (heading, text, quote, item, table, code, rule: PySaiyanWeBoo's header reads its own 💾 Markdown into them), so
 nothing here knows a page, Markdown or a browser. `.docx` is written here (Word's heading styles, tables, Meiryo);
 `.xlsx` goes through `xlsx_ooxml.write_package` (values only: a cell that starts with `=` stays words); `.pptx` puts
-`pptx_mapping.write_slide_xml` slides into `slide_shell.json`, a long slide going on over the next. For reading: none
-of them is opened again.
+`pptx_mapping.write_slide_xml` slides into `slide_shell.json`, a long slide going on over the next. Exports larger than 99 XLSX tables or 60 PPTX slides raise `ValueError` instead of dropping content.
+For reading: none of them is opened again.
 
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),

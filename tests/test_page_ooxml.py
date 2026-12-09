@@ -81,16 +81,31 @@ def test_a_page_is_written_as_word_excel_and_powerpoint(seed):
     assert "<Slides>4</Slides>" in parts(made["pptx"])["docProps/app.xml"]
 
 
-def test_a_long_page_goes_on_over_more_slides_and_stops_at_sixty():
+def test_a_long_page_goes_on_over_more_slides():
     long = [{"kind": "heading", "level": 1, "text": "長い"}, *({"kind": "text", "text": f"{n} " + "長い行" * 30} for n in range(12))]
     with ZipFile(io.BytesIO(u.page_bytes("pptx", long, "t"))) as deck:
         slides = [pptx_mapping.read_slide_xml(deck.read(member)) for member in pptx_ooxml.ordered_slide_members(deck)]
     assert len(slides) == 4 and [slide["objects"][0]["paragraphs"][0]["runs"][0]["text"] for slide in slides] == ["t", *["長い"] * 3]
     assert sum(len(slide["objects"][1]["paragraphs"]) for slide in slides[1:]) == 12          # every line once, in order
-    many = [{"kind": "heading", "level": 2, "text": str(n)} for n in range(80)]
-    with ZipFile(io.BytesIO(u.page_bytes("pptx", many, "t"))) as deck:
-        assert len(pptx_ooxml.ordered_slide_members(deck)) == 60
-    assert len(xlsx_ooxml.read_spec(u.page_bytes("xlsx", [{"kind": "table", "rows": [["a"]]}] * 120, "t"))["sheets"]) == 100
+
+
+def test_page_exports_keep_the_last_supported_slide_and_table_and_refuse_overflow():
+    headings = [{"kind": "heading", "level": 2, "text": f"heading-{n}"} for n in range(1, 61)]
+    with ZipFile(io.BytesIO(u.page_bytes("pptx", headings[:-1], "t"))) as deck:
+        members = pptx_ooxml.ordered_slide_members(deck)
+        assert len(members) == 60
+        slide = pptx_mapping.read_slide_xml(deck.read(members[-1]))
+        assert slide["objects"][0]["paragraphs"][0]["runs"][0]["text"] == "heading-59"
+    with pytest.raises(ValueError, match="at most 60 slides"):
+        u.page_file("pptx", headings, "t")
+
+    tables = [{"kind": "table", "rows": [[f"marker-{n}"]]} for n in range(1, 101)]
+    book = xlsx_ooxml.read_spec(u.page_bytes("xlsx", tables[:-1], "t"))
+    assert len(book["sheets"]) == 100
+    assert [cell["v"] for cell in book["sheets"][0]["rows"][-1]] == ["table", "table 99"]
+    assert book["sheets"][-1]["rows"][0][0]["v"] == "marker-99"
+    with pytest.raises(ValueError, match="at most 99 tables"):
+        u.page_file("xlsx", tables, "t")
 
 
 def test_page_file_is_json_and_what_is_not_a_page_is_refused():

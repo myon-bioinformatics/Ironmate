@@ -128,7 +128,7 @@ def _item(block):
     return "  " * block["depth"] + block["mark"] + " " + block["text"]
 
 
-def _docx(blocks, title, saved):
+def _docx(blocks, title, saved, shown=True):
     w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     kind = "application/vnd.openxmlformats-officedocument.wordprocessingml"
 
@@ -154,7 +154,7 @@ def _docx(blocks, title, saved):
                 said += run(piece["text"], mine)
         return "<w:p>" + (f"<w:pPr>{layout}</w:pPr>" if layout else "") + said + "</w:p>"
 
-    body = [para(title, '<w:pStyle w:val="Title"/>')]
+    body = [para(title, '<w:pStyle w:val="Title"/>')] if shown else []      # a page given no name starts with what it says
     for block in blocks:
         if block["kind"] == "heading":
             body.append(para(block, f'<w:pStyle w:val="Heading{block["level"]}"/>', flip="bold"))
@@ -288,14 +288,16 @@ def _pptx(blocks, title, saved):
 
 def page_bytes(kind, blocks, title="", saved="2000-01-01T00:00:00Z"):
     """The file itself: ``kind`` is ``docx``, ``xlsx`` or ``pptx``, ``blocks`` what the page shows (``page_blocks``),
-    ``title`` its name and ``saved`` the UTC time written into its properties (``2026-12-09T03:20:00Z``).
+    ``title`` its name (none: ``page``, and a Word file then starts with its blocks, no title line) and ``saved`` the
+    UTC time written into its properties (``2026-12-09T03:20:00Z``).
     Raises ValueError instead of truncating XLSX beyond 99 tables or PPTX beyond 60 slides."""
     if kind not in KINDS:
         raise ValueError("kind is docx, xlsx or pptx")
     if not isinstance(saved, str) or not _SAVED.match(saved):
         raise ValueError("saved is a UTC time such as 2000-01-01T00:00:00Z")
-    blocks, title = page_blocks(blocks), _words(title, "title", 200).strip() or "page"
-    return _docx(blocks, title, saved) if kind == "docx" else _xlsx(blocks, title) if kind == "xlsx" else _pptx(blocks, title, saved)
+    blocks, named = page_blocks(blocks), _words(title, "title", 200).strip()
+    title = named or "page"
+    return _docx(blocks, title, saved, bool(named)) if kind == "docx" else _xlsx(blocks, title) if kind == "xlsx" else _pptx(blocks, title, saved)
 
 
 def page_file(kind, blocks, title="", saved="2000-01-01T00:00:00Z"):

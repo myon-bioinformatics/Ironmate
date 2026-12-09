@@ -171,6 +171,8 @@ def test_a_word_file_keeps_emphasis_and_links_and_opens_again_as_it_was_given():
     assert u.file_blocks("docx", data) == {"title": "文書", "blocks": u.page_blocks(RICH)}
     assert u.file_blocks("docx", base64.b64encode(data).decode()) == u.file_blocks("docx", data)      # a room hands base64 over
     assert u.page_bytes("docx", u.file_blocks("docx", data)["blocks"], "文書", SAVED) == data            # and it writes the same file
+    bare = u.page_bytes("docx", RICH, " ")                                                          # no name: no title line, and none read
+    assert '<w:pStyle w:val="Title"/>' not in parts(bare)["word/document.xml"] and u.file_blocks("docx", bare) == {"title": "", "blocks": u.page_blocks(RICH)}
     # a workbook and a deck take the plain text; plain runs are dropped; an address that is not one is only words
     for kind in ("xlsx", "pptx"):
         assert u.page_bytes(kind, RICH, "t") == u.page_bytes(kind, [{k: v for k, v in block.items() if k != "runs"} for block in RICH], "t")

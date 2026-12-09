@@ -39,6 +39,12 @@ and QName-valued attribute strings remain available. The original XML declaratio
 lexical whitespace outside the root, quote choices, entity spelling and empty-element
 syntax are not byte-preserved. Use TalkCompress for exact byte transport.
 
+🎼 `ironlib.music_xml` keeps a song as MusicXML (score-partwise 4.0) and opens it again: `write_score` puts each
+track in a `<part>` (name, voice, transposition, notes in 4/4 measures with ties) and keeps what was typed in
+`miscellaneous-field` entries; `read_score` returns the tracks, from that text or, for a score from elsewhere,
+from its notes. It reads through `xml_structure`'s bounded parser (a DTD is refused) and holds no pitch arithmetic:
+the composer's order is QueRyu's, its notes SciSeqInfSuites'.
+
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
 and `xml_to_structure` is only an optional projection. XML is never routed through HTML

@@ -2,7 +2,8 @@
 
 One ``<part>`` per track: its name (``part-name``), its voice (``instrument-name``), its transposition
 (``transpose/chromatic``: the notes are written as typed, the part sounds that many semitones away) and its notes in
-4/4 measures of sixteenths, a longer note tied over a bar line. The key is ``key/fifths``, the tempo ``sound/@tempo``.
+4/4 measures of sixteenths, a longer note tied over a bar line. The key is ``key/fifths`` (with ``mode`` minor for a
+minor key), the tempo ``sound/@tempo``.
 What a composer typed is kept beside the notes as ``miscellaneous-field`` entries (the song's ``order`` and ``lyrics``,
 a part's ``text`` and whether it plays ``chords``), so a saved song opens as it was typed; a part without that text
 opens from its notes. No pitch arithmetic lives here: a note arrives and leaves as its name (``C#4``, ``Eb4``).
@@ -15,7 +16,8 @@ from xml.etree import ElementTree as ET
 
 from ironlib import xml_structure
 
-_KEYS = "C♭ G♭ D♭ A♭ E♭ B♭ F C G D A E B F♯ C♯".split()                      # the major keys by their fifths, −7 … 7
+_KEYS = "C♭ G♭ D♭ A♭ E♭ B♭ F C G D A E B F♯ C♯".split()                      # the major keys by their fifths, −7 … 7,
+_MINOR = "A♭m E♭m B♭m Fm Cm Gm Dm Am Em Bm F♯m C♯m G♯m D♯m A♯m".split()        # and their relative minors (the circle of fifths)
 _TYPES = {16: "whole", 8: "half", 4: "quarter", 2: "eighth", 1: "16th"}        # a length in sixteenths → its note type
 
 
@@ -32,12 +34,13 @@ def write_score(score):
 
     ``notes`` is the track's timed score as typed, before its transposition: ``[{note, start_us, duration_us}]`` with
     ``note`` a name (``C4`` / ``C#4`` / ``Eb4``) or None for a rest, in start order. Times are read at ``bpm`` (30…300)
-    to the nearest sixteenth; a silent gap becomes rests. 1…16 tracks; ``key`` is a major key name (``C``, ``B♭`` …).
+    to the nearest sixteenth; a silent gap becomes rests. 1…16 tracks; ``key`` is a major or minor key name (``C``,
+    ``B♭``, ``Am``, ``F♯m`` …).
     The result is read back before it is returned, so a song too large to open again is refused here.
     """
     key, bpm, tracks = (score.get(name) for name in ("key", "bpm", "tracks")) if isinstance(score, dict) else (None,) * 3
     fifths = isinstance(key, str) and key.replace("b", "♭").replace("#", "♯")
-    if fifths not in _KEYS:
+    if fifths not in _KEYS + _MINOR:
         raise ValueError(f"invalid key: {key}")
     if type(bpm) is not int or not 30 <= bpm <= 300:
         raise ValueError("bpm must be an integer from 30 to 300")
@@ -73,7 +76,10 @@ def write_score(score):
             if not cursor:
                 attributes = ET.SubElement(bar, "attributes")
                 ET.SubElement(attributes, "divisions").text = "4"
-                ET.SubElement(ET.SubElement(attributes, "key"), "fifths").text = str(_KEYS.index(fifths) - 7)
+                signature = ET.SubElement(attributes, "key")
+                ET.SubElement(signature, "fifths").text = str((_KEYS + _MINOR).index(fifths) % 15 - 7)
+                if fifths in _MINOR:
+                    ET.SubElement(signature, "mode").text = "minor"
                 time = ET.SubElement(attributes, "time")
                 ET.SubElement(time, "beats").text = ET.SubElement(time, "beat-type").text = "4"
                 if track.get("transpose"):
@@ -148,6 +154,7 @@ def read_score(text):
         if root.tagName != "score-partwise":
             raise ValueError("expected a MusicXML score-partwise document")
         fifths, tempo, song, tracks = root.getElementsByTagName("fifths"), root.getElementsByTagName("sound"), typed(root), []
+        minor = bool(fifths) and said(fifths[0].parentNode, "mode") == "minor"
         tempo = [float(node.getAttribute("tempo")) for node in tempo if re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,6})?", node.getAttribute("tempo"))]
         parts = {part.getAttribute("id"): part for part in xml_structure.element_children(root) if part.tagName == "part"}
         for entry in xml_structure.element_children(child(root, "part-list") or root):
@@ -184,5 +191,5 @@ def read_score(text):
         signature = whole(said(fifths[0]), "fifths") if fifths else 0
         if not -7 <= signature <= 7:
             raise ValueError("MusicXML fifths must be from -7 to 7")
-        return {"key": _KEYS[signature + 7], "bpm": min(300, max(30, round(tempo[0]))) if tempo else 120,
+        return {"key": (_MINOR if minor else _KEYS)[signature + 7], "bpm": min(300, max(30, round(tempo[0]))) if tempo else 120,
                 "order": song.get("order") or "", "lyrics": song.get("lyrics") or "", "tracks": tracks}

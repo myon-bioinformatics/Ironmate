@@ -40,7 +40,7 @@ lexical whitespace outside the root, quote choices, entity spelling and empty-el
 syntax are not byte-preserved. Use TalkCompress for exact byte transport.
 
 🎼 `ironlib.music_xml` keeps a song as MusicXML (score-partwise 4.0) and opens it again: `write_score` puts each
-track in a `<part>` (name, voice, transposition, notes in 4/4 measures with ties) and keeps what was typed in
+track in a `<part>` (name, voice, transposition, the major or minor key, notes in 4/4 measures with ties) and keeps what was typed in
 `miscellaneous-field` entries; `read_score` returns the tracks, from that text or, for a score from elsewhere,
 from its notes. It reads through `xml_structure`'s bounded parser (a DTD is refused) and holds no pitch arithmetic:
 the composer's order is QueRyu's, its notes SciSeqInfSuites'.

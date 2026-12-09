@@ -180,6 +180,15 @@
       "destination": "vendor/ci_setup_junit.py",
       "blob_sha": "6accd39321ba77516dca118d62479b6c4e2cc196",
       "sha256": "468d9869e9d9a602387b6d20649eb10fcbd491d3f1569d35129eaba305c6ed09"
+    },
+    {
+      "repository": "myon-bioinformatics/myon-bioinformatics",
+      "ref": "main",
+      "commit": "e2332c1d055029356ea73372409f0724ab52cf14",
+      "source": "templates/AGENTS.md",
+      "destination": "AGENTS.md",
+      "blob_sha": "d82e6084c36c0c84bc81aae929563dd8dce39b80",
+      "sha256": "538b991a9dfdc409d37ce23b7e34ef352fa36ef5786cf870e7e505b3cf46b897"
     }
   ]
 }

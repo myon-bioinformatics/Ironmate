@@ -49,6 +49,21 @@ def test_a_song_is_written_as_parts_and_opens_as_typed():
     assert u.write_score({**back, "tracks": [{**row, "notes": song["tracks"][index]["notes"]} for index, row in enumerate(back["tracks"])]}) == text
 
 
+def test_a_minor_key_keeps_its_mode():
+    # 🎼 a relative minor shares its major's signature (the circle of fifths) and says mode minor; it opens as that key
+    one = {"name": "a", "voice": "sine", "notes": timed([("A4", 4)], 120)}
+    for key, fifths in (("Am", 0), ("Em", 1), ("F♯m", 3), ("F#m", 3), ("Dm", -1), ("E♭m", -6), ("Ebm", -6), ("A♯m", 7), ("C", 0), ("G♭", -6)):
+        text = u.write_score({"key": key, "bpm": 120, "tracks": [one]})
+        assert f"<key><fifths>{fifths}</fifths>{'<mode>minor</mode>' if key.endswith('m') else ''}</key>" in text
+        assert u.read_score(text)["key"] == key.replace("b", "♭").replace("#", "♯")
+    for key in ("Hm", "Amm", "am", "A minor"):
+        with pytest.raises(ValueError, match="invalid key"):
+            u.write_score({"key": key, "bpm": 120, "tracks": [one]})
+    major = u.write_score({"key": "C", "bpm": 120, "tracks": [one]})
+    assert u.read_score(major.replace("</fifths>", "</fifths><mode>major</mode>"))["key"] == "C"
+    assert u.read_score(major.replace("</fifths>", "</fifths><mode>dorian</mode>"))["key"] == "C"   # another mode opens by its signature
+
+
 def test_measures_ties_and_gaps():
     # a note longer than the room left in its 4/4 measure is tied over the bar line; a silent gap becomes rests
     rows = [{"note": "E4", "start_us": 250_000, "duration_us": 2_000_000}, {"note": "G4", "start_us": 3_000_000, "duration_us": 250_000}]
@@ -67,7 +82,7 @@ def test_measures_ties_and_gaps():
         rng = random.Random(seed)
         bpm = rng.randint(30, 300)
         tokens = [(rng.choice(("C4", "F#3", "Bb5", None)), rng.choice((1, 2, 4, 8, 16))) for _ in range(rng.randint(1, 60))]
-        text = u.write_score({"key": rng.choice(u._KEYS), "bpm": bpm, "tracks": [{"name": "t", "voice": "v", "notes": timed(tokens, bpm)}]})
+        text = u.write_score({"key": rng.choice(u._KEYS + u._MINOR), "bpm": bpm, "tracks": [{"name": "t", "voice": "v", "notes": timed(tokens, bpm)}]})
         with xml_structure.parse_xml_document(text.encode()) as document:
             totals = [sum(int(node.firstChild.data) for node in bar.getElementsByTagName("duration")) for bar in document.getElementsByTagName("measure")]
         assert set(totals[:-1]) <= {16} and 1 <= totals[-1] <= 16 and sum(totals) == sum(16 // value for _, value in tokens)

@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from ironlib.vendor_loader import load_vendored
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -113,7 +111,7 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     path = ROOT / '.github/workflows/vendor-catalog-audit.yml'
     workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
     steps = workflow['jobs']['audit']['steps']
-    compare = next(i for i, s in enumerate(steps) if s.get('name', '').startswith('Compare parent'))
+    compare = next(i for i, s in enumerate(steps) if s.get('name') == 'Network enrollment audit regressions')
     candidate = next(i for i, s in enumerate(steps) if s.get('name') == 'Verify proposed candidates in a separate root')
     assert compare < candidate
     shell = steps[candidate]['run']
@@ -127,46 +125,46 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     assert "steps.parent-vendor-tools.outputs.sha" in workflow_text
     checkout = next(s for s in steps if s.get('with', {}).get('path') == '.vendor-audit-tools')
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
-    assert {'vendor-catalog.json', 'tools/vendor_catalog.py'} <= set(checkout['with']['sparse-checkout'].splitlines())
+    assert {'vendor-catalog.json', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
+            '/vendor-consumers.*'} <= set(checkout['with']['sparse-checkout'].splitlines())
+    assert not any(s.get('name', '').startswith('Compare parent') for s in steps)
     audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
     assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json'
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
     assert network_step["run"] == "uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py"
+    assert network_step["env"] == {
+        "PARENT_VENDOR_AUDIT_ROOT": "${{ github.workspace }}/.vendor-audit-tools",
+        "PARENT_VENDOR_AUDIT_SHA": "${{ steps.parent-vendor-tools.outputs.sha }}",
+    }
     install_step = next(s for s in steps if s.get("name") == "Install the locked Python environment")
     assert install_step["run"].strip() == "python -S scripts/ci_checks.py sync-uv --only-group test"
 
 
 @pytest.mark.network
 def test_workflow_compare_matches_live_parent_registry(tmp_path):
-    ghi = load_vendored("ironmate_gh_identity", "vendor/gh_identity.py")
-    parent = "myon-bioinformatics/myon-bioinformatics"
-    sha = ghi.repo_identity(parent, expected_id=638801160, expected_branch="main")["head"]
-    read = lambda path: ghi.public_github_raw_bytes(parent, path, sha)
-    payloads = {"vendor-consumers.json": json.loads(read("vendor-consumers.json").decode("utf-8")),
-                "vendor_consumers.py": read("tools/vendor_consumers.py"), "vendor_sync.py": read("tools/vendor_sync.py")}
-    registry = payloads["vendor-consumers.json"]
-    tools = tmp_path / 'parent-tools'
-    tools.mkdir()
-    (tools / 'vendor-consumers.json').write_text(json.dumps(registry))
-    (tools / 'vendor_consumers.py').write_bytes(payloads["vendor_consumers.py"])
-    (tools / 'vendor_sync.py').write_bytes(payloads["vendor_sync.py"])
-    reg = tmp_path / 'registry.json'
-    reg.write_text(json.dumps(registry))
-    command = [sys.executable, '-S', str(tools / 'vendor_consumers.py'), 'compare',
-               '--consumer', 'myon-bioinformatics/Ironmate', '--lock', str(ROOT / 'vendor.lock.json'),
-               '--registry', str(reg)]
-    env = {**os.environ, 'PYTHONPATH': str(tools)}
-    result = subprocess.run(command, capture_output=True, text=True, env=env)
+    # The workflow resolves and checks out parent main once. The parent CLI
+    # owns the filename, format and validation; never fetch or re-encode it here.
+    tools_root = Path(os.environ["PARENT_VENDOR_AUDIT_ROOT"]).resolve()
+    expected = os.environ["PARENT_VENDOR_AUDIT_SHA"]
+    actual = subprocess.check_output(
+        ["git", "-C", str(tools_root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert actual == expected
+
+    command = [sys.executable, "-S", "tools/vendor_consumers.py", "compare",
+               "--consumer", "myon-bioinformatics/Ironmate",
+               "--lock", str(ROOT / "vendor.lock.json")]
+    result = subprocess.run(command, cwd=tools_root, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout)['matches'] is True
-    lock = json.loads((ROOT / 'vendor.lock.json').read_text())
-    lock['files'].pop()
-    bad = tmp_path / 'bad.json'
-    bad.write_text(json.dumps(lock))
-    command[command.index('--lock') + 1] = str(bad)
-    result = subprocess.run(command, capture_output=True, text=True, env=env)
-    assert result.returncode != 0
-    assert json.loads(result.stdout)['matches'] is False
+    assert json.loads(result.stdout)["matches"] is True
+    lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
+    lock["files"].pop()
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(lock), encoding="utf-8")
+    command[command.index("--lock") + 1] = str(bad)
+    result = subprocess.run(command, cwd=tools_root, capture_output=True, text=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(result.stdout)["matches"] is False
 
 
 def test_retired_archived_vendor_sources_are_absent():

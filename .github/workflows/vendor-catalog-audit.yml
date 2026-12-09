@@ -19,9 +19,6 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    # Reviewed parent #595 data snapshot; remove this migration pin after parent main adopts it.
-    env:
-      PARENT_VENDOR_AUDIT_CANDIDATE_SHA: 'f3085d65635ee3369747a5136bf5519e9cf35ce3'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,29 +48,19 @@ jobs:
           sparse-checkout: |
             tools/vendor_sync.py
             tools/vendor_catalog.py
+            vendor-catalog.json
             tools/vendor_consumers.py
-          sparse-checkout-cone-mode: false
-      - name: Checkout reviewed parent registry and catalog (data only)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/myon-bioinformatics
-          ref: ${{ env.PARENT_VENDOR_AUDIT_CANDIDATE_SHA }}
-          path: .vendor-audit-candidate
-          persist-credentials: false
-          sparse-checkout: |
-            /vendor-consumers.json
-            /vendor-catalog.json
+            /vendor-consumers.*
           sparse-checkout-cone-mode: false
       - name: Network enrollment audit regressions
         env:
           PARENT_VENDOR_AUDIT_ROOT: ${{ github.workspace }}/.vendor-audit-tools
           PARENT_VENDOR_AUDIT_SHA: ${{ steps.parent-vendor-tools.outputs.sha }}
-          PARENT_VENDOR_AUDIT_CANDIDATE_ROOT: ${{ github.workspace }}/.vendor-audit-candidate
         run: uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py
       - name: Audit all recommended source and license identities
         env:
           PYTHONPATH: .vendor-audit-tools/tools
-        run: python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-candidate/vendor-catalog.json
+        run: python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json
       - name: Verify proposed candidates in a separate root
         run: python -S scripts/ci_checks.py verify-proposed-vendor-lock --tools-dir .vendor-audit-tools
       - name: Publish audit and proposed lock for review

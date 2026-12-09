@@ -6,6 +6,7 @@ on:
       - ironmate.py
       - ironlib/pptx_pipeline.py
       - ironlib/pptx_preview.py
+      - vendor/btk.py
       - tests/test_pptx_pipeline.py
       - tests/test_pptx_preview.py
       - pyproject.toml
@@ -27,6 +28,7 @@ on:
       - ironmate.py
       - ironlib/pptx_pipeline.py
       - ironlib/pptx_preview.py
+      - vendor/btk.py
       - tests/test_pptx_pipeline.py
       - tests/test_pptx_preview.py
       - pyproject.toml

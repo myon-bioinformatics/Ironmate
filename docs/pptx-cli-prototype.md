@@ -670,7 +670,7 @@ the preview PDF.
 
 The preview waits for fonts/images, rejects broken images, checks Marp SVG count
 against final PPTX slide count (1..100), validates PNG framing/CRC through the
-existing locked `vendor.browser_evidence`, and parses the PDF to check its page
+locked BrowserTestKit `record_screenshot()`, and parses the PDF to check its page
 count. Tests also extract the two synthetic PDF headings. These checks are not an
 automatic detector for clipping/overlap: visually inspect the images/PDF.
 

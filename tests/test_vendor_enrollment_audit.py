@@ -125,33 +125,51 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     assert "steps.parent-vendor-tools.outputs.sha" in workflow_text
     checkout = next(s for s in steps if s.get('with', {}).get('path') == '.vendor-audit-tools')
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
-    assert {'vendor-catalog.json', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
-            '/vendor-consumers.*'} <= set(checkout['with']['sparse-checkout'].splitlines())
+    assert {'tools/vendor_sync.py', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py'} == set(
+        checkout['with']['sparse-checkout'].splitlines())
+    candidate_checkout = next(s for s in steps if s.get('with', {}).get('path') == '.vendor-audit-candidate')
+    assert steps.index(checkout) < steps.index(candidate_checkout) < compare
+    assert candidate_checkout['with']['repository'] == checkout['with']['repository']
+    assert candidate_checkout['with']['ref'] == '${{ env.PARENT_VENDOR_AUDIT_CANDIDATE_SHA }}'
+    assert candidate_checkout['with']['persist-credentials'] == 'false'
+    assert set(candidate_checkout['with']['sparse-checkout'].splitlines()) == {
+        '/vendor-consumers.json', '/vendor-catalog.json',
+    }
+    assert len(workflow['jobs']['audit']['env']['PARENT_VENDOR_AUDIT_CANDIDATE_SHA']) == 40
     assert not any(s.get('name', '').startswith('Compare parent') for s in steps)
     audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
-    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json'
+    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-candidate/vendor-catalog.json'
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
     assert network_step["run"] == "uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py"
     assert network_step["env"] == {
         "PARENT_VENDOR_AUDIT_ROOT": "${{ github.workspace }}/.vendor-audit-tools",
         "PARENT_VENDOR_AUDIT_SHA": "${{ steps.parent-vendor-tools.outputs.sha }}",
+        "PARENT_VENDOR_AUDIT_CANDIDATE_ROOT": "${{ github.workspace }}/.vendor-audit-candidate",
     }
     install_step = next(s for s in steps if s.get("name") == "Install the locked Python environment")
     assert install_step["run"].strip() == "python -S scripts/ci_checks.py sync-uv --only-group test"
 
 
 @pytest.mark.network
-def test_workflow_compare_matches_live_parent_registry(tmp_path):
-    # The workflow resolves and checks out parent main once. The parent CLI
-    # owns the filename, format and validation; never fetch or re-encode it here.
+def test_workflow_compare_matches_reviewed_parent_registry(tmp_path):
+    # Execute only the merged parent tools. The separately reviewed topology
+    # candidate is immutable data, not a source of executable Python.
     tools_root = Path(os.environ["PARENT_VENDOR_AUDIT_ROOT"]).resolve()
     expected = os.environ["PARENT_VENDOR_AUDIT_SHA"]
     actual = subprocess.check_output(
         ["git", "-C", str(tools_root), "rev-parse", "HEAD"], text=True
     ).strip()
     assert actual == expected
+    candidate_root = Path(os.environ["PARENT_VENDOR_AUDIT_CANDIDATE_ROOT"]).resolve()
+    candidate_sha = subprocess.check_output(
+        ["git", "-C", str(candidate_root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert candidate_sha == os.environ["PARENT_VENDOR_AUDIT_CANDIDATE_SHA"]
+    subprocess.run(["git", "-C", str(candidate_root), "diff", "--exit-code", "HEAD", "--",
+                    "vendor-consumers.json", "vendor-catalog.json"], check=True)
 
     command = [sys.executable, "-S", "tools/vendor_consumers.py", "compare",
+               "--registry", str(candidate_root / "vendor-consumers.json"),
                "--consumer", "myon-bioinformatics/Ironmate",
                "--lock", str(ROOT / "vendor.lock.json")]
     result = subprocess.run(command, cwd=tools_root, capture_output=True, text=True)

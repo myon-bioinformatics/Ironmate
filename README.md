@@ -34,8 +34,10 @@ The stdlib-only `ironlib.xml_structure` module uses an explicit ordered JSON nod
 (`ironmate-xml-structure/1`), with qualified names, namespace declarations, attributes,
 mixed text, CDATA, comments and processing instructions. Reparse and structural comparison
 are required before serialization succeeds. The general limits are UTF-8 XML 1.0,
-8 MiB XML (64 MiB JSON interchange), 128 element levels, 100,000 native nodes
-(including the document), and no DTD/entity declarations. Namespace prefixes
+32 MiB XML (256 MiB JSON interchange), 256 element levels, 250,000 native nodes
+(including the document), and no DTD/entity declarations. These are per-document
+general bounds, not a promise of bounded process RSS or a format-specific validation
+budget. Namespace prefixes
 and QName-valued attribute strings remain available. The original XML declaration,
 lexical whitespace outside the root, quote choices, entity spelling and empty-element
 syntax are not byte-preserved. Use TalkCompress for exact byte transport.
@@ -100,8 +102,11 @@ path destinations are exclusive; missing or duplicate members fail before writin
 The low-level writer does not certify package conformance or publish atomically:
 Office-specific validation/construction remains in the PPTX and XLSX owners.
 There is no arbitrary XML-to-PPTX/XLSX semantic conversion or promise that modifying
-an arbitrary part preserves a valid Office package. RDF/XML graph interpretation remains
-with ONTO/RDFLib; this XML tool neither extracts triples nor evaluates OWL/SHACL.
+an arbitrary part preserves a valid Office package. MathML and RDF/XML can use the
+same native XML structure, selectors, edits and structural diff; their semantic
+validation and browser safety policies remain separate. Turtle (TTL) is not XML:
+RDF graph interpretation remains with ONTO/RDFLib; this XML tool neither extracts
+triples nor evaluates OWL/SHACL.
 
 ### Native XML edits before JSON conversion
 

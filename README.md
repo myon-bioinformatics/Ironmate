@@ -45,6 +45,26 @@ track in a `<part>` (name, voice, transposition, the major or minor key, notes i
 from its notes. It reads through `xml_structure`'s bounded parser (a DTD is refused) and holds no pitch arithmetic:
 the composer's order is QueRyu's, its notes SciSeqInfSuites'.
 
+🌳 `ironlib.phylo_xml` exports and reads a bounded single-tree phyloXML 1.20 profile:
+`write_phylogeny(tree) -> bytes`, `read_phylogeny(raw) -> dict`.
+It uses the existing native XML parser and serializer, not a new XML engine.
+The flat node/edge record produced by SciSeqInfSuites' distance phylogeny passes directly
+to the writer: schema, method, evidence, rooted, branch_length_unit, representation_root,
+nodes (id, type, label), edges (source, target, predicate, length) and negative_branch_lengths.
+The native clades use id_source, name, branch_length and explicit rooted; properties carry
+the remaining input semantics. Node/edge row order is canonicalized, not part of the
+exchange contract. Negative and zero finite lengths are kept; a display root of an
+unrooted tree does not become a biological ancestor. The XML owner does not infer trees.
+
+This first profile requires clade IDs, finite branch_length attributes (not elements)
+on nonroot clades, a unit and the documented ironmate properties. Noncanonical XML-token
+whitespace, unknown fields and missing information are rejected rather than silently
+dropped. It inherits the bounded UTF-8 XML 1.0, no-DTD, size, nesting and node limits of
+xml_structure. It is not a full phyloXML 1.20 XSD validator or an importer of arbitrary
+taxonomy, confidence, sequence or network annotations; general XML is handled by xml_structure.
+
+Focused stdlib regression: `python -S -m unittest discover -s tests -p test_phylo_xml.py -v`.
+
 📄📊📽 `ironlib.page_ooxml` says what a page shows as a Word, an Excel or a PowerPoint file: `page_bytes(kind, blocks,
 title, saved)` (`page_file` gives `{name, type, base64}` for a Pyodide room or Node). The page arrives already read into
 blocks (heading, text, quote, item, table, code, rule: PySaiyanWeBoo's header reads its own 💾 Markdown into them), so

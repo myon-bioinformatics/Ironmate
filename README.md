@@ -108,6 +108,28 @@ validation and browser safety policies remain separate. Turtle (TTL) is not XML:
 RDF graph interpretation remains with ONTO/RDFLib; this XML tool neither extracts
 triples nor evaluates OWL/SHACL.
 
+### Bounded presentation MathML
+
+`ironlib.mathml` owns the existing stdlib-only presentation profile transferred
+from PySaiyanWeBoo's `pswlib/mathml.py`. It supports token, fraction, root,
+script and matrix constructors, plain formula data, and the same native MathML
+validation used for rich Markdown. For example, `math(mfrac("x", 2))` and
+`formula({"frac": ["x", 2]})` produce the same document.
+
+The profile keeps its own limits (16 KiB, 256 elements, depth index 24)
+and rejects DTDs, processing instructions, arbitrary attributes, foreign
+elements and unsupported structures. The expanded generic XML budgets do not
+relax this profile. It is not a complete MathML implementation, TeX parser,
+browser sanitizer or layout engine. Browser policy, HTML containers, Markdown
+fence registration and browser verification remain at PySaiyanWeBoo and
+BrowserTestKit. Use the existing XML structure API separately for unrestricted
+structural interchange within its own supported XML subset.
+
+The module is self-contained so consumers can use the existing fixed-SHA
+vendor mechanism (including a packaged module), without installing Ironmate
+or adding a dependency. The source module must be accepted on main and pass
+its existing CI before a consumer adopts it.
+
 ### Native XML edits before JSON conversion
 
 Use the same TOML rules convention as the PPTX replacement tool. Select one element

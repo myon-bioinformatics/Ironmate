@@ -922,11 +922,12 @@ def json_data_to_xml(raw, *, jsonl=False):
     # Count delimiters before allocating records: a newline-heavy bounded
     # input must not create millions of list slots before the node guard.
     count = raw.count(b"\n") + int(not raw.endswith(b"\n")) if jsonl else 1
-    if count + 1 > MAX_NODES:
+    # Include both the document node and the root element.
+    if count + 2 > MAX_NODES:
         raise ValueError("XML node limit exceeded")
     records = BytesIO(raw) if jsonl else (raw,)
 
-    nodes = 0
+    nodes = 1  # native DOM document node
 
     def element(name, attrs, children):
         nonlocal nodes

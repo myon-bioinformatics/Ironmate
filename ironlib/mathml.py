@@ -1,0 +1,279 @@
+"""Bounded presentation MathML for native browser rendering, not a TeX engine."""
+from __future__ import annotations
+
+from math import isfinite
+from xml.etree import ElementTree as ET
+
+_NAMESPACE = "http://www.w3.org/1998/Math/MathML"
+_TOKENS = frozenset(("mi", "mn", "mo", "mtext"))
+_ARITY = {"mfrac": 2, "msup": 2, "msub": 2, "mroot": 2, "munder": 2,
+          "mover": 2, "msubsup": 3, "munderover": 3}
+_GROUPS = frozenset(("math", "mrow", "msqrt", "mtable", "mtr", "mtd"))
+_TABLE_CHILD = {"mtable": "mtr", "mtr": "mtd"}
+_MAX_BYTES = 16384
+_MAX_NODES = 256
+_MAX_DEPTH = 24
+
+
+def mathml_fence_html(source: str) -> str:
+    """Validate a small presentation subset and emit native display MathML.
+
+    No arbitrary attributes, foreign markup, URL, DTD, entity declaration,
+    processing instruction, script or layout engine. XML syntax and escaping
+    are delegated to ElementTree; math typography belongs to the browser.
+    """
+    if not isinstance(source, str):
+        raise ValueError("MathML fence requires text")
+    try:
+        size = len(source.encode("utf-8"))
+    except UnicodeError as exc:
+        raise ValueError("invalid UTF-8 MathML") from exc
+    if size > _MAX_BYTES or "<!" in source or "<?" in source:
+        raise ValueError("invalid or oversized MathML fence")
+    try:
+        root = ET.fromstring(source)
+    except (ET.ParseError, RecursionError) as exc:
+        raise ValueError("invalid MathML XML") from exc
+
+    return _render_math(root)
+
+
+def _render_math(root: ET.Element) -> str:
+    """Apply the same bounded structure check to parsed and constructed trees."""
+    namespace = "{" + _NAMESPACE + "}" if root.tag == "{" + _NAMESPACE + "}math" else ""
+    if root.tag != namespace + "math":
+        raise ValueError("MathML requires a math root")
+    if root.attrib not in ({}, {"display": "block"}):
+        raise ValueError("unsupported MathML root attributes")
+
+    nodes = 0
+
+    def copy(node, depth, parent=None):
+        nonlocal nodes
+        nodes += 1
+        if nodes > _MAX_NODES or depth > _MAX_DEPTH:
+            raise ValueError("MathML structural limit exceeded")
+        tag = node.tag.removeprefix(namespace) if isinstance(node.tag, str) else ""
+        if node.tag != namespace + tag or (tag not in _TOKENS and
+                tag not in _ARITY and tag not in _GROUPS):
+            raise ValueError("unsupported MathML element")
+        if depth and (tag == "math" or node.attrib):
+            raise ValueError("unsupported nested MathML attributes or root")
+        if (tag in ("mtr", "mtd") and _TABLE_CHILD.get(parent) != tag
+                or parent in _TABLE_CHILD and tag != _TABLE_CHILD[parent]):
+            raise ValueError("invalid MathML table nesting")
+        children = list(node)
+        if (node.tail or "").strip():
+            raise ValueError("unexpected MathML tail text")
+        result = ET.Element(tag)
+        if tag in _TOKENS:
+            if children or not (node.text or "").strip():
+                raise ValueError("MathML token requires text only")
+            result.text = node.text
+        else:
+            if (node.text or "").strip() or not children:
+                raise ValueError("MathML container requires child elements")
+            if tag in _ARITY and len(children) != _ARITY[tag]:
+                raise ValueError("incorrect MathML child count")
+            result.extend(copy(child, depth + 1, tag) for child in children)
+        return result
+
+    safe = copy(root, 0)
+    safe.set("xmlns", _NAMESPACE)
+    safe.set("display", "block")
+    return ET.tostring(safe, encoding="unicode", method="xml")
+
+# Python-side authoring. ElementTree owns both opening/closing tags and text
+# escaping. Raw strings are token text, never markup; the root validates
+# the complete expression with the very same fence contract.
+def _token(tag: str, value: str | int | float) -> ET.Element:
+    if type(value) not in (str, int, float) or not str(value).strip():
+        raise ValueError("MathML token requires nonempty text or a number")
+    element = ET.Element(tag)
+    element.text = str(value)
+    return element
+
+
+def _element(tag: str, *children: ET.Element | str | int | float) -> ET.Element:
+    element = ET.Element(tag)
+    for child in children:
+        if isinstance(child, ET.Element):
+            element.append(child)
+        elif type(child) in (int, float):
+            element.append(mn(child))
+        else:
+            element.append(mi(child))
+    return element
+
+
+def mi(value):
+    return _token("mi", value)
+
+
+def mn(value):
+    return _token("mn", value)
+
+
+def mo(value):
+    return _token("mo", value)
+
+
+def mtext(value):
+    return _token("mtext", value)
+
+
+def mrow(*children):
+    return _element("mrow", *children)
+
+
+def mfrac(numerator, denominator):
+    return _element("mfrac", numerator, denominator)
+
+
+def msqrt(*children):
+    return _element("msqrt", *children)
+
+
+def mroot(radicand, index):
+    return _element("mroot", radicand, index)
+
+
+def msub(base, subscript):
+    return _element("msub", base, subscript)
+
+
+def msup(base, exponent):
+    return _element("msup", base, exponent)
+
+
+def msubsup(base, subscript, exponent):
+    return _element("msubsup", base, subscript, exponent)
+
+
+def munder(base, lower):
+    return _element("munder", base, lower)
+
+
+def mover(base, upper):
+    return _element("mover", base, upper)
+
+
+def munderover(base, lower, upper):
+    return _element("munderover", base, lower, upper)
+
+
+def mtable(*rows):
+    return _element("mtable", *rows)
+
+
+def mtr(*cells):
+    return _element("mtr", *cells)
+
+
+def mtd(*children):
+    return _element("mtd", *children)
+
+
+def matrix(rows):
+    """Build an mtable from rectangular values; delimiters remain explicit."""
+    if not isinstance(rows, (list, tuple)) or not rows or not isinstance(rows[0], (list, tuple)) or not rows[0]:
+        raise ValueError("matrix requires nonempty rectangular rows")
+    width = len(rows[0])
+    if 2 + len(rows) * (1 + 2 * width) > _MAX_NODES:
+        raise ValueError("MathML structural limit exceeded")
+    if any(not isinstance(row, (list, tuple)) or len(row) != width for row in rows):
+        raise ValueError("matrix requires nonempty rectangular rows")
+    return mtable(*(mtr(*(mtd(value) for value in row)) for row in rows))
+
+
+def math(*children) -> str:
+    """Return validated display MathML from nested functions and scalar values.
+
+    Bare strings become mi; numbers become mn. Use mo/mtext explicitly for
+    operators and prose. The final result can be passed to Markdown's mathml fence.
+    """
+    # Check structural limits before serialization, including cyclic Elements.
+    result = _render_math(_element("math", *children))
+    try:
+        if len(result.encode("utf-8")) > _MAX_BYTES:
+            raise ValueError("MathML byte limit exceeded")
+        # Programmatically supplied text may contain illegal XML characters,
+        # unlike an already parsed fence. Validate the serialized document.
+        ET.fromstring(result)
+    except (ET.ParseError, UnicodeError) as exc:
+        raise ValueError("invalid MathML XML") from exc
+    return result
+
+
+def formula(spec) -> str:
+    """Render a plain-data expression, including one decoded from TOON.
+
+    Strings are identifiers; finite numbers are numeric tokens. An operation
+    is a single-key dictionary: frac/sub/sup/root/under/over take two children,
+    subsup/underover take three, row takes a nonempty list, and sqrt takes one
+    expression. op/text contain scalar tokens; matrix contains rectangular
+    rows whose cells are expressions. No source code or markup is evaluated.
+    """
+    constructors = {
+        "frac": mfrac, "sub": msub, "sup": msup, "root": mroot,
+        "under": munder, "over": mover, "subsup": msubsup,
+        "underover": munderover, "row": mrow,
+    }
+    remaining = _MAX_NODES - 1  # The final math root is also a node.
+
+    def reserve(depth, count=1):
+        nonlocal remaining
+        if depth > _MAX_DEPTH or count > remaining:
+            raise ValueError("MathML structural limit exceeded")
+        remaining -= count
+
+    def scalar(value):
+        if type(value) not in (str, int, float) or (
+                type(value) is float and not isfinite(value)):
+            raise ValueError("formula token requires text or a finite number")
+        return value
+
+    def build(value, depth):
+        # Bound traversal before recursion or construction, including cycles
+        # in programmatically supplied dictionaries and lists.
+        reserve(depth)
+        if type(value) in (str, int, float):
+            scalar(value)
+            return mi(value) if type(value) is str else mn(value)
+        if type(value) is not dict or len(value) != 1:
+            raise ValueError("formula requires a scalar or one operation")
+        name, argument = next(iter(value.items()))
+        if type(name) is not str:
+            raise ValueError("formula operation must be a name")
+        if name in ("op", "text"):
+            return (mo if name == "op" else mtext)(scalar(argument))
+        if name == "sqrt":
+            return msqrt(build(argument, depth + 1))
+        if name == "matrix":
+            if (type(argument) not in (list, tuple) or not argument
+                    or type(argument[0]) not in (list, tuple) or not argument[0]):
+                raise ValueError("matrix requires nonempty rectangular rows")
+            width = len(argument[0])
+            # Each row adds mtr; each cell adds mtd and at least one expression
+            # node. Check this lower bound before scanning or allocating rows.
+            if len(argument) * (1 + 2 * width) > remaining:
+                raise ValueError("MathML structural limit exceeded")
+            if any(type(row) not in (list, tuple) or len(row) != width
+                   for row in argument):
+                raise ValueError("matrix requires nonempty rectangular rows")
+            reserve(depth + 1, len(argument))
+            reserve(depth + 2, len(argument) * width)
+            return matrix([[build(cell, depth + 3) for cell in row]
+                           for row in argument])
+        if name not in constructors:
+            raise ValueError("unsupported formula operation")
+        if type(argument) not in (list, tuple) or not argument:
+            raise ValueError("formula operation requires child expressions")
+        if name != "row" and len(argument) != _ARITY["m" + name]:
+            raise ValueError("incorrect formula child count")
+        if len(argument) > remaining:
+            raise ValueError("MathML structural limit exceeded")
+        return constructors[name](*(build(child, depth + 1) for child in argument))
+
+    # Reuse every existing structural, byte, Unicode and XML character check.
+    return math(build(spec, 1))

@@ -9,6 +9,7 @@ from pathlib import Path
 
 __version__ = "0.4.0"
 __all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_call", "resource_probe",
+           "planned_order", "measure_sample",
            "inspect_text", "inspect_environment", "scan_config",
            "known_bad_cases", "generate_cases", "corpus_to_json",
            "corpus_from_json", "merge_cases", "cases_from_junit", "main",
@@ -114,6 +115,22 @@ def _local_rename_sites(source, tree, original, names, scope):
             for part in parts if isinstance(part, ast.Name) and part.id in names}
 
 
+def _decode_mutation_source(source):
+    """Reject encodings that would silently rewrite unedited source bytes."""
+    import io
+    import tokenize
+
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+    original = source.decode(encoding)
+    try:
+        round_trip = original.encode(encoding)
+    except UnicodeError as exc:
+        raise ValueError("mutation source encoding is not byte-round-trippable") from exc
+    if round_trip != source:
+        raise ValueError("mutation source encoding is not byte-round-trippable")
+    return original, encoding
+
+
 def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None):
     """Rename explicit Python NAME tokens without rewriting strings or comments.
 
@@ -124,6 +141,7 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     collisions (even outside the selected function) and unmatched AST sites
     fail closed. Only LF and CRLF physical line endings are supported.
     Bare CR is rejected because tokenizer and AST line handling can differ.
+    Source encodings must round-trip the original bytes without normalization.
     Both the source and candidate must compile without execution; invalid
     rename configurations are rejected before any relocation observation.
     This is not a general-purpose refactoring engine.
@@ -155,8 +173,7 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
         compile(tree, "<xprobe-rename-source>", "exec", dont_inherit=True)
     except SyntaxError as exc:
         raise ValueError("rename source does not compile") from exc
-    encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
-    original = source.decode(encoding)
+    original, encoding = _decode_mutation_source(source)
     # tokenize receives readline-delimited bytes, whereas ast.parse accepts
     # bare CR as a physical newline. A NAME just after bare CR can be missed
     # without making the edited source invalid. Reject before any edits.
@@ -221,10 +238,10 @@ def _delete_python_definitions(source, names):
     that changes the remaining Python AST, including detached decorators.
     Both source and candidate must compile before observations, even if the
     caller's observer would not import the edited file.
+    Source encodings must round-trip the original bytes without normalization.
     This is not scope-aware dead-code analysis.
     """
     import io
-    import tokenize
 
     if (not isinstance(names, (list, tuple)) or not names
             or any(not isinstance(name, str) or not name.isascii()
@@ -237,8 +254,8 @@ def _delete_python_definitions(source, names):
     except SyntaxError as exc:
         raise ValueError("deletion source does not compile") from exc
     try:
-        encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
-        lines = list(io.StringIO(source.decode(encoding), newline=""))
+        original, encoding = _decode_mutation_source(source)
+        lines = list(io.StringIO(original, newline=""))
         removed = []
         for name in names:
             matches = [node for node in tree.body
@@ -338,7 +355,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     no other consumer depends on the removed code. Do not combine deletion
     with relocation or renaming; run separate trials to isolate causes.
     The mutation plan counts actual relative-path, byte and deletion changes
-    in the prepared snapshot. A root-only relocation is not evidence of a
+    in the prepared snapshot. Both placements and receipt metadata are fixed
+    before the baseline observer runs. A root-only relocation is not evidence of a
     relative-path or name change. candidate_attempted distinguishes a plan
     from an attempted candidate observation after a successful baseline.
     This is not a sandbox. Only trusted source trees/callables are supported.
@@ -480,10 +498,10 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         "contents_changed": sum(mutated[name][0] != snapshots[name][0] for name in mutated),
         "files_removed": len(deleted),
     }
-    baseline, error = run({name: name for name in files}, "xprobe-baseline-", snapshots)
+    candidate_layout = {name: target for name, target in files.items() if name in mutated}
     result = {"schema": "xprobe-relocation/1", "status": "baseline_failed",
-              "files": len(files), "baseline_sha256": baseline,
-              "relocated_sha256": None, "error_type": error,
+              "files": len(files), "baseline_sha256": None,
+              "relocated_sha256": None, "error_type": None,
               "mutation_plan": mutation_plan, "candidate_attempted": False}
     if deletion:
         result["schema"] = "xprobe-deletion/1"
@@ -496,9 +514,11 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         result["rename_rules"] = sum(len(names) for names in python_renames.values())
     if python_rename_scopes is not None:
         result["rename_scopes"] = dict(sorted(python_rename_scopes.items()))
+    # Do not reread caller-owned mutable configuration after observing either layout.
+    baseline, error = run({name: name for name in files}, "xprobe-baseline-", snapshots)
+    result.update(baseline_sha256=baseline, error_type=error)
     if error is not None:
         return result
-    candidate_layout = {name: target for name, target in files.items() if name in mutated}
     result["candidate_attempted"] = True
     candidate, error = run(candidate_layout, "xprobe-deleted-" if deletion
                            else "xprobe-relocated 日本語 ", mutated)
@@ -996,8 +1016,8 @@ def _normalized_line(line, steps):
             i = f['end']
             continue
         j = i + 1
-        if 'nfkc' in steps:
-            # Keep combining marks (including half-width voiced marks) with their base.
+        if 'nfkc' in steps and line[i] not in '\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029':
+            # Keep combining marks with their base, never with a preceding line separator.
             while j < n and j not in removed and _combining(line[j]):
                 j += 1
         cluster = line[i:j]
@@ -1020,7 +1040,7 @@ def normalize_text(text, normalize=NORMALIZE_STEPS):
     return '\n'.join(_normalized_line(line, steps)[0] for line in text.split('\n'))
 
 
-def _pattern(pattern, regex, ignore_case, preset=None, steps=()):
+def _pattern(pattern, regex, ignore_case, preset=None, steps=(), *, multiline=False):
     if preset is not None:
         if pattern is not None:
             raise ValueError("give a pattern or a preset, not both")
@@ -1030,35 +1050,45 @@ def _pattern(pattern, regex, ignore_case, preset=None, steps=()):
     if not isinstance(pattern, str) or not pattern:
         raise ValueError("pattern must be a non-empty string")
     if steps and not regex:
-        pattern = normalize_text(pattern, [s for s in steps if s != 'ansi'])
+        pattern_steps = [s for s in steps if s != 'ansi']
+        pattern = (_normalized_line(pattern, pattern_steps)[0] if multiline
+                   else normalize_text(pattern, pattern_steps))
         if not pattern:
             raise ValueError("pattern is empty after normalization")
     return re.compile(pattern if regex else re.escape(pattern),
                       re.IGNORECASE if ignore_case else 0)
 
 
-def _matches(text, compiled, steps=()):
-    for number, line in enumerate(text.splitlines(), 1):
-        if not steps:
-            for match in compiled.finditer(line):
-                yield {"line": number, "column": match.start() + 1,
-                       "end_column": match.end() + 1,
-                       "match": match.group(), "text": line}
-            continue
-        view, spans = _normalized_line(line, steps)
+def _matches(text, compiled, steps=(), *, multiline=False):
+    if multiline:
+        from bisect import bisect_right
+        # The same line boundaries as str.splitlines(); CRLF is one boundary.
+        starts = [0, *(match.end() for match in re.finditer(r'\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]', text))]
+    for number, line in enumerate([text] if multiline else text.splitlines(), 1):
+        view, spans = _normalized_line(line, steps) if steps else (line, None)
         for match in compiled.finditer(view):
             start, end = match.span()
-            if end > start:
+            if spans is None:
+                left, right = start, end
+            elif end > start:
                 left, right = spans[start][0], spans[end - 1][1]
             else:
                 left = right = spans[start][0] if start < len(spans) else len(line)
-            yield {"line": number, "column": left + 1, "end_column": right + 1,
-                   "match": line[left:right], "normalized": match.group(), "text": line}
+            row = {"line": number, "column": left + 1, "end_column": right + 1,
+                   "match": line[left:right]}
+            if steps:
+                row["normalized"] = match.group()
+            row["text"] = line
+            if multiline:
+                first, last = bisect_right(starts, left), bisect_right(starts, right)
+                row.update(line=first, column=left - starts[first - 1] + 1,
+                           end_line=last, end_column=right - starts[last - 1] + 1)
+            yield row
 
 
 def search_text(text, pattern=None, *, regex=False, ignore_case=False,
-                max_matches=1000, normalize=(), preset=None):
-    """Return non-overlapping, line-local matches with 1-based coordinates.
+                max_matches=1000, normalize=(), preset=None, multiline=False):
+    """Return non-overlapping matches with 1-based coordinates (line-local by default).
 
     end_column is exclusive. Literal search is the default. Empty patterns
     are rejected; regex syntax errors propagate as re.error. preset names a
@@ -1066,14 +1096,24 @@ def search_text(text, pattern=None, *, regex=False, ignore_case=False,
     (ansi, nfkc, casefold, spaces, vs16, mojibake) search a normalized view of each line
     but report original coordinates and text; "normalized" holds the matched
     view. Literal patterns get the same steps; regexes are written for the view.
+
+    multiline=True searches the whole string, including line separators. Each
+    result then also has end_line, and text is the complete input. Coordinates
+    refer to the original text; CRLF is one boundary, as in str.splitlines().
+    The end position is exclusive, including zero-width matches and the position
+    after a trailing newline. Normalization applies to the whole string in this
+    mode, so spaces can remove newlines. Regex flags are unchanged: use inline
+    (?m) / (?s) when line anchors / a dot matching newlines are wanted.
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
+    if type(multiline) is not bool:
+        raise TypeError("multiline must be a bool")
     _limit(max_matches, "max_matches")
     steps = _steps(normalize)
-    compiled = _pattern(pattern, regex, ignore_case, preset, steps)
+    compiled = _pattern(pattern, regex, ignore_case, preset, steps, multiline=multiline)
     result = []
-    for match in _matches(text, compiled, steps):
+    for match in _matches(text, compiled, steps, multiline=multiline):
         result.append(match)
         if len(result) == max_matches:
             break
@@ -1781,6 +1821,52 @@ def timed_call(call):
     return result, elapsed
 
 
+
+def _benchmark_methods(methods):
+    if (not isinstance(methods, (list, tuple)) or not methods
+            or any(type(name) is not str or not name.strip() for name in methods)
+            or len(set(methods)) != len(methods)):
+        raise ValueError("methods must be a nonempty sequence of distinct nonblank names")
+    return tuple(methods)
+
+
+def planned_order(methods, turn):
+    """Cycle permutations in declaration order without materializing them."""
+    from math import factorial
+
+    pool = list(_benchmark_methods(methods))
+    if type(turn) is not int or turn < 0:
+        raise ValueError("turn must be a nonnegative integer")
+    block = factorial(len(pool))
+    index = turn % block
+    order = []
+    while pool:
+        block //= len(pool)
+        position, index = divmod(index, block)
+        order.append(pool.pop(position))
+    return tuple(order)
+
+
+def measure_sample(sample_id, order, calls):
+    """Measure each declared callable once, retaining raw order and durations.
+
+    Inputs, isolation, semantic comparison and paired statistics belong to the
+    caller. Errors propagate; no retries, hidden warm-up or imputed timings.
+    """
+    from collections.abc import Mapping
+
+    if type(sample_id) is not str or not sample_id.strip():
+        raise ValueError("sample ID must be nonblank text")
+    order = _benchmark_methods(order)
+    if (not isinstance(calls, Mapping) or set(order) != set(calls)
+            or any(not callable(calls[name]) for name in order)):
+        raise ValueError("order must contain each declared callable exactly once")
+    results, durations = {}, {}
+    for method in order:
+        results[method], durations[method] = timed_call(calls[method])
+    return {"id": sample_id, "order": list(order), "ns": durations}, results
+
+
 def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0):
     """Measure an explicit in-process workload and check its result and peak.
 
@@ -1931,6 +2017,9 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
     module docstring and __main__ guard comparisons/not. Other docstrings
     remain candidates. The source is parsed once for site discovery, not once
     per candidate. Equivalent means equal reparsed AST, not semantic equivalence.
+    Source and every emitted candidate must compile without execution. An
+    invalid source raises SyntaxError; an invalid candidate rejects the entire
+    catalog with its site ID, not a partially successful mutation inventory.
     Limits fail closed; callers own execution, scoring and test isolation.
     """
     if not isinstance(source, str):
@@ -1941,6 +2030,7 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
     if len(source.encode("utf-8")) > max_bytes:
         raise ValueError("source exceeds byte limit")
     tree = ast.parse(source)
+    compile(tree, "<xprobe-ast-source>", "exec", dont_inherit=True)
     doc = tree.body[0].value if tree.body and isinstance(tree.body[0], ast.Expr) else None
     flips = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn,
              ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
@@ -2000,7 +2090,12 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
         output_bytes += len(changed.encode("utf-8"))
         if output_bytes > max_output_bytes:
             raise ValueError("mutation output byte limit exceeded")
-        if ast.dump(ast.parse(changed), include_attributes=False) == original:
+        try:
+            reparsed = ast.parse(changed)
+            compile(reparsed, "<xprobe-ast-candidate>", "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            raise ValueError(f"mutation {kind}-{index} does not compile") from exc
+        if ast.dump(reparsed, include_attributes=False) == original:
             equivalent += 1
         else:
             mutants.append({"name": f"{kind}-{index}", "kind": kind,
@@ -2508,11 +2603,6 @@ _BAD_CASES = (
     ('data_comma', 'url', 'data:,text', 'An empty media type is valid data-URL syntax.'),
     ('escaped_sql_name', 'sql', '"a""b"', 'Quoted identifiers may contain escaped delimiters.'),
     ('null_not_measured', 'json', None, 'Null means not measured; do not conflate with empty or zero.'),
-)
-
-# Keep the original ordered sampling population stable as the corpus grows.
-_LEGACY_BAD_CASES = _BAD_CASES
-_BAD_CASES += (
     ('punycode_homograph', 'url', 'http://xn--pypal-4ve.com', 'Punycode IDN label decodes to mixed-script homoglyph \'pаypal\'.'),
     ('unicode_homograph_url', 'url', 'https://pаypal.com/login', 'Cyrillic \'а\' (U+0430) spoofing Latin \'a\' in URL domain label.'),
     ('whole_script_homograph_url', 'url', 'http://xn--80ak6aa92e.com', 'Punycode label decodes to Cyrillic label spoofing Latin \'apple\' under \'.com\' TLD.'),
@@ -2540,8 +2630,7 @@ def generate_cases(*, seed=0, count=20, category=None):
         raise ValueError('seed must be an integer')
     if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 10000:
         raise ValueError('count must be an integer between 0 and 10000')
-    legacy_ids = {row[0] for row in _LEGACY_BAD_CASES}
-    pool = [case for case in known_bad_cases(category) if case["id"] in legacy_ids]
+    pool = known_bad_cases(category)
     rng = random.Random(seed)
     result = []
     for index in range(count):

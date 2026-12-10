@@ -878,6 +878,144 @@ def _unique(pairs):
     return result
 
 
+JSON_DATA_SCHEMA = "ironmate-json-data/1"
+
+
+def _read_json_data(text):
+    # Preserve every JSON number token instead of rounding through float.
+    # A tuple is reserved for numbers; decoded JSON arrays are always lists.
+    def reject_constant(token):
+        raise ValueError("non-finite JSON constant: " + token)
+
+    try:
+        return json.loads(text, object_pairs_hook=_unique,
+                          parse_int=lambda token: (token,),
+                          parse_float=lambda token: (token,),
+                          parse_constant=reject_constant)
+    except RecursionError as exc:
+        raise ValueError("JSON nesting limit exceeded") from exc
+
+
+def _json_scalar(value):
+    if type(value) is tuple:
+        return value[0]
+    if type(value) is str:
+        value.encode("utf-8")  # reject unpaired surrogates
+    if value is not None and type(value) not in (str, bool):
+        raise ValueError("expected a JSON scalar")
+    return json.dumps(value, ensure_ascii=True, allow_nan=False)
+
+
+def json_data_to_xml(raw, *, jsonl=False):
+    """Encode strict UTF-8 JSON/JSONL as typed XML, retaining number tokens.
+
+    One JSONL record per direct child, including scalar and array records.
+    A nonempty JSONL stream is required; blank lines are errors. Neither the
+    whitespace nor the string-escape spelling of the original is preserved.
+    Existing XML size, depth and node limits apply. No files are written.
+    """
+    if type(jsonl) is not bool or type(raw) is not bytes or len(raw) > MAX_JSON_BYTES:
+        raise ValueError("expected bounded JSON bytes and a boolean jsonl mode")
+    records = raw.decode("utf-8").split("\n") if jsonl else [raw.decode("utf-8")]
+    if jsonl and records[-1] == "":
+        records.pop()
+    if not records or any(not record.strip() for record in records):
+        raise ValueError("empty JSON record")
+    if len(records) > MAX_NODES:
+        raise ValueError("XML node limit exceeded")
+
+    nodes = 0
+
+    def element(name, attrs, children):
+        nonlocal nodes
+        nodes += 1
+        if nodes > MAX_NODES:
+            raise ValueError("XML node limit exceeded")
+        return {"kind": "element", "name": name, "attributes": attrs, "children": children}
+
+    def encode(value, depth):
+        if depth > MAX_DEPTH:
+            raise ValueError("XML nesting limit exceeded")
+        if type(value) is dict:
+            return element("object", {}, [
+                element("member", {"key": _json_scalar(key)}, [encode(item, depth + 2)])
+                for key, item in value.items()
+            ])
+        if type(value) is list:
+            return element("array", {}, [encode(item, depth + 1) for item in value])
+        return element("scalar", {"json": _json_scalar(value)}, [])
+
+    attrs = {"schema": JSON_DATA_SCHEMA}
+    if jsonl:
+        attrs["count"] = str(len(records))
+    root = element("jsonl" if jsonl else "json", attrs,
+                   [encode(_read_json_data(record), 2) for record in records])
+    return structure_to_xml({"schema": SCHEMA, "children": [root]})
+
+
+def xml_to_json_data(raw, *, jsonl=False):
+    """Decode the explicit typed JSON XML contract, not arbitrary native XML.
+
+    Reject unknown nodes/attributes, duplicate keys, non-finite JSON constants
+    and inconsistent record counts. Use the stdlib decoder to validate all
+    scalar tokens and the complete output. The small container assembly keeps
+    numeric tokens exact without a lossy float conversion.
+    """
+    if type(jsonl) is not bool:
+        raise ValueError("jsonl mode must be a boolean")
+
+    def elements(children):
+        result = []
+        for node in children:
+            if node["kind"] == "element":
+                result.append(node)
+            elif node["kind"] != "text" or node["text"].strip(" \t\r\n"):
+                raise ValueError("unexpected XML content in JSON data")
+        return result
+
+    def decode(node):
+        name, attrs = node["name"], node["attributes"]
+        children = elements(node["children"])
+        if name == "scalar" and set(attrs) == {"json"} and not children:
+            value = _read_json_data(attrs["json"])
+            return _json_scalar(value)
+        if name == "array" and not attrs:
+            return "[" + ",".join(decode(child) for child in children) + "]"
+        if name == "object" and not attrs:
+            fields, seen = [], set()
+            for member in children:
+                if member["name"] != "member" or set(member["attributes"]) != {"key"}:
+                    raise ValueError("invalid JSON object member")
+                key = _read_json_data(member["attributes"]["key"])
+                values = elements(member["children"])
+                if type(key) is not str or key in seen or len(values) != 1:
+                    raise ValueError("duplicate or invalid JSON object member")
+                seen.add(key)
+                fields.append(_json_scalar(key) + ":" + decode(values[0]))
+            return "{" + ",".join(fields) + "}"
+        raise ValueError("invalid typed JSON XML node")
+
+    roots = elements(xml_to_structure(raw)["children"])
+    if len(roots) != 1:
+        raise ValueError("expected one JSON data root")
+    root = roots[0]
+    attrs = root["attributes"]
+    records = elements(root["children"])
+    expected = {"schema": JSON_DATA_SCHEMA}
+    if jsonl:
+        expected["count"] = str(len(records))
+    if (root["name"] != ("jsonl" if jsonl else "json") or attrs != expected
+            or not records or (not jsonl and len(records) != 1)):
+        raise ValueError("invalid JSON data root or record count")
+    lines = [decode(record) for record in records]
+    for line in lines:
+        _read_json_data(line)
+    result = ("\n".join(lines) + "\n").encode("utf-8")
+    if len(result) > MAX_JSON_BYTES:
+        raise ValueError("JSON output size limit exceeded")
+    return result
+
+
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
 

@@ -176,6 +176,43 @@ SSIS retains its article field extraction and network acquisition; no GPL
 source or fixture was transferred into this MIT module. The preflight and
 ElementTree read are separate passes; performance improvement is not claimed.
 
+### In-memory typed XML ↔ JSON / JSONL
+
+The native XML structure projection above preserves XML names, attributes and
+ordered content. For ordinary JSON-shaped declarations, use the distinct typed
+JSON XML contract (`ironmate-json-data/1`). Python callers can build or convert
+it entirely in memory:
+
+```python
+from ironlib.xml_structure import json_data_to_xml, xml_to_json_data
+
+source = b'{"entry":"check.py","files":{"check.py":"check.py"}}'
+typed = json_data_to_xml(source)
+assert xml_to_json_data(typed) == source + b"\n"
+# Pass jsonl=True to both APIs for a nonempty stream of ordered JSON records.
+```
+
+A machine-authored declaration uses explicit objects, arrays and scalars:
+
+```xml
+<json schema="ironmate-json-data/1">
+  <object>
+    <member key='"entry"'><scalar json='"check.py"'/></member>
+    <member key='"enabled"'><scalar json="true"/></member>
+  </object>
+</json>
+```
+
+Member keys and scalar attributes are JSON literals escaped for XML. The bridge
+preserves exact number tokens (including high-precision decimals), string
+values, nulls, booleans, array order and record order. It rejects duplicate
+keys, invalid JSON/JSONL, non-finite constants, unpaired surrogates, unknown
+XML structure, and mismatched JSONL record counts. Existing XML bounds apply.
+Whitespace and JSON string-escape spelling are not preserved. Valid but altered
+data and missing whole input records require independently known digests/counts;
+this is not a provenance or domain-schema validator. No file, schema inference,
+new dependency or arbitrary XML-to-application-JSON guess is required.
+
 ### XML family entry points
 
 The generic XML engine works with namespaced XML documents, not just Office.

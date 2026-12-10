@@ -17,6 +17,29 @@ python -S ironmate.py xml --help
 
 Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.
 
+### Generic HTML fragment construction
+
+`ironlib.html_structure` owns the plain tag/attribute serializer relocated from
+[PSWB's original implementation](https://github.com/myon-bioinformatics/PySaiyanWeBoo/blob/0ec9760ae967bf20fdab799f89b897736e9b2b69/pswlib/html.py).
+Use `tag(name, *children, attrs=...)` to construct complete HTML elements, escape
+ordinary text and attributes, and preserve HTML void-element syntax. Nested
+fragments compose without double escaping; `trusted_html()` is an explicit
+author-only escape hatch, not sanitization. Invalid names, duplicate attributes
+and inappropriate children are refused. XML uses `xml_structure` instead: XML
+namespace/empty-element rules are not replaced by HTML rules.
+
+```python
+from ironlib.html_structure import tag
+
+fragment = tag("section", tag("h2", "A < B"), tag("br"), attrs={"id": "report"})
+```
+
+No UI classes, CSS, JavaScript mounting, document-layout engine or new
+dependency belongs in this serializer. PSWB remains responsible for embedding
+the completed fragment, components and events; BlueProbe/BrowserTestKit observe
+the DOM and browser. Distribute this standalone source via the existing
+fixed-SHA vendor mechanism; do not maintain a second authored implementation.
+
 ### Generic XML and OOXML structure interchange
 
 ```sh

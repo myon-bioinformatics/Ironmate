@@ -153,6 +153,29 @@ vendor mechanism (including a packaged module), without installing Ironmate
 or adding a dependency. The source module must be accepted on main and pass
 its existing CI before a consumer adopts it.
 
+### SVG line-drawing profile and read-only XML element trees
+
+`ironlib.svg_dsl` is the existing TalkCompress SVG DSL v0 format profile:
+`analyze`, `canonicalize` and `is_idempotent` preserve its exact text
+contract, including two-decimal rounding, allowed elements/attributes and
+Unicode normalization. It is a restricted, intentionally non-byte-preserving
+profile, not general SVG conformance, a sanitizer, a renderer or a compression
+algorithm. For general namespace-preserving SVG structure use
+`xml_structure` instead. Rendering, LLM experiments and fidelity measurement
+remain in their specialist repositories.
+
+For read-only extraction, `xml_structure.parse_xml_element(raw)` reuses the
+generic XML byte, depth, element and encoding preflight and returns an
+ElementTree root. A caller with a documented external-DTD format (such as
+PubMed XML) may explicitly name its expected root using
+`external_doctype="PubmedArticleSet"`. The external declaration is inert:
+its resource is never loaded, internal subsets/entities are rejected, and
+the actual root must match the profile. Ordinary XML APIs still reject all
+DTD declarations. This does not validate a DTD or implement PubMed semantics.
+SSIS retains its article field extraction and network acquisition; no GPL
+source or fixture was transferred into this MIT module. The preflight and
+ElementTree read are separate passes; performance improvement is not claimed.
+
 ### Native XML edits before JSON conversion
 
 Use the same TOML rules convention as the PPTX replacement tool. Select one element

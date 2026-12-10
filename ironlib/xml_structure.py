@@ -30,7 +30,7 @@ MAX_NODES = 250_000
 MAX_IMPORT_SOURCES = 8
 
 
-def _validate_xml(raw):
+def _validate_xml(raw, *, external_doctype=None):
     if type(raw) is not bytes or len(raw) > MAX_XML_BYTES:
         raise ValueError("XML requires bytes within the size limit")
     raw.decode("utf-8")
@@ -45,6 +45,12 @@ def _validate_xml(raw):
 
     def reject(*args):
         raise ValueError("DTD and entity declarations are unsupported")
+
+    def doctype(name, system_id, public_id, has_internal_subset):
+        # Format-specific opt-in: tolerate an inert external declaration only.
+        # Never read the referenced resource or permit an internal subset.
+        if name != external_doctype or not system_id or has_internal_subset:
+            reject()
 
     def count(*args):
         nonlocal nodes
@@ -64,9 +70,11 @@ def _validate_xml(raw):
         depth -= 1
 
     parser.XmlDeclHandler = declaration
-    parser.StartDoctypeDeclHandler = reject
+    parser.StartDoctypeDeclHandler = doctype
     parser.EntityDeclHandler = reject
     parser.ExternalEntityRefHandler = reject
+    parser.SkippedEntityHandler = reject
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CommentHandler = count
@@ -75,6 +83,27 @@ def _validate_xml(raw):
         parser.Parse(raw, True)
     except expat.ExpatError as exc:
         raise ValueError("invalid XML") from exc
+
+
+def parse_xml_element(raw, *, external_doctype=None):
+    """Return an ElementTree root after the shared bounded XML preflight.
+
+    A caller may name an expected document type for an inert external DTD
+    declaration. Its resource is never loaded; internal subsets and entities
+    remain forbidden. The default rejects all DTD declarations.
+    """
+    from xml.etree import ElementTree as ET
+
+    if external_doctype is not None and (type(external_doctype) is not str or not external_doctype):
+        raise ValueError("external_doctype must be a nonempty name")
+    _validate_xml(raw, external_doctype=external_doctype)
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise ValueError("invalid XML element tree") from exc
+    if external_doctype is not None and root.tag != external_doctype:
+        raise ValueError("unexpected XML root for external DTD profile")
+    return root
 
 
 def parse_xml_document(raw):

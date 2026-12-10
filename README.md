@@ -33,8 +33,9 @@ python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
 The stdlib-only `ironlib.xml_structure` module uses an explicit ordered JSON node tree
 (`ironmate-xml-structure/1`), with qualified names, namespace declarations, attributes,
 mixed text, CDATA, comments and processing instructions. Reparse and structural comparison
-are required before serialization succeeds. The limits are UTF-8 XML 1.0, 1 MiB XML,
-64 element levels, 20,000 nodes, and no DTD/entity declarations. Namespace prefixes
+are required before serialization succeeds. The general limits are UTF-8 XML 1.0,
+8 MiB XML (64 MiB JSON interchange), 128 element levels, 100,000 native nodes
+(including the document), and no DTD/entity declarations. Namespace prefixes
 and QName-valued attribute strings remain available. The original XML declaration,
 lexical whitespace outside the root, quote choices, entity spelling and empty-element
 syntax are not byte-preserved. Use TalkCompress for exact byte transport.
@@ -85,8 +86,9 @@ use a checkout containing that change). Existing xprobe.inspect_openxml owns pac
 inspection and dangling-relationship diagnostics. PPTX display order and XLSX sheet order now
 also use its locked `openxml_relationships` decoder (xprobe #110). Ironmate supplies
 only the format-specific identities and relationship type, and checks the actual members.
-Ironmate does not duplicate these probes;
-validation needed for safe extraction, transformation and writing remains local.
+Ironmate does not duplicate these probes; the relationship decoder receives the
+same XML byte budget while retaining xprobe's independent structural inspection limits.
+Validation needed for safe extraction, transformation and writing remains local.
 
 An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
 the exact original bytes of one named XML/relationship part without extracting paths.

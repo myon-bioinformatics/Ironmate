@@ -16,6 +16,7 @@ import tomllib
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from copy import copy
+from io import BytesIO
 from pathlib import Path
 from xml.dom import Node, minidom
 from xml.parsers import expat
@@ -916,13 +917,14 @@ def json_data_to_xml(raw, *, jsonl=False):
     """
     if type(jsonl) is not bool or type(raw) is not bytes or len(raw) > MAX_JSON_BYTES:
         raise ValueError("expected bounded JSON bytes and a boolean jsonl mode")
-    records = raw.decode("utf-8").split("\n") if jsonl else [raw.decode("utf-8")]
-    if jsonl and records[-1] == "":
-        records.pop()
-    if not records or any(not record.strip() for record in records):
+    if not raw:
         raise ValueError("empty JSON record")
-    if len(records) > MAX_NODES:
+    # Count delimiters before allocating records: a newline-heavy bounded
+    # input must not create millions of list slots before the node guard.
+    count = raw.count(b"\n") + int(not raw.endswith(b"\n")) if jsonl else 1
+    if count + 1 > MAX_NODES:
         raise ValueError("XML node limit exceeded")
+    records = BytesIO(raw) if jsonl else (raw,)
 
     nodes = 0
 
@@ -945,11 +947,16 @@ def json_data_to_xml(raw, *, jsonl=False):
             return element("array", {}, [encode(item, depth + 1) for item in value])
         return element("scalar", {"json": _json_scalar(value)}, [])
 
+    def encode_record(record):
+        if not record.strip():
+            raise ValueError("empty JSON record")
+        return encode(_read_json_data(record.decode("utf-8")), 2)
+
     attrs = {"schema": JSON_DATA_SCHEMA}
     if jsonl:
-        attrs["count"] = str(len(records))
+        attrs["count"] = str(count)
     root = element("jsonl" if jsonl else "json", attrs,
-                   [encode(_read_json_data(record), 2) for record in records])
+                   [encode_record(record) for record in records])
     return structure_to_xml({"schema": SCHEMA, "children": [root]})
 
 

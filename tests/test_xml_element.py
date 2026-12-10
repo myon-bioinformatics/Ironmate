@@ -108,6 +108,18 @@ class JsonXmlBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             xml.xml_to_json_data(b'<ordinary-xml/>')
 
+    def test_jsonl_record_bound_precedes_decoding(self):
+        # Each record and the document root consume at least one XML node.
+        # An over-limit line stream must fail without invoking the decoder.
+        with patch.object(xml, "MAX_NODES", 3), patch.object(xml, "_read_json_data") as read:
+            with self.assertRaisesRegex(ValueError, "node limit"):
+                xml.json_data_to_xml(b"0\n" * 4, jsonl=True)
+            read.assert_not_called()
+        with patch.object(xml, "MAX_NODES", 3):
+            for raw in (b"0\n1", b"0\r\n1\r\n"):
+                converted = xml.json_data_to_xml(raw, jsonl=True)
+                self.assertEqual(xml.xml_to_json_data(converted, jsonl=True), b"0\n1\n")
+
     def test_shared_limits(self):
         with patch.object(xml, "MAX_JSON_BYTES", 2), self.assertRaises(ValueError):
             xml.json_data_to_xml(b'{"x":1}')

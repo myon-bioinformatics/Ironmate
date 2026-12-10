@@ -93,7 +93,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: setup_node
         with:
-          node-version: "26"
+          node-version: "26.15.0"
       # `uv run --locked` below would sync the environment on its first call and hide the cost
       # inside the pytest step. Doing it here, once, puts the install time and the sizes in the log.
       - name: Install the locked Python environment
@@ -252,7 +252,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: setup_node
         with:
-          node-version: "26"
+          node-version: "26.15.0"
       - name: Install the locked Python environment
         id: python_env
         run: python -S scripts/ci_checks.py sync-uv
@@ -373,7 +373,7 @@ jobs:
     permissions:
       contents: write
     with:
-      node-version: "26"
+      node-version: "26.15.0"
       junit-report: true
       check: python -S scripts/ci_checks.py run-default-pytest --npm-ci --junitxml "$RUNNER_TEMP/follow-main-junit.xml"
 

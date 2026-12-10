@@ -225,6 +225,7 @@ def test_inline_markdown_theme_variants_and_svg_source_when_enabled(tmp_path, ki
     import shutil
     import subprocess
     import zipfile
+    from concurrent.futures import ThreadPoolExecutor
     from ironlib.pptx_pipeline import run
     from ironlib.mermaid_svg import render_mermaid
     if os.environ.get("IRONMATE_RUN_MARP_INTEGRATION") != "1":
@@ -233,9 +234,10 @@ def test_inline_markdown_theme_variants_and_svg_source_when_enabled(tmp_path, ki
     mmdc = os.environ.get("IRONMATE_MMDC_BIN", "mmdc")
     assert shutil.which(marp) and shutil.which(mmdc)
     fence = chr(96) * 3
-    observations = []
-    for label, background, foreground in (
-        ("light", "#FFFFFF", "#000000"), ("dark", "#14213D", "#FFFFFF")):
+    variants = (("light", "#FFFFFF", "#000000"), ("dark", "#14213D", "#FFFFFF"))
+
+    def render_variant(variant):
+        label, background, foreground = variant
         markdown = ("---\nmarp: true\nstyle: |\n  section { background: "
                     + background + "; color: " + foreground
                     + "; }\n  section h1 { color: " + foreground + "; }\n---\n# Direct input\n\n" + fence + "mermaid\n"
@@ -261,15 +263,26 @@ def test_inline_markdown_theme_variants_and_svg_source_when_enabled(tmp_path, ki
         assert proc.returncode == 0, proc.stderr
         data = png.read_bytes()
         assert data.startswith(bytes.fromhex("89504e470d0a1a0a"))
-        observations.append({"variant": label, "background": background,
-                             "foreground": foreground, "media_sha256": media_digest,
-                             "preview_sha256": hashlib.sha256(data).hexdigest()})
-        evidence = Path("build/test-results/marp-visual")
-        evidence.mkdir(parents=True, exist_ok=True)
-        (evidence / f"{kind}-{label}.png").write_bytes(data)
-        (evidence / f"{kind}-{label}.svg").write_bytes(images[0].read_bytes())
-    assert observations[0]["preview_sha256"] != observations[1]["preview_sha256"]
+        return ({"variant": label, "background": background,
+                 "foreground": foreground, "media_sha256": media_digest,
+                 "preview_sha256": hashlib.sha256(data).hexdigest()},
+                data, images[0].read_bytes())
+
+    # Each variant owns its output and Mermaid directory; subprocesses have
+    # their existing timeouts. Only this thread writes shared CI evidence.
+    # A bounded native map is sufficient for two independent I/O-heavy tasks;
+    # retain declaration order irrespective of which browser finishes first.
     evidence = Path("build/test-results/marp-visual")
+    evidence.mkdir(parents=True, exist_ok=True)
+    observations = []
+    with ThreadPoolExecutor(max_workers=len(variants)) as pool:
+        for observation, png_data, svg_data in pool.map(render_variant, variants):
+            label = observation["variant"]
+            observations.append(observation)
+            (evidence / f"{kind}-{label}.png").write_bytes(png_data)
+            (evidence / f"{kind}-{label}.svg").write_bytes(svg_data)
+    assert [row["variant"] for row in observations] == [variant[0] for variant in variants]
+    assert observations[0]["preview_sha256"] != observations[1]["preview_sha256"]
     (evidence / f"{kind}-theme-comparison.json").write_text(
         json.dumps(observations, indent=2), encoding="utf-8")
 

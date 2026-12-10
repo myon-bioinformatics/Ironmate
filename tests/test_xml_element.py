@@ -48,3 +48,73 @@ class XmlElementTests(unittest.TestCase):
         self.assertEqual(root.tag, '{urn:test}r')
         self.assertEqual(root[0].tag, '{urn:test}x')
         self.assertEqual(''.join(root.itertext()), 'ab')
+
+class JsonXmlBridgeTests(unittest.TestCase):
+    def test_json_manifest_and_exact_number_tokens(self):
+        raw = (b'{"entry":"check.py","files":{"check.py":"check.py"},'
+               b'"python_import_deletions":{"check.py":["old_binding"]},'
+               b'"values":[null,true,false,"1",1,1.0,-0,1e999,'
+               b'0.12345678901234567890123456789,{},[]],'
+               b'"escaped\\u0000key":"\\u0000\\n\\t\\"\\\\\\u65e5\\ud83d\\ude00\\uffff"}')
+        typed = xml.json_data_to_xml(raw)
+        self.assertEqual(xml.xml_to_json_data(typed), raw + b'\n')
+        self.assertEqual(xml.json_data_to_xml(xml.xml_to_json_data(typed)), typed)
+
+    def test_jsonl_record_order_and_types(self):
+        raw = b'{"a":1}\n[1,2]\nnull\n"last"\n{"a":1}\n'
+        typed = xml.json_data_to_xml(raw, jsonl=True)
+        self.assertIn(b'count="5"', typed)
+        self.assertEqual(xml.xml_to_json_data(typed, jsonl=True), raw)
+        self.assertEqual(xml.json_data_to_xml(raw[:-1], jsonl=True), typed)
+        with self.assertRaises(ValueError):
+            xml.xml_to_json_data(typed)
+        with self.assertRaises(ValueError):
+            xml.xml_to_json_data(typed.replace(b'count="5"', b'count="4"'), jsonl=True)
+
+    def test_machine_authored_xml_and_escaped_keys(self):
+        raw = (b'<json schema="ironmate-json-data/1">\n<object>'
+               b'<member key=\'"entry"\'><scalar json=\'"check.py"\'/></member>'
+               b'<member key=\'"a.b"\'><array><scalar json="true"/>'
+               b'<scalar json="null"/></array></member></object>\n</json>')
+        self.assertEqual(xml.xml_to_json_data(raw),
+                         b'{"entry":"check.py","a.b":[true,null]}\n')
+
+    def test_reject_invalid_json_and_jsonl(self):
+        for raw in (b'{"a":1,"a":2}', b'{"a":{"x":1,"x":2}}',
+                    b'NaN', b'Infinity', b'-Infinity', b'{"broken":',
+                    b'"\\ud800"', b'{"\\ud800":1}', b'\xff'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                xml.json_data_to_xml(raw)
+        for raw in (b'', b'{}\n\n', b'{}\n{', b'\n{}', b'{}\nNaN'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                xml.json_data_to_xml(raw, jsonl=True)
+
+    def test_reject_invalid_typed_xml(self):
+        prefix = b'<json schema="ironmate-json-data/1">'
+        suffix = b'</json>'
+        for body in (
+            b'<scalar json="NaN"/>', b'<scalar json="[]"/>',
+            b'<scalar json="null" extra="x"/>', b'<scalar json="1">ignored</scalar>',
+            b'<scalar json="1"/><scalar json="2"/>',
+            b'<object><member key=\'"x"\'><scalar json="1"/></member>'
+            b'<member key=\'"x"\'><scalar json="2"/></member></object>',
+            b'<object><member key="1"><scalar json="1"/></member></object>',
+            b'<array><!--not a JSON value--><scalar json="1"/></array>',
+            b'<object><member key=\'"a"\'/></object>',
+            b'<unknown/>', b'',
+        ):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                xml.xml_to_json_data(prefix + body + suffix)
+        with self.assertRaises(ValueError):
+            xml.xml_to_json_data(b'<ordinary-xml/>')
+
+    def test_shared_limits(self):
+        with patch.object(xml, "MAX_JSON_BYTES", 2), self.assertRaises(ValueError):
+            xml.json_data_to_xml(b'{"x":1}')
+        with patch.object(xml, "MAX_DEPTH", 2), self.assertRaises(ValueError):
+            xml.json_data_to_xml(b'[[[0]]]')
+        with patch.object(xml, "MAX_NODES", 2), self.assertRaises(ValueError):
+            xml.json_data_to_xml(b'[1,2]')
+        typed = xml.json_data_to_xml(b'{"x":1}')
+        with patch.object(xml, "MAX_JSON_BYTES", 2), self.assertRaises(ValueError):
+            xml.xml_to_json_data(typed)

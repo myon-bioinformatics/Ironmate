@@ -2306,12 +2306,18 @@ def test_xml_structure_limits_accept_boundary_and_reject_next(dimension):
     with xml.parse_xml_document(raw) as document:
         if dimension == "depth":
             assert xml.select_element(document, ["x"] * xml.MAX_DEPTH).tagName == "x"
+            assert xml.serialize_xml_document(document) == raw
         elif dimension == "nodes":
             assert len(document.documentElement.childNodes) == xml.MAX_NODES - 2
         else:
             assert len(document.documentElement.firstChild.data) == xml.MAX_XML_BYTES - 7
     with pytest.raises(ValueError, match=message):
         xml.parse_xml_document(over)
+    if dimension == "depth":
+        tree = xml.xml_to_structure(raw)
+        assert xml.structure_to_xml(json.loads(json.dumps(tree))) == raw
+        changed = raw[:3 * xml.MAX_DEPTH] + b"leaf" + raw[3 * xml.MAX_DEPTH:]
+        assert not xml.diff_xml(raw, changed)["structure_equal"]
     if dimension == "nodes":
         # Also exercise the pre-DOM guard, not only the native node count.
         with pytest.raises(ValueError, match="node limit"):
@@ -2319,12 +2325,35 @@ def test_xml_structure_limits_accept_boundary_and_reject_next(dimension):
 
 
 def test_xml_structure_roundtrips_beyond_all_previous_limits():
-    raw = (b'<r xmlns:x="urn:x">' + b"a" * (1024 * 1024)
-           + b"<x:n></x:n>" * 20_001
-           + b"<x:n>" * 127 + b"</x:n>" * 127 + b"</r>")
+    raw = (b'<r xmlns:x="urn:x">' + b"a" * (8 * 1024 * 1024)
+           + b"<x:n></x:n>" * 100_001
+           + b"<x:n>" * 128 + b"</x:n>" * 128 + b"</r>")
     tree = xml_structure.xml_to_structure(raw)
-    assert len(tree["children"][0]["children"]) == 20_003
+    assert len(tree["children"][0]["children"]) == 100_003
     assert xml_structure.structure_to_xml(tree) == raw
+
+
+@pytest.mark.parametrize(("raw", "path", "text"), [
+    (b'<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mfrac>'
+     b'<m:mi>x</m:mi><m:mn>2</m:mn></m:mfrac></m:math>',
+     ["{http://www.w3.org/1998/Math/MathML}math", "{http://www.w3.org/1998/Math/MathML}mfrac",
+      "{http://www.w3.org/1998/Math/MathML}mi"], "y"),
+    (b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+     b'xmlns:ex="urn:example:" xml:base="https://example.org/">'
+     b'<rdf:Description rdf:about="a"><ex:label xml:lang="ja">name</ex:label></rdf:Description></rdf:RDF>',
+     ["{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF",
+      "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description", "{urn:example:}label"], "名称"),
+], ids=["mathml", "rdfxml"])
+def test_xml_structure_reuses_native_edit_for_mathml_and_rdfxml(raw, path, text):
+    # Structural transport only: this is neither MathML conformance nor RDF inference.
+    xml = xml_structure
+    assert xml.structure_to_xml(xml.xml_to_structure(raw)) == raw
+    result = xml.edit_xml(raw, [{"operation": "set-text", "path": path, "value": text}])
+    with xml.parse_xml_document(result) as document:
+        assert xml.select_element(document, path).firstChild.data == text
+    report = xml.diff_xml(raw, result)
+    assert [change["kind"] for change in report["changes"]] == ["text-changed"]
+    assert xml.structure_to_xml(xml.xml_to_structure(result)) == result
 
 
 def test_xml_structure_rejects_untrusted_json_nodes():

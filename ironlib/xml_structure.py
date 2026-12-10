@@ -23,10 +23,10 @@ from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZipFile
 
 SCHEMA = "ironmate-xml-structure/1"
-MAX_XML_BYTES = 8 * 1024 * 1024
+MAX_XML_BYTES = 32 * 1024 * 1024
 MAX_JSON_BYTES = 8 * MAX_XML_BYTES
-MAX_DEPTH = 128
-MAX_NODES = 100_000
+MAX_DEPTH = 256
+MAX_NODES = 250_000
 MAX_IMPORT_SOURCES = 8
 
 

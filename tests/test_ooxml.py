@@ -2279,16 +2279,52 @@ def test_xml_structure_preserves_namespaces_mixed_content_and_order():
     b'<x a="1" a="2"/>',
     b'<x><y></x>',
     b'<x/>\x00',
-    b'<x>' * 65 + b'</x>' * 65,
-    b'<x>' + b'a' * (1024 * 1024) + b'</x>',
 ], ids=[
     "entity_declaration", "external_doctype", "unbound_prefix", "duplicate_attribute",
-    "mismatched_tag", "nul_byte", "excessive_depth", "oversize_xml",
+    "mismatched_tag", "nul_byte",
 ])
 def test_xml_structure_rejects_unbounded_or_invalid_xml(raw):
     from ironlib.xml_structure import xml_to_structure
     with pytest.raises(ValueError):
         xml_to_structure(raw)
+
+
+@pytest.mark.parametrize("dimension", ["bytes", "depth", "nodes"])
+def test_xml_structure_limits_accept_boundary_and_reject_next(dimension):
+    xml = xml_structure
+    if dimension == "bytes":
+        raw = b"<r>" + b"a" * (xml.MAX_XML_BYTES - 7) + b"</r>"
+        over, message = raw + b" ", "size limit"
+    elif dimension == "depth":
+        raw = b"<x>" * xml.MAX_DEPTH + b"</x>" * xml.MAX_DEPTH
+        over, message = b"<x>" + raw + b"</x>", "nesting limit"
+    else:
+        # Native count includes the document and root, not only elements.
+        raw = b"<r>" + b"<x/>" * (xml.MAX_NODES - 2) + b"</r>"
+        over, message = raw[:-4] + b"<x/></r>", "node limit"
+
+    with xml.parse_xml_document(raw) as document:
+        if dimension == "depth":
+            assert xml.select_element(document, ["x"] * xml.MAX_DEPTH).tagName == "x"
+        elif dimension == "nodes":
+            assert len(document.documentElement.childNodes) == xml.MAX_NODES - 2
+        else:
+            assert len(document.documentElement.firstChild.data) == xml.MAX_XML_BYTES - 7
+    with pytest.raises(ValueError, match=message):
+        xml.parse_xml_document(over)
+    if dimension == "nodes":
+        # Also exercise the pre-DOM guard, not only the native node count.
+        with pytest.raises(ValueError, match="node limit"):
+            xml.parse_xml_document(over[:-4] + b"<x/></r>")
+
+
+def test_xml_structure_roundtrips_beyond_all_previous_limits():
+    raw = (b'<r xmlns:x="urn:x">' + b"a" * (1024 * 1024)
+           + b"<x:n></x:n>" * 20_001
+           + b"<x:n>" * 127 + b"</x:n>" * 127 + b"</r>")
+    tree = xml_structure.xml_to_structure(raw)
+    assert len(tree["children"][0]["children"]) == 20_003
+    assert xml_structure.structure_to_xml(tree) == raw
 
 
 def test_xml_structure_rejects_untrusted_json_nodes():
@@ -2810,6 +2846,25 @@ def test_office_order_readers_share_exact_part_and_duplicate_member_guard(tmp_pa
         with ZipFile(BytesIO(duplicated.getvalue())) as malformed:
             with pytest.raises(ValueError, match="missing or duplicate OOXML package parts"):
                 reader(malformed)
+
+def test_office_order_reader_accepts_relationship_bytes_beyond_previous_limit(tmp_path):
+    from ironlib.pptx_ooxml import ordered_slide_members
+
+    source = tmp_path / "order.pptx"
+    make_deck(source, reordered=True)
+    part = "ppt/_rels/presentation.xml.rels"
+    buffer = BytesIO()
+    with ZipFile(source) as original, ZipFile(buffer, "w") as larger:
+        expected = ordered_slide_members(original)
+        for entry in original.infolist():
+            payload = original.read(entry)
+            if entry.filename == part:
+                payload += b" " * (1024 * 1024)
+            larger.writestr(entry, payload)
+    with ZipFile(BytesIO(buffer.getvalue())) as package:
+        assert len(xml_structure.read_ooxml_part(package, part)) > 1024 * 1024
+        assert ordered_slide_members(package) == expected
+
 
 def test_pptx_display_order_and_dimensions_share_one_presentation_read(tmp_path, monkeypatch):
     from ironlib.pptx_ooxml import slide_members_and_size

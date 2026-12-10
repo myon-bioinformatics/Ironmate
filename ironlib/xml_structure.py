@@ -23,10 +23,10 @@ from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZipFile
 
 SCHEMA = "ironmate-xml-structure/1"
-MAX_XML_BYTES = 1024 * 1024
+MAX_XML_BYTES = 8 * 1024 * 1024
 MAX_JSON_BYTES = 8 * MAX_XML_BYTES
-MAX_DEPTH = 64
-MAX_NODES = 20000
+MAX_DEPTH = 128
+MAX_NODES = 100_000
 MAX_IMPORT_SOURCES = 8
 
 
@@ -658,7 +658,7 @@ def ordered_relationship_members(package, relationship_part, relationship_type, 
 
     probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     raw = _read_ooxml_member(package, relationship_part)
-    report = probe.openxml_relationships(raw, relationship_part)
+    report = probe.openxml_relationships(raw, relationship_part, max_bytes=MAX_XML_BYTES)
     if report["issues"]:
         raise ValueError("invalid OOXML relationships: " + report["issues"][0]["kind"])
     by_id = {row["id"]: row for row in report["relationships"]}

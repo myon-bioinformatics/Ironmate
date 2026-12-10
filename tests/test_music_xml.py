@@ -111,6 +111,15 @@ def test_a_score_from_elsewhere_opens_from_its_notes():
         {"note": None, "value": 2}, {"note": None, "value": 4}, {"note": "F2", "value": 4}]}]
 
 
+def test_musicxml_accepts_score_beyond_previous_xml_node_limit():
+    # Ten native nodes per pitched sixteenth, before measure/document overhead.
+    notes = timed([("C4", 16)] * 2000, 120)
+    text = u.write_score({"key": "C", "bpm": 120, "tracks": [
+        {"name": "long", "voice": "sine", "notes": notes}]})
+    assert u.read_score(text)["tracks"][0]["notes"] == [
+        {"note": "C4", "value": 16}] * len(notes)
+
+
 def test_what_cannot_be_kept_is_refused():
     one = {"name": "a", "voice": "sine", "notes": timed([("C4", 4)], 120)}
     good = {"key": "C", "bpm": 120, "tracks": [one]}
@@ -121,7 +130,7 @@ def test_what_cannot_be_kept_is_refused():
                          ({"tracks": [{**one, "notes": [{"note": "H4", "start_us": 0, "duration_us": 500_000}]}]}, "invalid note: H4"),
                          ({"tracks": [{**one, "notes": [{"note": "C4", "start_us": 0, "duration_us": 1}]}]}, "follow one another"),
                          ({"tracks": [{**one, "notes": one["notes"] * 2}]}, "follow one another"), ({"order": 4}, "order must be text"),
-                         ({"tracks": [{**one, "notes": timed([("C4", 16)] * 2000, 120)}]}, "XML node limit exceeded")):
+                         ({"tracks": [{**one, "notes": timed([("C4", 16)] * (xml_structure.MAX_NODES // 10 + 1), 120)}]}, "XML node limit exceeded")):
         with pytest.raises(ValueError, match=says):
             u.write_score({**good, **change})
     with pytest.raises(ValueError, match="invalid key"):

@@ -168,12 +168,17 @@ jobs:
           path: build/controlled-failure/
           if-no-files-found: error
           retention-days: 14
-      - name: Compare standard-library CLI outputs on Python 3.15 and 3.12
+      - name: Compare standard-library CLI outputs and XML bridge on Python 3.15 and 3.12
         uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main
         with:
           candidate-versions: "3.12"
           case: >-
-            {"script":"ironmate.py","args":["inspect","docs/evidence/pr97-layout/source.pptx"]}
+            {"script":"-c","args":["import runpy, unittest; from ironmate import main;
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(runpy.run_path('tests/test_xml_element.py')['JsonXmlBridgeTests']);
+            result = unittest.TextTestRunner().run(suite);
+            assert result.wasSuccessful() and result.testsRun > 0;
+            print('XML JSON bridge tests:', result.testsRun);
+            raise SystemExit(main(['inspect', 'docs/evidence/pr97-layout/source.pptx']))"]}
       - name: Stage canonical vendor evidence
         if: always()
         run: >-

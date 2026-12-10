@@ -106,6 +106,55 @@ def parse_xml_element(raw, *, external_doctype=None):
     return root
 
 
+# Root signatures, not schema or semantic validation. A root can have several
+# candidates (notably a namespace-free article). Unknown XML remains usable.
+_XML_PROFILE_ROOTS = {
+    "graphml": ("{http://graphml.graphdrawing.org/xmlns}graphml",),
+    "gexf": ("{http://gexf.net/1.3}gexf", "{http://www.gexf.net/1.2draft}gexf"),
+    "sbml": ("{http://www.sbml.org/sbml/level3/version2/core}sbml",
+             "{http://www.sbml.org/sbml/level3/version1/core}sbml"),
+    "cellml": tuple("{http://www.cellml.org/cellml/" + version + "#}model"
+                    for version in ("1.0", "1.1", "2.0")),
+    "jats": ("article",),
+    "ssml": ("{http://www.w3.org/2001/10/synthesis}speak",),
+    "kml": ("{http://www.opengis.net/kml/2.2}kml",),
+    "gpx": ("{http://www.topografix.com/GPX/1/1}gpx", "{http://www.topografix.com/GPX/1/0}gpx"),
+    "odf": tuple("{urn:oasis:names:tc:opendocument:xmlns:office:1.0}" + name
+                 for name in ("document", "document-content", "document-styles",
+                              "document-meta", "document-settings")) +
+           ("{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}manifest",),
+    "xhtml": ("{http://www.w3.org/1999/xhtml}html",),
+    "epub": ("{urn:oasis:names:tc:opendocument:xmlns:container}container",
+             "{http://www.idpf.org/2007/opf}package",
+             "{http://www.daisy.org/z3986/2005/ncx/}ncx"),
+    "rss": ("rss",),
+    "atom": ("{http://www.w3.org/2005/Atom}feed", "{http://www.w3.org/2005/Atom}entry"),
+    "xbrl": ("{http://www.xbrl.org/2003/instance}xbrl",),
+    "tei": ("{http://www.tei-c.org/ns/1.0}TEI", "{http://www.tei-c.org/ns/1.0}teiCorpus"),
+    "docbook": ("{http://docbook.org/ns/docbook}book", "{http://docbook.org/ns/docbook}article",
+                "book", "article"),
+    "svg": ("{http://www.w3.org/2000/svg}svg", "svg"),
+    "mathml": ("{http://www.w3.org/1998/Math/MathML}math", "math"),
+    "rdfxml": ("{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF",),
+    "musicxml": ("score-partwise", "score-timewise"),
+    "phyloxml": ("{http://www.phyloxml.org}phyloxml",),
+    "pubmed": ("PubmedArticleSet",),
+    "junit": ("testsuite", "testsuites"),
+}
+
+
+def xml_profile(raw, *, external_doctype=None):
+    """Return root-based format candidates after the existing XML preflight.
+
+    Candidates are not validation against a schema, version, or domain model.
+    No external schemas, links, imports, or DTD resources are loaded.
+    """
+    root = parse_xml_element(raw, external_doctype=external_doctype)
+    return {"root": root.tag,
+            "candidates": [name for name, roots in _XML_PROFILE_ROOTS.items()
+                           if root.tag in roots]}
+
+
 def parse_xml_document(raw):
     """Return a bounded native DOM; caller owns the document (use with/unlink)."""
     _validate_xml(raw)
@@ -648,33 +697,73 @@ def diff_xml(before, after, *, max_changes=256):
 
 
 def read_ooxml_part(source, member):
-    """Read exact XML/relationship bytes; an open caller-owned ZIP stays open."""
+    """Read exact OOXML XML/relationship bytes, retaining caller ZIP ownership."""
+    return read_xml_package_part(source, member, package_format="ooxml")
+
+
+_PACKAGE_MARKERS = {
+    "ooxml": ("[Content_Types].xml", "_rels/.rels"),
+    "odf": ("mimetype", "META-INF/manifest.xml"),
+    "epub": ("mimetype", "META-INF/container.xml"),
+}
+_PACKAGE_SUFFIXES = {
+    "ooxml": (".xml", ".rels"),
+    "odf": (".xml",),
+    "epub": (".xml", ".opf", ".ncx", ".xhtml", ".svg"),
+}
+_ODF_MIMETYPES = frozenset(
+    ("application/vnd.oasis.opendocument." + family + suffix).encode("ascii")
+    for family in ("text", "spreadsheet", "presentation", "graphics", "chart",
+                   "formula", "image", "database", "text-master", "text-web")
+    for suffix in ("", "-template")
+)
+
+
+def read_xml_package_part(source, member, *, package_format):
+    """Read one named XML part of an OOXML, ODF or EPUB ZIP, without extraction.
+
+    Marker checks identify a package family; this is not package conformance.
+    ODF/EPUB package publication is deliberately not provided by this reader.
+    """
+    if type(package_format) is not str or package_format not in _PACKAGE_MARKERS:
+        raise ValueError("unknown XML package format")
     if isinstance(source, ZipFile):
-        return _read_ooxml_member(source, member)
+        return _read_xml_member(source, member, package_format)
     with ZipFile(source) as package:
-        return _read_ooxml_member(package, member)
+        return _read_xml_member(package, member, package_format)
 
 
-def _read_ooxml_member(package, member):
-    if (type(member) is not str or "\\" in member or not member.endswith((".xml", ".rels"))
-            or any(p in ("", ".", "..") for p in member.split("/"))):
-        raise ValueError("expected an exact OOXML XML part name")
-    infos = package.infolist()
-    if len(infos) > 10000:
-        raise ValueError("OOXML member limit exceeded")
-    names = [info.filename for info in infos]
-    if (len(set(names)) != len(names)
-            or not {"[Content_Types].xml", "_rels/.rels", member} <= set(names)):
-        raise ValueError("missing or duplicate OOXML package parts")
+def _read_bounded_member(package, member, limit, label):
     info = package.getinfo(member)
     if (info.is_dir() or info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16)
-            or info.file_size > MAX_XML_BYTES):
-        raise ValueError("unsupported OOXML part")
+            or info.file_size > limit):
+        raise ValueError(f"unsupported {label} part")
     with package.open(info) as stream:
-        raw = stream.read(MAX_XML_BYTES + 1)
+        raw = stream.read(limit + 1)
     if len(raw) != info.file_size:
-        raise ValueError("OOXML part size mismatch")
+        raise ValueError(f"{label} part size mismatch")
     return raw
+
+
+def _read_xml_member(package, member, package_format):
+    label = package_format.upper()
+    if (type(member) is not str or "\\" in member
+            or not member.endswith(_PACKAGE_SUFFIXES[package_format])
+            or any(p in ("", ".", "..") for p in member.split("/"))):
+        raise ValueError(f"expected an exact {label} XML part name")
+    infos = package.infolist()
+    if len(infos) > 10000:
+        raise ValueError(f"{label} member limit exceeded")
+    names = {info.filename for info in infos}
+    if (len(names) != len(infos)
+            or not (set(_PACKAGE_MARKERS[package_format]) | {member}) <= names):
+        raise ValueError(f"missing or duplicate {label} package parts")
+    if package_format != "ooxml":
+        mime = _read_bounded_member(package, "mimetype", 256, label)
+        if (package_format == "odf" and mime not in _ODF_MIMETYPES
+                or package_format == "epub" and mime != b"application/epub+zip"):
+            raise ValueError(f"unexpected {label} mimetype")
+    return _read_bounded_member(package, member, MAX_XML_BYTES, label)
 
 
 def ordered_relationship_members(package, relationship_part, relationship_type, identities):
@@ -686,7 +775,7 @@ def ordered_relationship_members(package, relationship_part, relationship_type, 
     from ironlib.vendor_loader import load_vendored
 
     probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
-    raw = _read_ooxml_member(package, relationship_part)
+    raw = _read_xml_member(package, relationship_part, "ooxml")
     report = probe.openxml_relationships(raw, relationship_part, max_bytes=MAX_XML_BYTES)
     if report["issues"]:
         raise ValueError("invalid OOXML relationships: " + report["issues"][0]["kind"])
@@ -775,7 +864,7 @@ def edit_ooxml_part(source, destination, member, rules, *, validate=None, source
                     or "\\" in info.filename
                     or any(p in ("", ".", "..") for p in info.filename.rstrip("/").split("/"))):
                 raise ValueError("unsafe OOXML package member")
-        raw = _read_ooxml_member(original, member)
+        raw = _read_xml_member(original, member, "ooxml")
         result = edit_xml(raw, rules, sources=sources)
         publish_replaced_members(original, destination, {member: result}, validate=validate)
 
@@ -793,9 +882,12 @@ def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
 
     parser = ToolParser(prog="ironmate.py xml", tool="ironmate.py xml", description=__doc__)
-    parser.add_argument("mode", choices=("extract", "edit", "diff", "to-json", "from-json"))
+    parser.add_argument("mode", choices=("extract", "edit", "diff", "to-json", "from-json", "profile"))
     parser.add_argument("source", help="input file or - for stdin")
-    parser.add_argument("--part", help="exact XML member of an OOXML package (not from-json)")
+    parser.add_argument("--part", help="exact XML member of a package (not from-json)")
+    parser.add_argument("--package-format", choices=("ooxml", "odf", "epub"),
+                        help="package family for --part (default: ooxml)")
+    parser.add_argument("--external-doctype", help="profile only: expected root of an inert external DTD")
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--rules", type=Path, help="edit: TOML file with [[rules]]")
     parser.add_argument("--import-source", action="append", default=[], metavar="NAME=FILE",
@@ -806,6 +898,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     def work():
+        package_format = args.package_format or "ooxml"
+        if args.package_format is not None and args.part is None:
+            raise ValueError("--package-format requires --part")
+        if args.external_doctype is not None and args.mode != "profile":
+            raise ValueError("--external-doctype requires profile")
+        if args.package_output and package_format != "ooxml":
+            raise ValueError("package output is only supported for OOXML")
         if (args.mode == "diff") != (args.against is not None):
             raise ValueError("--against is required for diff only")
         sources = {}
@@ -840,8 +939,8 @@ def main(argv=None):
             raise ValueError("--rules, --package-output and --import-source require edit")
         if args.part is not None:
             if args.mode == "from-json" or args.source == "-":
-                raise ValueError("--part requires an OOXML file and a read operation")
-            raw = read_ooxml_part(args.source, args.part)
+                raise ValueError("--part requires a package file and an XML operation")
+            raw = read_xml_package_part(args.source, args.part, package_format=package_format)
         else:
             if args.mode == "extract":
                 raise ValueError("extract requires --part")
@@ -859,12 +958,15 @@ def main(argv=None):
             result = edit_xml(raw, rules, sources=sources)
         elif args.mode == "diff":
             if args.part is not None:
-                other = read_ooxml_part(args.against, args.part)
+                other = read_xml_package_part(args.against, args.part, package_format=package_format)
             else:
                 with args.against.open("rb") as stream:
                     other = stream.read(MAX_XML_BYTES + 1)
             result = (json.dumps(diff_xml(raw, other), ensure_ascii=False,
                                  separators=(",", ":")) + "\n").encode("utf-8")
+        elif args.mode == "profile":
+            report = xml_profile(raw, external_doctype=args.external_doctype)
+            result = (json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         elif args.mode == "from-json":
             try:
                 tree = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)

@@ -176,6 +176,52 @@ SSIS retains its article field extraction and network acquisition; no GPL
 source or fixture was transferred into this MIT module. The preflight and
 ElementTree read are separate passes; performance improvement is not claimed.
 
+### XML family entry points
+
+The generic XML engine works with namespaced XML documents, not just Office.
+`xml profile` reports root-based format candidates (not schema conformance);
+all candidates use the same `to-json`, `from-json`, `edit` and `diff`
+operations on supported DTD-free XML. The first structural regression set covers:
+
+| Family | Initial XML scope |
+| --- | --- |
+| GraphML / GEXF | Graph, node, edge and attribute structure |
+| SBML / CellML | Model XML including nested MathML and other namespaces |
+| JATS / TEI / DocBook | Document and mixed-content structure |
+| SSML | Speech markup structure |
+| KML / GPX | Geography and route XML |
+| ODF | Flat XML and named XML parts in the ZIP |
+| XHTML / EPUB | XHTML, OPF, NCX and container XML |
+| RSS / Atom | Feed and entry XML |
+| XBRL | Instance XML |
+| PubMed / JUnit | Article and test report XML structure |
+
+For example:
+
+```sh
+python -S ironmate.py xml profile model.cellml
+python -S ironmate.py xml to-json model.sbml -o model.json
+python -S ironmate.py xml profile articles.xml --external-doctype article
+python -S ironmate.py xml extract report.odt --package-format odf --part content.xml -o content.xml
+python -S ironmate.py xml to-json book.epub --package-format epub --part OEBPS/book.opf -o opf.json
+```
+
+The explicitly named external DTD profile is a read-only identification
+operation. It never loads the referenced resource and rejects internal subsets
+and entities. All other generic XML operations still reject DTD declarations.
+The namespace-free `article` root is ambiguous (JATS/older DocBook);
+unknown or unsupported root signatures remain ordinary XML. Root recognition
+does not certify a standard version, resolve external imports, validate an XSD,
+interpret graphs, execute equations, perform speech synthesis, or validate
+scientific/financial semantics.
+
+ODF and EPUB share the bounded OOXML ZIP member-reading implementation with
+family-specific markers and suffixes. Only the exact requested member is read;
+no extraction of files, external resource resolution, archive rewriting or
+ODF/EPUB package-conformance claim. Edit an extracted XML member if needed;
+`--package-output` remains OOXML-only. Specialist meaning and rendering stay
+with ONTO, SSIS, FFSS, SakAnalytics, DRAgoWing, MAKIMONO, markdown and PSWB.
+
 ### Native XML edits before JSON conversion
 
 Use the same TOML rules convention as the PPTX replacement tool. Select one element

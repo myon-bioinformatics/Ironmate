@@ -12,7 +12,7 @@ from ironlib.vendor_loader import load_vendored
 
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
-inspect_openxml = load_vendored("ironmate_xprobe", "vendor/xprobe.py").inspect_openxml
+from ironlib.xml_structure import inspect_openxml
 
 ROOT = Path(__file__).resolve().parents[1]
 NS = {'p':'http://schemas.openxmlformats.org/presentationml/2006/main',

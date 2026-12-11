@@ -312,7 +312,7 @@ value = "after"
 python -S ironmate.py xml edit input.xml --rules edits.toml -o updated.xml
 # Edit a named existing XML part and publish a new package.
 python -S ironmate.py xml edit input.xlsx --part xl/worksheets/sheet1.xml --rules edits.toml --package-output -o updated.xlsx
-python -S vendor/xprobe.py --openxml updated.xlsx
+python -S ironmate.py xml inspect-package updated.xlsx
 ```
 
 Available operations: `set-text` (leaf text/CDATA only), `set-attribute`,
@@ -329,7 +329,7 @@ be reserialized; only untouched ZIP parts are guaranteed byte-identical.
 
 `edit_ooxml_part(source, destination, member, rules, validate=...)` reuses
 the common ZIP writer and staged exclusive publication. The callback may
-reject a staged package before publication (e.g. xprobe or the Office-specific
+reject a staged package before publication (e.g. `inspect_openxml` or the Office-specific
 reader). Generic edits refuse content-type and relationship control parts;
 the caller is still responsible for Office semantic constraints, reference IDs,
 digital signatures, and independent validation. The generic editor does not

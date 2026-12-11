@@ -228,3 +228,55 @@ class NativeMathMLTests(unittest.TestCase):
         ):
             with self.subTest(source=bad), self.assertRaises(ValueError):
                 mathml_fence_html(bad)
+
+
+class FormulaCliTests(unittest.TestCase):
+    def run_formula(self, source, *args, stdin=None):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        return subprocess.run(
+            [sys.executable, "-S", str(root / "ironmate.py"), "xml",
+             "mathml", str(source), *map(str, args)],
+            input=stdin, capture_output=True, timeout=15,
+        )
+
+    def test_tag_free_formula_via_stdin_and_file(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        spec = {"row": [{"frac": [{"sub": ["x", 1]}, 2]},
+                        {"op": "<"}, {"matrix": [[1, 2], [3, 4]]},
+                        {"text": "<& 日本語"}]}
+        raw = json.dumps(spec, ensure_ascii=False).encode("utf-8")
+        expected = (m.formula(spec) + "\n").encode("utf-8")
+        result = self.run_formula("-", stdin=raw)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        self.assertEqual(mathml_fence_html(result.stdout.decode()), m.formula(spec))
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "formula.json"
+            output = Path(folder) / "formula.xml"
+            source.write_bytes(raw)
+            result = self.run_formula(source, "-o", output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_bytes(), expected)
+            self.assertEqual(self.run_formula(source, "-o", output).returncode, 2)
+            self.assertEqual(output.read_bytes(), expected)
+
+    def test_invalid_formula_input_fails_without_output(self):
+        cases = (b'{"frac":[1]}', b'{"frac":[1,2],"frac":[3,4]}',
+                 b'{"sqrt":NaN}', b'{"matrix":[[1],[2,3]]}',
+                 b'{"text":"\\u0000"}', b'{"text":"\\ud800"}',
+                 b'[' * 2000 + b']' * 2000,
+                 b' ' * (64 * 1024 + 1), b'<math><mi>x</mi></math>')
+        for raw in cases:
+            with self.subTest(raw=raw[:80]):
+                result = self.run_formula("-", "--json", stdin=raw)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+        self.assertEqual(
+            self.run_formula("input.zip", "--part", "x.xml").returncode, 2)

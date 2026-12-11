@@ -43,11 +43,12 @@ fixed-SHA vendor mechanism; do not maintain a second authored implementation.
 ### Generic XML and OOXML structure interchange
 
 ```sh
-# Inspect the package with the already-enrolled independent probe.
-python -S vendor/xprobe.py --openxml slides.pptx
-# Extract the exact XML part; use the locked xprobe for XML inventory.
+# Inspect an Office package without extracting its members.
+python -S ironmate.py xml inspect-package slides.pptx
+# Inventory any supported XML document or an exact XML part of a package.
+python -S ironmate.py xml inventory input.xml
+python -S ironmate.py xml inventory slides.pptx --part ppt/presentation.xml
 python -S ironmate.py xml extract slides.pptx --part ppt/presentation.xml -o presentation.xml
-python -S vendor/xprobe.py --xml-inventory presentation.xml
 python -S ironmate.py xml to-json input.xml -o tree.json
 python -S ironmate.py xml from-json tree.json -o restored.xml
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
@@ -105,14 +106,19 @@ styles, lists, tables, emphasis, links). A workbook and a deck are for reading o
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
 and `xml_to_structure` is only an optional projection. XML is never routed through HTML
-sanitization or Markdown. Read-only XML inventory is owned by xprobe
-(`--xml-inventory`, introduced in [xprobe #109](https://github.com/myon-bioinformatics/xprobe/pull/109);
-use a checkout containing that change). Existing xprobe.inspect_openxml owns package-level
-inspection and dangling-relationship diagnostics. PPTX display order and XLSX sheet order now
-also use its locked `openxml_relationships` decoder (xprobe #110). Ironmate supplies
-only the format-specific identities and relationship type, and checks the actual members.
-Ironmate does not duplicate these probes; the relationship decoder receives the
-same XML byte budget while retaining xprobe's independent structural inspection limits.
+sanitization or Markdown. Ironmate owns XML inventory (`xml_inventory`),
+OOXML package observation (`inspect_openxml`) and OPC relationship resolution
+(`openxml_relationships`, `openxml_relationship_target`). These capabilities
+were transferred from [xprobe's fixed source](https://github.com/myon-bioinformatics/xprobe/blob/c88b704d9614bba887c36736419cdb108cd9a721/xprobe.py).
+The inventory uses the existing shared XML parser policy in one bounded pass:
+32 MiB, 256 element levels and 250,000 counted nodes, with lower caller limits
+supported. It reports expanded names, namespace declarations and node counts,
+not text or attribute values. Package observation shares the bounded member
+reader, rejects unsafe members, and uses the same XML preflight and local OPC
+decoder as the Office ordering code. The package report is structural evidence,
+not a full Office conformance or security certification; external URLs are not
+fetched or returned. `xml inspect-package` returns 0 for no structural findings,
+1 for findings with a JSON report and 2 for refused/invalid input.
 Validation needed for safe extraction, transformation and writing remains local.
 
 An OOXML file is a ZIP of typed parts, not simply an XML file. `read_ooxml_part` reads
@@ -138,6 +144,34 @@ from PySaiyanWeBoo's `pswlib/mathml.py`. It supports token, fraction, root,
 script and matrix constructors, plain formula data, and the same native MathML
 validation used for rich Markdown. For example, `math(mfrac("x", 2))` and
 `formula({"frac": ["x", 2]})` produce the same document.
+
+Write formulas as ordinary values rather than paired XML tags. For example:
+
+```python
+from ironlib.mathml import formula, math, mfrac, msub, mo
+
+fraction = formula({"frac": [{"sub": ["x", 1]}, 2]})
+same = math(mfrac(msub("x", 1), 2))
+assert fraction == same
+equation = math("x", mo("="), mfrac(1, 2))
+matrix = formula({"matrix": [[1, 2], [3, 4]]})
+```
+
+The existing XML CLI also accepts one UTF-8 JSON formula (file or stdin),
+with no Python code, opening/closing tags or namespace declarations to write:
+
+```sh
+printf '%s\n' '{"frac":[{"sub":["x",1]},2]}' | python -S ironmate.py xml mathml -
+python -S ironmate.py xml mathml formula.json -o formula.xml
+```
+
+The CLI reads at most 64 KiB of JSON, rejects duplicate keys and invalid
+formula shapes, and uses the same bounded `formula()` implementation as
+Python callers. It writes one native display MathML document, with exclusive
+file output when requested. For Markdown authoring, the existing
+`renderer: math` TOON fence uses the same formula data model; LaTeX conversion
+belongs to MAKIMONO's existing Temml integration, not another XML engine.
+
 
 The profile keeps its own limits (16 KiB, 256 elements, depth index 24)
 and rejects DTDs, processing instructions, arbitrary attributes, foreign

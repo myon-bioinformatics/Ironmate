@@ -159,7 +159,8 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
                        ('junit.xml' if path.endswith('/') else Path(path).name))
     collector = jobs['failure-identity']
     assert collector['needs'] == ['ci-scope', 'test', 'marp-integration', 'actionlint', 'follow-main']
-    assert collector['if'] == ("${{ !cancelled() && (needs.ci-scope.outputs.product_changed != 'false' "
+    assert collector['if'] == ("${{ !cancelled() && ((needs.ci-scope.outputs.product_changed != 'false') "
+                               "&& github.event.schedule != '33 0-19,21-23 * * *' "
                                "|| contains(needs.*.result, 'failure')) }}")
     assert collector['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert collector['permissions'] == {'contents': 'read', 'actions': 'read'}

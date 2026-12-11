@@ -201,9 +201,10 @@ algorithm. For general namespace-preserving SVG structure use
 `xml_structure` instead. Rendering, LLM experiments and fidelity measurement
 remain in their specialist repositories.
 
-For read-only extraction, `xml_structure.parse_xml_element(raw)` reuses the
-generic XML byte, depth, element and encoding preflight and returns an
-ElementTree root. A caller with a documented external-DTD format (such as
+For read-only extraction, `xml_structure.parse_xml_element(raw)` uses the
+shared bounded XML parser and native ElementTree builder in one parse.
+Callers may lower `max_bytes`, `max_depth` and `max_nodes`; they cannot exceed
+the provider ceilings. A caller with a documented external-DTD format (such as
 PubMed XML) may explicitly name its expected root using
 `external_doctype="PubmedArticleSet"`. The external declaration is inert:
 its resource is never loaded, internal subsets/entities are rejected, and

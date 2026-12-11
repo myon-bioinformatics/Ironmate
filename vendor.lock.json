@@ -207,6 +207,24 @@
       "destination": "tests/fixtures/markdown-slide-split.json",
       "blob_sha": "f499d10a10e35991a54ffcce2a1ff79f100d6c55",
       "sha256": "16b4f7c65a87289b5f8887c1cafe53019e4b5ffae41e3d98b93f967b1492fa46"
+    },
+    {
+      "repository": "myon-bioinformatics/ONTO",
+      "ref": "274093cfb8b41735f99215bf20ee9db18057277b",
+      "commit": "274093cfb8b41735f99215bf20ee9db18057277b",
+      "source": "onto.py",
+      "destination": "vendor/onto.py",
+      "blob_sha": "2418d840383bc5067091f97bf40585733724129b",
+      "sha256": "c4c7538a0cfa954a99505caa568b20239e05a85b21febb8865bba4d538fee998"
+    },
+    {
+      "repository": "myon-bioinformatics/ONTO",
+      "ref": "274093cfb8b41735f99215bf20ee9db18057277b",
+      "commit": "274093cfb8b41735f99215bf20ee9db18057277b",
+      "source": "LICENSE",
+      "destination": "vendor/ONTO-LICENSE",
+      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
+      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     }
   ]
 }

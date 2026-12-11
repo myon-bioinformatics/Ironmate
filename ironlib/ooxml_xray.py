@@ -1,79 +1,71 @@
-"""OOXML relationship & part-reachability X-ray for Ironmate (stdlib only).
-
-Scans an OOXML ZIP package (.xlsx/.docx/.pptx) and follows ``.rels`` edges
-to detect broken relationship targets and unreferenced (orphan) parts.
-"""
+"""OOXML relationship and root-reachability X-ray, using the shared XML and graph APIs."""
 
 from __future__ import annotations
 
-import io
-import posixpath
-import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Set, Union
-from xml.etree import ElementTree as ET
+
+from .vendor_loader import load_vendored
+from .xml_structure import inspect_openxml
 
 
-def _resolve_target(rels_path: str, target: str) -> str:
-    """Resolve an OOXML relationship Target relative to its owning part."""
-    if target.startswith("/"):
-        return posixpath.normpath(target.lstrip("/"))
-    # _rels/.rels lives at root; dir/_rels/foo.xml.rels owns dir/foo.xml
-    rels_dir = posixpath.dirname(rels_path)
-    owner_dir = posixpath.dirname(rels_dir) if posixpath.basename(rels_dir) == "_rels" else rels_dir
-    joined = posixpath.join(owner_dir, target) if owner_dir else target
-    return posixpath.normpath(joined)
+def ooxml_xray(source: str | Path | bytes | bytearray) -> dict:
+    """Report package-wide broken links and parts unreachable from the OPC root.
 
-
-def ooxml_xray(source: Union[str, Path, bytes]) -> Dict[str, Any]:
-    """Inspect OOXML package relationships for broken targets and orphan parts."""
-    if isinstance(source, (bytes, bytearray)):
-        if not source:
-            raise ValueError("OOXML bytes must not be empty")
-        zf_ctx = zipfile.ZipFile(io.BytesIO(bytes(source)))
-    elif isinstance(source, (str, Path)):
-        p = Path(source)
-        if not p.is_file():
+    XML/ZIP limits and URI resolution belong to inspect_openxml. Only existing
+    content parts and valid internal relationships form directed graph edges.
+    Relationship metadata and content types are not content vertices.
+    """
+    if isinstance(source, (str, Path)):
+        if not Path(source).is_file():
             raise ValueError(f"OOXML file not found: {source}")
-        zf_ctx = zipfile.ZipFile(p)
-    else:
-        raise ValueError("source must be a file path or bytes")
+    elif not isinstance(source, (bytes, bytearray)) or not source:
+        raise ValueError("source must be a file path or nonempty bytes")
 
-    with zf_ctx as zf:
-        entries = set(zf.namelist())
-        rels_files = sorted(name for name in entries if name.endswith(".rels"))
-        referenced: Set[str] = set()
-        broken_targets: List[Dict[str, str]] = []
-        edge_count = 0
+    inventory = inspect_openxml(source, include_relationships=True)
+    entries = set(inventory["member_names"])
+    content = entries - {"[Content_Types].xml"} - {
+        name for name in entries if name.endswith(".rels")
+    }
+    issues = list(inventory["issues"])
+    if "_rels/.rels" not in entries:
+        issues.append({"kind": "missing_root_relationships", "part": "_rels/.rels"})
 
-        for rels_path in rels_files:
-            root = ET.fromstring(zf.read(rels_path))
-            for rel in root:
-                if not rel.tag.endswith("Relationship"):
-                    continue
-                target_mode = rel.attrib.get("TargetMode", "")
-                if target_mode.lower() == "external":
-                    continue
-                target = rel.attrib.get("Target", "").strip()
-                if not target:
-                    broken_targets.append({"rels": rels_path, "target": target, "resolved": ""})
-                    continue
-                resolved = _resolve_target(rels_path, target)
+    graph = load_vendored("ironmate_onto", "vendor/onto.py").Graph()
+    root = "/"  # Not a legal ZIP member; represents the package itself.
+    graph.add(root, "package")
+    for name in sorted(content):
+        graph.add(name, "part")
+
+    broken_targets = []
+    edge_count = 0
+    for part, detail in sorted(inventory["relationship_parts"].items()):
+        owner = root if detail["source"] is None else detail["source"]
+        if owner != root and owner not in content:
+            issues.append({"kind": "missing_relationship_source", "part": part, "source": owner})
+        for row in detail["relationships"]:
+            if row["mode"] == "External":
+                continue
+            resolved = row["member"]
+            if resolved is not None:
                 edge_count += 1
-                referenced.add(resolved)
-                if resolved not in entries:
-                    broken_targets.append({"rels": rels_path, "target": target, "resolved": resolved})
+            if resolved not in content:
+                broken_targets.append({"rels": part, "target": row["target"],
+                                       "resolved": resolved or ""})
+                if resolved in entries:
+                    issues.append({"kind": "invalid_relationship_target_part",
+                                   "part": part, "target": resolved})
+                continue
+            if owner == root or owner in content:
+                graph.link(owner, "relationship", resolved)
 
-        structural = {"[Content_Types].xml"} | set(rels_files)
-        orphan_parts = sorted(
-            name for name in entries
-            if not name.endswith("/") and name not in structural and name not in referenced
-        )
-
+    graph.validate()
+    reachable = set(graph.traverse(root, ("relationship",), direction="out"))
+    orphan_parts = sorted(content - reachable)
     return {
-        "anomaly_detected": bool(broken_targets or orphan_parts),
-        "total_parts": len(entries),
+        "anomaly_detected": bool(issues or broken_targets or orphan_parts),
+        "total_parts": inventory["members"],
         "relationship_edges": edge_count,
         "broken_targets": broken_targets,
         "orphan_parts": orphan_parts,
+        "issues": issues,
     }

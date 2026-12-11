@@ -43,6 +43,41 @@ class XmlElementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 xml.parse_xml_element(bad)
 
+    def test_element_builder_matches_native_tree_without_second_parse(self):
+        from xml.etree import ElementTree as ET
+
+        samples = (
+            b'<r/>',
+            b' <?before x?><r>a<!--ignored-->b<?inside x?>c<![CDATA[<d>]]><x/>e</r> ',
+            b'<r xmlns="urn:default" xmlns:p="urn:p" p:attr="v" plain="a&#10;b"><p:x xml:lang="ja"/>tail<x xmlns=""/></r>',
+            b'<?xml version="1.0" encoding="UTF-8"?><r>A&amp;B&#13;&#10;C<x/>end</r>',
+            '<r>日本語😀<x attr="東京"/>末尾</r>'.encode("utf-8"),
+        )
+        for raw in samples:
+            expected = ET.tostring(ET.fromstring(raw))
+            with self.subTest(raw=raw), patch.object(ET, "fromstring", side_effect=AssertionError("second XML parse")), \
+                    patch.object(xml.expat, "ParserCreate", wraps=xml.expat.ParserCreate) as create:
+                actual = xml.parse_xml_element(raw)
+                self.assertEqual(ET.tostring(actual), expected)
+                create.assert_called_once()
+        for raw in (b'<r xmlns="urn:a}b"/>', b'<r xmlns:p="urn:a}b"/>',
+                    b'<r xmlns="urn:a b"/>', b'<r><x></r>', b'<r/>trailing'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                xml.parse_xml_element(raw)
+
+    def test_callers_can_lower_but_not_raise_the_shared_limits(self):
+        raw = b'<r><!--comment--><?p x?><x/></r>'
+        self.assertEqual(xml.parse_xml_element(raw, max_bytes=len(raw), max_depth=2, max_nodes=4).tag, "r")
+        for options in ({"max_bytes": len(raw) - 1}, {"max_depth": 1},
+                        {"max_nodes": 3}, {"max_bytes": True},
+                        {"max_depth": 0}, {"max_nodes": 1.5}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                xml.parse_xml_element(raw, **options)
+        for attr, options in (("MAX_XML_BYTES", {"max_bytes": len(raw)}),
+                              ("MAX_DEPTH", {"max_depth": 2}), ("MAX_NODES", {"max_nodes": 4})):
+            with patch.object(xml, attr, 1), self.assertRaises(ValueError):
+                xml.parse_xml_element(raw, **options)
+
     def test_default_element_tree_expanded_names_and_mixed_content(self):
         root = xml.parse_xml_element(b'<r xmlns="urn:test">a<x/>b</r>')
         self.assertEqual(root.tag, '{urn:test}r')

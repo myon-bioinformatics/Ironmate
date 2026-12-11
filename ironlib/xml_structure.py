@@ -68,35 +68,63 @@ def _xml_parser(raw, *, max_bytes=MAX_XML_BYTES, external_doctype=None, separato
     return parser
 
 
-def _validate_xml(raw, *, external_doctype=None):
-    parser = _xml_parser(raw, external_doctype=external_doctype)
+def _validate_xml(raw, *, external_doctype=None, target=None,
+                  max_bytes=MAX_XML_BYTES, max_depth=MAX_DEPTH, max_nodes=MAX_NODES):
+    # The existing safety handlers also feed an optional native tree builder.
+    for name, limit in (("max_depth", max_depth), ("max_nodes", max_nodes)):
+        _positive_xml_limit(limit, name)
+    max_depth = min(max_depth, MAX_DEPTH)
+    max_nodes = min(max_nodes, MAX_NODES)
+    parser = _xml_parser(raw, max_bytes=max_bytes, external_doctype=external_doctype)
     depth = nodes = 0
 
     def count(*args):
         nonlocal nodes
         nodes += 1
-        if nodes > MAX_NODES:
+        if nodes > max_nodes:
             raise ValueError("XML node limit exceeded")
 
-    def start(*args):
+    def qualified(name):
+        if " " not in name:
+            return name
+        uri, local = name.split(" ", 1)
+        return "{" + uri + "}" + local
+
+    def namespace(prefix, uri):
+        # Preserve ElementTree's rejection of its own expanded-name separator,
+        # even for unused namespaces. The original Expat preflight already
+        # rejects a space in a namespace URI.
+        if uri and "}" in uri:
+            raise ValueError("invalid XML element tree")
+
+    def start(name, attrs):
         nonlocal depth
         depth += 1
-        if depth > MAX_DEPTH:
+        if depth > max_depth:
             raise ValueError("XML nesting limit exceeded")
         count()
+        if target is not None:
+            target.start(qualified(name), {qualified(key): value for key, value in attrs.items()})
 
-    def end(*args):
+    def end(name):
         nonlocal depth
         depth -= 1
+        if target is not None:
+            target.end(qualified(name))
 
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CommentHandler = count
     parser.ProcessingInstructionHandler = count
+    if target is not None:
+        parser.StartNamespaceDeclHandler = namespace
+        parser.CharacterDataHandler = target.data
     try:
         parser.Parse(raw, True)
     except expat.ExpatError as exc:
         raise ValueError("invalid XML") from exc
+    if target is not None:
+        return target.close()
 
 
 # Read-only structural observation transferred from xprobe c88b704d9614bba887c36736419cdb108cd9a721.
@@ -211,22 +239,21 @@ def xml_inventory(raw, *, max_bytes=MAX_XML_BYTES, max_depth=MAX_DEPTH, max_node
             "mixed_content_elements": mixed}
 
 
-def parse_xml_element(raw, *, external_doctype=None):
-    """Return an ElementTree root after the shared bounded XML preflight.
+def parse_xml_element(raw, *, external_doctype=None, max_bytes=MAX_XML_BYTES,
+                      max_depth=MAX_DEPTH, max_nodes=MAX_NODES):
+    """Return an ElementTree root in one bounded parse with the shared policy.
 
-    A caller may name an expected document type for an inert external DTD
-    declaration. Its resource is never loaded; internal subsets and entities
+    A caller may lower the byte, depth and node limits (never raise the
+    provider ceilings), or name an expected document type for an inert external
+    DTD declaration. Its resource is never loaded; internal subsets and entities
     remain forbidden. The default rejects all DTD declarations.
     """
     from xml.etree import ElementTree as ET
 
     if external_doctype is not None and (type(external_doctype) is not str or not external_doctype):
         raise ValueError("external_doctype must be a nonempty name")
-    _validate_xml(raw, external_doctype=external_doctype)
-    try:
-        root = ET.fromstring(raw)
-    except ET.ParseError as exc:
-        raise ValueError("invalid XML element tree") from exc
+    root = _validate_xml(raw, external_doctype=external_doctype, target=ET.TreeBuilder(),
+                         max_bytes=max_bytes, max_depth=max_depth, max_nodes=max_nodes)
     if external_doctype is not None and root.tag != external_doctype:
         raise ValueError("unexpected XML root for external DTD profile")
     return root

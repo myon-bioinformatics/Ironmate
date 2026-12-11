@@ -406,7 +406,7 @@ jobs:
     with:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
       log-only: ${{ needs.ci-scope.outputs.product_changed == 'false' }}
-      expected-reports: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
+      expected-reports: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-xml-observer-py3.12/xml-observer-3.12.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
       artifact-pattern: "junit-*"
       transport-artifacts: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["marp-openxml-observations/pptx-web-review/review-manifest.json","marp-openxml-observations/pptx-web-review/slide1-text-diff.json","marp-openxml-observations/pptx-web-review/slide1-shape-diff.json","marp-openxml-observations/pptx-web-review/presentation-order-diff.json","marp-openxml-observations/marp-openxml/manifest.json","marp-openxml-observations/marp-openxml-inspection.json","marp-openxml-observations/marp-mermaid-observation.json"]' }}
       output-artifact: "failure-identity"

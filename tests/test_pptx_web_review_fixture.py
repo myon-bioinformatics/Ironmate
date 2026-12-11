@@ -483,9 +483,9 @@ def _package_changes(before, after):
 
 
 def _probe_native(path, kind):
-    from ironlib.vendor_loader import load_vendored
+    from ironlib.xml_structure import inspect_openxml
 
-    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py").inspect_openxml(path)
+    probe = inspect_openxml(path)
     assert probe["kind"] == kind and probe["issues"] == [], probe
 
 

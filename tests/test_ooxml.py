@@ -2483,7 +2483,16 @@ def test_xml_native_extract_cli(tmp_path):
     assert result.returncode == 0, result.stderr
     with ZipFile(package) as original:
         assert extracted.read_bytes() == original.read(member)
-    assert run("inventory", str(extracted)).returncode == 2
+    observed = run("inventory", str(extracted))
+    assert observed.returncode == 0, observed.stderr
+    inventory = json.loads(observed.stdout)
+    root = "{http://schemas.openxmlformats.org/presentationml/2006/main}presentation"
+    assert inventory["root"] == root
+    assert inventory["bytes"] == extracted.stat().st_size
+    assert inventory["elements"][root] == 1
+    malformed = tmp_path / "malformed.xml"
+    malformed.write_bytes(b"<presentation>")
+    assert run("inventory", str(malformed)).returncode == 2
     assert run("extract", str(package), "--part", "../presentation.xml").returncode == 2
 
 

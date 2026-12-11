@@ -2996,9 +2996,12 @@ def test_canonical_opc_decoder_and_package_observation(tmp_path):
         assert xml_structure.openxml_relationship_target(relpart, target) == expected
     for target in ("", "https://example.org/a", "//host/file", "../../x",
                    "/../../x", "%2e%2e/%2e%2e/x", "bad%ZZ", "bad%FF",
-                   "a%00b", "a%5cb", "a\\b", "a?query", "a/"):
+                   "a%00b", "a%5cb", "a\\b", "a?query", "a/", "a\nb"):
         with pytest.raises(ValueError):
             xml_structure.openxml_relationship_target(part, target)
+    for invalid in ("ppt/../_rels/a.rels", "ppt/document.xml", "/_rels/.rels", "ppt/_rels/.rels"):
+        with pytest.raises(ValueError):
+            xml_structure.openxml_relationship_target(invalid, "a.xml")
     namespace = "http://schemas.openxmlformats.org/package/2006/relationships"
     raw = (f'<Relationships xmlns="{namespace}">'
            '<Relationship Id="a" Type="slide" Target="slides/slide1.xml"/>'
@@ -3031,3 +3034,100 @@ def test_canonical_opc_decoder_and_package_observation(tmp_path):
         xml_structure.inspect_openxml(path, max_members=2)
     with pytest.raises(ValueError):
         xml_structure.openxml_relationships(b"<!DOCTYPE x><x/>", part)
+
+
+def test_xml_inventory_cli_refuses_invalid_stdin():
+    proc = subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"),
+                           "xml", "inventory", "-"], input=b"<bad>",
+                          capture_output=True, timeout=15)
+    assert proc.returncode == 2
+    assert not proc.stdout
+
+
+def _inspection_fixture(members):
+    payload = BytesIO()
+    with ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as package:
+        package.writestr("[Content_Types].xml",
+                         b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        for name, value in members.items():
+            package.writestr(name, value)
+    return payload.getvalue()
+
+
+def test_package_inspection_remaining_transferred_regressions(tmp_path):
+    # Preserve the cases from xprobe's standalone package observer, not a
+    # second implementation of package parsing.
+    part = "ppt/_rels/presentation.xml.rels"
+    namespace = "http://schemas.openxmlformats.org/package/2006/relationships"
+    rels = (f'<Relationships xmlns="{namespace}">'
+            '<Relationship Id="dup" Target="slides/missing.xml"/>'
+            '<Relationship Id="dup" Target="../../outside.xml"/>'
+            '<Relationship Id="ext" Target="https://example.org/private" TargetMode="External"/>'
+            '</Relationships>').encode()
+    payload = _inspection_fixture({
+        "ppt/presentation.xml": b"<presentation/>",
+        "xl/workbook.xml": b"<workbook/>",
+        part: rels, "docProps/app.xml": b"<bad",
+    })
+    result = xml_structure.inspect_openxml(payload)
+    assert result["kind"] == "pptx"
+    assert result["relationships"] == 3
+    assert {row["kind"] for row in result["issues"]} == {
+        "duplicate_or_empty_id", "missing_target", "invalid_target", "invalid_xml"}
+    assert "private" not in json.dumps(result)
+    path = tmp_path / "broken.pptx"
+    path.write_bytes(payload)
+    assert xml_structure.inspect_openxml(path) == result
+    for member, kind in (("xl/workbook.xml", "xlsx"), ("word/document.xml", "docx")):
+        assert xml_structure.inspect_openxml(_inspection_fixture({member: b"<root/>"}))["kind"] == kind
+    roots = _inspection_fixture({part: b"<Relationships/>"})
+    with ZipFile(BytesIO(roots)) as source:
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as package:
+            for name in source.namelist():
+                package.writestr(name, b"<Types/>" if name == "[Content_Types].xml" else source.read(name))
+    assert {row["kind"] for row in xml_structure.inspect_openxml(buffer.getvalue())["issues"]} == {
+        "invalid_content_types_root", "invalid_relationships_root"}
+
+    for bad in (b"not zip", _inspection_fixture({"evil/../content.xml": b"<xml/>"}),
+                _inspection_fixture({"docProps/x.xml": b"<!DOCTYPE x><x/>"}),
+                _inspection_fixture({"docProps/x.xml": b"<x>" + b"a" * 200 + b"</x>"})):
+        with pytest.raises(ValueError):
+            xml_structure.inspect_openxml(bad, max_xml_bytes=150)
+    for kwargs in ({"max_total_bytes": 10}, {"max_members": 0}):
+        with pytest.raises(ValueError):
+            xml_structure.inspect_openxml(payload, **kwargs)
+    duplicate = BytesIO()
+    with ZipFile(duplicate, "w") as package:
+        package.writestr("[Content_Types].xml", b"<Types/>")
+        package.writestr("ppt/presentation.xml", b"<presentation/>")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            package.writestr("ppt/presentation.xml", b"<presentation/>")
+    with pytest.raises(ValueError):
+        xml_structure.inspect_openxml(duplicate.getvalue())
+
+
+def test_package_inspection_local_compression_method_mismatch():
+    # The stdlib check is backported at different patch levels. Preserve the
+    # same capability-dependent oracle as the retired xprobe regression.
+    original = _inspection_fixture({"ppt/presentation.xml": b"<presentation/>"})
+    payload = bytearray(original)
+    member = "ppt/presentation.xml"
+    with ZipFile(BytesIO(payload)) as package:
+        info = package.getinfo(member)
+        assert info.compress_type == zipfile.ZIP_DEFLATED
+        offset = info.header_offset + 8
+    payload[offset:offset + 2] = zipfile.ZIP_STORED.to_bytes(2, "little")
+    with ZipFile(BytesIO(payload)) as package:
+        try:
+            package.read(member)
+        except zipfile.BadZipFile:
+            rejects_mismatch = True
+        else:
+            rejects_mismatch = False
+    if rejects_mismatch:
+        with pytest.raises(ValueError, match="^invalid ZIP package$") as caught:
+            xml_structure.inspect_openxml(bytes(payload))
+        assert isinstance(caught.value.__cause__, zipfile.BadZipFile)
+    else:
+        assert xml_structure.inspect_openxml(bytes(payload)) == xml_structure.inspect_openxml(original)

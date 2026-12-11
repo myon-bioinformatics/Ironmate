@@ -198,6 +198,15 @@
       "destination": "AGENTS.md",
       "blob_sha": "9e2593f0f50f8a174b8b5ee0016f86c5f131dfcd",
       "sha256": "6fa1c8cb0d55d6396e235c9167609f677ac3d8059914aaf7f4504169cf686e72"
+    },
+    {
+      "repository": "myon-bioinformatics/markdown",
+      "ref": "main",
+      "commit": "23cd9b84073dadb547324e0c3bfb1570d95e80ab",
+      "source": "fixtures/contracts/slide-split.json",
+      "destination": "tests/fixtures/markdown-slide-split.json",
+      "blob_sha": "f499d10a10e35991a54ffcce2a1ff79f100d6c55",
+      "sha256": "16b4f7c65a87289b5f8887c1cafe53019e4b5ffae41e3d98b93f967b1492fa46"
     }
   ]
 }

@@ -2,6 +2,8 @@
 
 Python-first utilities for inspecting and editing PPTX, OOXML and related document formats.
 
+🏷 Ironmate is the canonical provider of markup structure, not only Office: HTML, XML, MathML, SVG and OOXML generation, parsing, normalization, conversion, structural validation and serialization. Other repositories take these modules as fixed-SHA vendor copies: [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) `pswlib/html.py` ← `ironlib/html_structure.py`, `pswlib/mathml.py` ← `ironlib/mathml.py`; [TalkCompress](https://github.com/myon-bioinformatics/TalkCompress) `shared/svg_dsl.py` ← `ironlib/svg_dsl.py`. Structure tests live here; consumers keep UI/embedding (PSWB) or compression and rendering (TalkCompress).
+
 Ironmate keeps the Office formats: PPTX, XLSX and the slide model. The image, pixel-grid and clipboard tools moved to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`studio_*`, `pixel_grid_*`, `photo_grid_convert`, `image_size_*`, `studio_ingress_*`, `svg_rasterize`), and the card-flow contract is [ascii_artist](https://github.com/myon-bioinformatics/ascii_artist)'s (`flow_mermaid`, `validate_flow`, `patch_flow`). Browser UI is maintained by [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo), surfaced through the [Portfolio tools](https://myon-bioinformatics.github.io/tools/). Brand assets come from [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle).
 
 ## Document operations
@@ -185,7 +187,8 @@ structural interchange within its own supported XML subset.
 The module is self-contained so consumers can use the existing fixed-SHA
 vendor mechanism (including a packaged module), without installing Ironmate
 or adding a dependency. The source module must be accepted on main and pass
-its existing CI before a consumer adopts it.
+its existing CI before a consumer adopts it; consumers follow main through
+`vendor.lock.json`, so change the module here, never in a copy.
 
 ### SVG line-drawing profile and read-only XML element trees
 

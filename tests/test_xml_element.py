@@ -71,6 +71,38 @@ class JsonXmlBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             xml.xml_to_json_data(typed.replace(b'count="5"', b'count="4"'), jsonl=True)
 
+    def test_numeric_boundaries_with_supplementary_keys_and_values(self):
+        numbers = (
+            b"9007199254740991", b"9007199254740992", b"9007199254740993",
+            b"-9223372036854775809", b"-9223372036854775808",
+            b"9223372036854775807", b"9223372036854775808",
+            b"-0.0", b"5e-324", b"1e-325", b"1.7976931348623157e308",
+        )
+        fields = b":[" + b",".join(numbers) + b","
+        literal = '{"\U00010000"'.encode("utf-8") + fields + '"\U0010ffff"]}'.encode("utf-8")
+        escaped = br'{"\ud800\udc00"' + fields + br'"\udbff\udfff"]}'
+        for jsonl in (False, True):
+            suffix = b"\nnull\n" if jsonl else b"\n"
+            for raw in (literal, escaped):
+                with self.subTest(jsonl=jsonl, raw=raw):
+                    typed = xml.json_data_to_xml(raw + suffix, jsonl=jsonl)
+                    self.assertEqual(xml.xml_to_json_data(typed, jsonl=jsonl), escaped + suffix)
+
+    def test_reject_malformed_surrogate_sequences_in_keys_and_values(self):
+        for escape in (br"\ud800", br"\udfff", br"\udc00\ud800"):
+            quoted = b'"' + escape + b'"'
+            with self.subTest(escape=escape):
+                for raw in (quoted, b"{" + quoted + b":0}"):
+                    with self.assertRaises(ValueError):
+                        xml.json_data_to_xml(raw)
+                for node in (
+                    b"<scalar json='" + quoted + b"'/>",
+                    b"<object><member key='" + quoted + b"'><scalar json='0'/></member></object>",
+                ):
+                    typed = b'<json schema="ironmate-json-data/1">' + node + b"</json>"
+                    with self.assertRaises(ValueError):
+                        xml.xml_to_json_data(typed)
+
     def test_machine_authored_xml_and_escaped_keys(self):
         raw = (b'<json schema="ironmate-json-data/1">\n<object>'
                b'<member key=\'"entry"\'><scalar json=\'"check.py"\'/></member>'

@@ -15,7 +15,8 @@ class VendorLock(unittest.TestCase):
         # Preview has one source-checked canonical provider, not the old parent's recorder.
         self.assertEqual(rows["vendor/btk.py"]["repository"], "myon-bioinformatics/BrowserTestKit")
         self.assertEqual(rows["vendor/btk.py"]["source"], "btk.py")
-        self.assertEqual(rows["vendor/btk.py"]["ref"], rows["vendor/btk.py"]["commit"])
+        # 🔁 own provider: pinned, or following main once the daily follow-main adopts it
+        self.assertIn(rows["vendor/btk.py"]["ref"], ("main", rows["vendor/btk.py"]["commit"]))
         self.assertNotIn("vendor/browser_evidence.py", rows)
         self.assertFalse((ROOT / "vendor/browser_evidence.py").exists())
         provider = load_vendored("ironmate_btk", "vendor/btk.py")

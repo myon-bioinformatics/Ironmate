@@ -107,8 +107,10 @@ def test_junit_provider_relocation(xprobe, factor):
         files[classifier_path] = "vendor/renamed_probe.py"
     else:
         options = {
-            "python_renames": {classifier_path: {"kinds": "observed_kinds"}},
-            "python_rename_scopes": {classifier_path: "cases_from_junit"},
+            # The bounded parser has a simple function scope; the classifier
+            # contains nested definitions outside xprobe's scoped-rename contract.
+            "python_renames": {parser_path: {"root": "parsed_root"}},
+            "python_rename_scopes": {parser_path: "parse_xml_element"},
         }
     raw = b'<testsuite><testcase name="a"><failure message="private"/></testcase></testsuite>'
     expected = [("a", "failure")]

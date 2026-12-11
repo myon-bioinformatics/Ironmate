@@ -145,6 +145,34 @@ script and matrix constructors, plain formula data, and the same native MathML
 validation used for rich Markdown. For example, `math(mfrac("x", 2))` and
 `formula({"frac": ["x", 2]})` produce the same document.
 
+Write formulas as ordinary values rather than paired XML tags. For example:
+
+```python
+from ironlib.mathml import formula, math, mfrac, msub, mo
+
+fraction = formula({"frac": [{"sub": ["x", 1]}, 2]})
+same = math(mfrac(msub("x", 1), 2))
+assert fraction == same
+equation = math("x", mo("="), mfrac(1, 2))
+matrix = formula({"matrix": [[1, 2], [3, 4]]})
+```
+
+The existing XML CLI also accepts one UTF-8 JSON formula (file or stdin),
+with no Python code, opening/closing tags or namespace declarations to write:
+
+```sh
+printf '%s\n' '{"frac":[{"sub":["x",1]},2]}' | python -S ironmate.py xml mathml -
+python -S ironmate.py xml mathml formula.json -o formula.xml
+```
+
+The CLI reads at most 64 KiB of JSON, rejects duplicate keys and invalid
+formula shapes, and uses the same bounded `formula()` implementation as
+Python callers. It writes one native display MathML document, with exclusive
+file output when requested. For Markdown authoring, the existing
+`renderer: math` TOON fence uses the same formula data model; LaTeX conversion
+belongs to MAKIMONO's existing Temml integration, not another XML engine.
+
+
 The profile keeps its own limits (16 KiB, 256 elements, depth index 24)
 and rejects DTDs, processing instructions, arbitrary attributes, foreign
 elements and unsupported structures. The expanded generic XML budgets do not

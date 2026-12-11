@@ -2221,14 +2221,13 @@ def test_convert_paths_reports_detected_encoding(tmp_path):
     assert report == [{'name': 'A', 'encoding': 'utf-8-sig', 'rows': 2, 'columns': 1}]
 
 
-def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
-    """The independent read-only probe validates both Office writer paths."""
-    probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
+def test_generated_openxml_packages_are_readable_by_canonical_xml_inspector(tmp_path):
+    """The read-only XML inspector validates both Office writer paths."""
     source, edited = tmp_path / "source.pptx", tmp_path / "edited.pptx"
     sample_pptx_xml_shapes(source)
     edit_shape(source, edited, shape_name="Target", fill_rgb="#112233")
     for path in (source, edited):
-        report = probe.inspect_openxml(path)
+        report = xml_structure.inspect_openxml(path)
         assert report["kind"] == "pptx"
         assert report["issues"] == [], report["issues"]
         assert any(p["path"] == "ppt/slides/slide1.xml" for p in report["xml_parts"])
@@ -2236,7 +2235,7 @@ def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
 
     spec = {"sheets": [{"name": "S", "rows": [[{"v": "こんにちは"}, {"v": 123}]]}]}
     workbook = write_package(spec)
-    workbook_report = probe.inspect_openxml(workbook)
+    workbook_report = xml_structure.inspect_openxml(workbook)
     assert workbook_report["kind"] == "xlsx"
     assert workbook_report["issues"] == [], workbook_report["issues"]
     assert any(p["path"] == "xl/worksheets/sheet1.xml" for p in workbook_report["xml_parts"])
@@ -2247,7 +2246,7 @@ def test_generated_openxml_packages_are_readable_by_shared_xprobe(tmp_path):
         for name in original.namelist():
             if name != "xl/worksheets/sheet1.xml":
                 altered.writestr(name, original.read(name))
-    failures = probe.inspect_openxml(broken.getvalue())["issues"]
+    failures = xml_structure.inspect_openxml(broken.getvalue())["issues"]
     assert {"kind": "missing_target", "part": "xl/_rels/workbook.xml.rels",
             "target": "xl/worksheets/sheet1.xml"} in failures
 
@@ -2569,7 +2568,7 @@ def test_native_xml_package_edits_xlsx_and_preserves_other_parts(tmp_path):
     output = tmp_path / "updated.xlsx"
     probe = load_vendored("ironmate_xprobe", "vendor/xprobe.py")
     def verify(staged):
-        assert probe.inspect_openxml(staged)["issues"] == []
+        assert xml_structure.inspect_openxml(staged)["issues"] == []
         assert read_spec(staged.read_bytes())["sheets"][0]["rows"][0][0]["v"] == "更新"
     edit_ooxml_part(source, output, member, [rule], validate=verify)
     assert source.read_bytes() == raw
@@ -2923,3 +2922,103 @@ def test_fixture_readback_cannot_rewrite_a_loaded_package(deck, tmp_path):
         Presentation(deck).save(destination)
     assert not destination.exists()
     assert deck.read_bytes() == original
+
+
+def test_xml_inventory_observes_non_office_xml_without_values(tmp_path):
+    raw = ('<?before ok?><r xmlns="urn:r" xmlns:a="urn:a" a:secret="hidden">'
+           '<a:item id="1"/>前&amp;後<a:item id="2"><![CDATA[中]]></a:item>'
+           '<item xmlns="urn:other"/>終<!--note--></r>').encode("utf-8")
+    report = xml_structure.xml_inventory(raw)
+    assert report == {
+        "root": "{urn:r}r", "bytes": len(raw),
+        "elements": {"{urn:a}item": 2, "{urn:other}item": 1, "{urn:r}r": 1},
+        "attributes": {"id": 2, "{urn:a}secret": 1},
+        "namespaces": [{"name": "xmlns", "uri": "urn:other"},
+                       {"name": "xmlns", "uri": "urn:r"},
+                       {"name": "xmlns:a", "uri": "urn:a"}],
+        "text_nodes": 2, "cdata_nodes": 1, "comments": 1,
+        "processing_instructions": 1, "mixed_content_elements": 1,
+    }
+    for value in ("hidden", "note", "前", "中"):
+        assert value not in json.dumps(report, ensure_ascii=False)
+    path = tmp_path / "sample.xml"
+    path.write_bytes(raw)
+    for source, stdin in ((str(path), None), ("-", raw)):
+        proc = subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"),
+                               "xml", "inventory", source], input=stdin,
+                              capture_output=True, timeout=15)
+        assert proc.returncode == 0, proc.stderr
+        assert json.loads(proc.stdout) == report
+
+
+@pytest.mark.parametrize("raw", [
+    b'<x><y></x>', b'<p:x/>', b'<x a="1" a="2"/>',
+    b'<!DOCTYPE x [<!ENTITY e "x">]><x>&e;</x>',
+    b'<!DOCTYPE x SYSTEM "file:///etc/passwd"><x/>',
+    b'<x/>\x00', b'\xff',
+])
+def test_xml_inventory_refuses_invalid_or_unsafe_input(raw):
+    with pytest.raises(ValueError):
+        xml_structure.xml_inventory(raw)
+
+
+def test_xml_inventory_uses_current_limits_and_explicit_caps():
+    # Beyond all of the old xprobe defaults, below the current Ironmate limits.
+    raw = (b"<r>" + b"x" * (1024 * 1024) + b"<x/>" * 20001
+           + b"<n>" * 65 + b"</n>" * 65 + b"</r>")
+    report = xml_structure.xml_inventory(raw)
+    assert report["elements"] == {"n": 65, "r": 1, "x": 20001}
+    for kwargs in ({"max_bytes": 2}, {"max_depth": 1},
+                   {"max_nodes": 2}, {"max_nodes": True}):
+        with pytest.raises(ValueError):
+            xml_structure.xml_inventory(b"<x><y/>text</x>", **kwargs)
+
+
+def test_canonical_opc_decoder_and_package_observation(tmp_path):
+    part = "ppt/_rels/presentation.xml.rels"
+    for relpart, target, expected in (
+        ("_rels/.rels", "ppt/presentation.xml", "ppt/presentation.xml"),
+        (part, "slides/slide1.xml", "ppt/slides/slide1.xml"),
+        ("xl/_rels/workbook.xml.rels", "/xl/worksheets/sheet1.xml", "xl/worksheets/sheet1.xml"),
+        ("word/_rels/document.xml.rels", "media/a%20b.png", "word/media/a b.png"),
+        ("ppt/slides/_rels/slide1.xml.rels", "../media/picture.png", "ppt/media/picture.png"),
+        ("_rels/document.xml.rels", "media/image.png#fragment", "media/image.png"),
+    ):
+        assert xml_structure.openxml_relationship_target(relpart, target) == expected
+    for target in ("", "https://example.org/a", "//host/file", "../../x",
+                   "/../../x", "%2e%2e/%2e%2e/x", "bad%ZZ", "bad%FF",
+                   "a%00b", "a%5cb", "a\\b", "a?query", "a/"):
+        with pytest.raises(ValueError):
+            xml_structure.openxml_relationship_target(part, target)
+    namespace = "http://schemas.openxmlformats.org/package/2006/relationships"
+    raw = (f'<Relationships xmlns="{namespace}">'
+           '<Relationship Id="a" Type="slide" Target="slides/slide1.xml"/>'
+           '<Relationship Id="b" Type="slide" Target="/ppt/slides/slide1.xml"/>'
+           '<Relationship Id="c" Type="hyperlink" TargetMode="External" Target="https://example.org/private"/>'
+           '<Relationship Id="a" Type="slide" Target="../../outside.xml"/>'
+           '</Relationships>').encode()
+    report = xml_structure.openxml_relationships(raw, part)
+    assert [r["id"] for r in report["relationships"]] == ["a", "b", "c", "a"]
+    assert [r["member"] for r in report["relationships"]] == [
+        "ppt/slides/slide1.xml", "ppt/slides/slide1.xml", None, None]
+    assert "private" not in json.dumps(report)
+    assert report["issues"] == [{"kind": "duplicate_or_empty_id", "part": part},
+                                {"kind": "invalid_target", "part": part}]
+    path = tmp_path / "test.pptx"
+    with ZipFile(path, "w") as package:
+        package.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        package.writestr("ppt/presentation.xml", "<presentation/>")
+        package.writestr("ppt/slides/slide1.xml", "<slide/>")
+        package.writestr(part, raw)
+    inventory = xml_structure.inspect_openxml(path)
+    assert inventory["issues"] == report["issues"]
+    assert inventory["kind"] == "pptx"
+    proc = subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"),
+                           "xml", "inspect-package", str(path)],
+                          capture_output=True, timeout=15)
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout) == inventory
+    with pytest.raises(ValueError):
+        xml_structure.inspect_openxml(path, max_members=2)
+    with pytest.raises(ValueError):
+        xml_structure.openxml_relationships(b"<!DOCTYPE x><x/>", part)

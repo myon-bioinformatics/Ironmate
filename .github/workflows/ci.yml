@@ -36,6 +36,7 @@ on:
       - ".github/workflows/**"
   schedule:
     - cron: "33 20 * * *"  # 🔁 follow-main (the full suite runs too: change detection fails open)
+    - cron: "33 0-19,21-23 * * *"  # 📜 hourly: follow main only when the parent's AGENTS.md template moved
 
 permissions:
   contents: read
@@ -45,6 +46,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   ci-scope:
+    if: github.event.schedule != '33 0-19,21-23 * * *'
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-change-detection.yml@main
@@ -58,7 +60,7 @@ jobs:
 
   actionlint:
     needs: ci-scope
-    if: ${{ !cancelled() && needs.ci-scope.outputs.workflow_changed != 'false' }}
+    if: ${{ (!cancelled() && needs.ci-scope.outputs.workflow_changed != 'false') && github.event.schedule != '33 0-19,21-23 * * *' }}
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
@@ -67,7 +69,7 @@ jobs:
 
   test:
     needs: ci-scope
-    if: ${{ !cancelled() && needs.ci-scope.outputs.product_changed != 'false' }}
+    if: ${{ (!cancelled() && needs.ci-scope.outputs.product_changed != 'false') && github.event.schedule != '33 0-19,21-23 * * *' }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -209,7 +211,7 @@ jobs:
 
   marp-integration:
     needs: ci-scope
-    if: ${{ !cancelled() && needs.ci-scope.outputs.product_changed != 'false' }}
+    if: ${{ (!cancelled() && needs.ci-scope.outputs.product_changed != 'false') && github.event.schedule != '33 0-19,21-23 * * *' }}
     name: Marp real PPTX conversion
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -392,13 +394,14 @@ jobs:
     permissions:
       contents: write
     with:
+      agents-check-cron: "33 0-19,21-23 * * *"
       node-version: "26.15.0"
       junit-report: true
       check: python -S scripts/ci_checks.py run-default-pytest --npm-ci --junitxml "$RUNNER_TEMP/follow-main-junit.xml"
 
   failure-identity:
     needs: [ci-scope, test, marp-integration, actionlint, follow-main]
-    if: ${{ !cancelled() && (needs.ci-scope.outputs.product_changed != 'false' || contains(needs.*.result, 'failure')) }}
+    if: ${{ (!cancelled() && (needs.ci-scope.outputs.product_changed != 'false' || contains(needs.*.result, 'failure'))) && (github.event.schedule != '33 0-19,21-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
     permissions:
       contents: read
       actions: read

@@ -9,6 +9,7 @@ import pytest
 
 
 from ironlib.vendor_loader import load_vendored
+from ironlib.xml_structure import parse_xml_element
 
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
@@ -64,9 +65,10 @@ def test_skip(): pass
         if (tmp_path / "junit.xml").exists():
             shutil.copyfile(tmp_path / "junit.xml", directory / "junit.xml")
     if junit:
-        xml = (tmp_path / "junit.xml").read_text(encoding="utf-8")
+        raw = (tmp_path / "junit.xml").read_bytes()
+        xml = raw.decode("utf-8")  # Original redaction sentinels only.
         report = xprobe.cases_from_junit(
-            xml, repository="myon-bioinformatics/Ironmate",
+            parse_xml_element(raw, max_bytes=1_000_000), repository="myon-bioinformatics/Ironmate",
             commit_sha=None, report_id="controlled-child")
         compact = xprobe.corpus_to_json(report["cases"], jsonl=True)
         if directory is not None:
@@ -84,6 +86,54 @@ def test_skip(): pass
         assert "Traceback" not in compact
     assert result.returncode == 1
     assert "2 failed, 1 passed, 1 skipped, 1 error" in result.stdout
+
+
+@pytest.mark.parametrize("raw", [b"<testsuite>", b"<!DOCTYPE testsuite><testsuite/>", b"\xff"])
+def test_junit_provider_rejects_invalid_xml(raw):
+    with pytest.raises(ValueError):
+        parse_xml_element(raw, max_bytes=1_000_000)
+
+
+@pytest.mark.parametrize("factor", ["directory", "filename", "local-name"])
+def test_junit_provider_relocation(xprobe, factor):
+    from runpy import run_path
+
+    parser_path, classifier_path = "ironlib/xml_structure.py", "vendor/xprobe.py"
+    files = {parser_path: parser_path, classifier_path: classifier_path}
+    options = {}
+    if factor == "directory":
+        files = {name: "moved providers/" + name for name in files}
+    elif factor == "filename":
+        files[classifier_path] = "vendor/renamed_probe.py"
+    else:
+        options = {
+            # The bounded parser has a simple function scope; the classifier
+            # contains nested definitions outside xprobe's scoped-rename contract.
+            "python_renames": {parser_path: {"root": "parsed_root"}},
+            "python_rename_scopes": {parser_path: "parse_xml_element"},
+        }
+    raw = b'<testsuite><testcase name="a"><failure message="private"/></testcase></testsuite>'
+    expected = [("a", "failure")]
+
+    def observe(workspace, placements):
+        # Only the declared staged provider files are loaded; no network or writes.
+        assert set(placements) == {parser_path, classifier_path}
+        parser = run_path(str(placements[parser_path]))["parse_xml_element"]
+        classifier = run_path(str(placements[classifier_path]))["cases_from_junit"]
+        root = parser(raw, max_bytes=1_000_000)
+        report = classifier(root)
+        assert not report["truncated"]
+        assert [(row["value"]["test"], row["value"]["kind"]) for row in report["cases"]] == expected
+        with pytest.raises(TypeError):
+            classifier(raw.decode("utf-8"))
+        return json.dumps(report, sort_keys=True).encode("utf-8")
+
+    receipt = xprobe.relocation_probe(ROOT, files, observe=observe, **options)
+    assert receipt["status"] == "pass", receipt
+    assert receipt["candidate_attempted"]
+    assert receipt["baseline_snapshot_sha256"] != receipt["candidate_snapshot_sha256"]
+    assert receipt["baseline_sha256"] == receipt["relocated_sha256"]
+    assert receipt["mutation_plan"]["contents_changed" if factor == "local-name" else "relative_paths_changed"] > 0
 
 
 def _product_reports(collector):
@@ -216,8 +266,6 @@ def test_setup_junit_runs_before_tests_and_is_collected():
 
 
 def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
-    from xml.etree import ElementTree
-
     result = tmp_path / "setup.xml"
     completed = run_cli(
         ROOT / "vendor/ci_setup_junit.py", "setup", str(result), "--suite-name", "setup",
@@ -225,11 +273,10 @@ def test_failed_setup_is_imported_as_an_error(tmp_path, xprobe):
         env=dict(os.environ, SETUP_OUTCOMES="uv=success\nApt & fonts=failure\nbrowser=skipped\n"),
     )
     assert completed.returncode == 0, completed.stderr
-    xml = result.read_text()
-    suite = ElementTree.fromstring(xml)
+    suite = parse_xml_element(result.read_bytes(), max_bytes=1_000_000)
     assert suite.attrib == dict(name="setup", tests="3", errors="1", failures="0", skipped="1")
     report = xprobe.cases_from_junit(
-        xml, repository="myon-bioinformatics/Ironmate", commit_sha=None, report_id="setup"
+        suite, repository="myon-bioinformatics/Ironmate", commit_sha=None, report_id="setup"
     )
     assert [(case["value"]["test"], case["value"]["kind"]) for case in report["cases"]] == [
         ("Apt & fonts", "error")

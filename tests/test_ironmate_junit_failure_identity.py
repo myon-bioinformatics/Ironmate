@@ -146,7 +146,11 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
             assert result.returncode == rc
             assert args_file.read_text(encoding='utf-8').splitlines() == pytest_args + expected
     reports = []
-    for name in ('Preserve raw suite JUnit', 'Preserve controlled child evidence'):
+    xml_run = next(s for s in steps if s.get('name') == 'Verify transferred XML and OPC regressions on Python 3.12')
+    assert 'uv run --isolated --locked --python 3.12 --no-default-groups --group stdlib-test --group codecs' in xml_run['run']
+    assert '--junitxml build/test-results/xml-observer-3.12.xml' in xml_run['run']
+    for name in ('Preserve raw suite JUnit', 'Preserve controlled child evidence',
+                 'Preserve XML observer lower-version JUnit'):
         upload = next(s for s in steps if s.get('name') == name)
         assert upload['if'] == 'always()'
         assert upload['with']['if-no-files-found'] == 'error'

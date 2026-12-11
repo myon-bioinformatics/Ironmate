@@ -181,7 +181,7 @@ jobs:
             raise SystemExit(main(['inspect', 'docs/evidence/pr97-layout/source.pptx']))"]}
       - name: Verify transferred XML and OPC regressions on Python 3.12
         run: >-
-          uv run --isolated --locked --python 3.12 --group dev
+          uv run --isolated --locked --python 3.12 --no-default-groups --group stdlib-test --group codecs
           pytest -q tests/test_ooxml.py
           -k 'xml_inventory or canonical_opc_decoder or package_inspection'
           --junitxml build/test-results/xml-observer-3.12.xml

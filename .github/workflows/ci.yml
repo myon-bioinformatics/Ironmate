@@ -179,6 +179,20 @@ jobs:
             assert result.wasSuccessful() and result.testsRun > 0;
             print('XML JSON bridge tests:', result.testsRun);
             raise SystemExit(main(['inspect', 'docs/evidence/pr97-layout/source.pptx']))"]}
+      - name: Verify transferred XML and OPC regressions on Python 3.12
+        run: >-
+          uv run --isolated --locked --python 3.12 --no-default-groups --group stdlib-test --group codecs
+          pytest -q tests/test_ooxml.py
+          -k 'xml_inventory or canonical_opc_decoder or package_inspection'
+          --junitxml build/test-results/xml-observer-3.12.xml
+      - name: Preserve XML observer lower-version JUnit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-xml-observer-py3.12
+          path: build/test-results/xml-observer-3.12.xml
+          if-no-files-found: error
+          retention-days: 14
       - name: Stage canonical vendor evidence
         if: always()
         run: >-
@@ -392,7 +406,7 @@ jobs:
     with:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
       log-only: ${{ needs.ci-scope.outputs.product_changed == 'false' }}
-      expected-reports: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
+      expected-reports: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-xml-observer-py3.12/xml-observer-3.12.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
       artifact-pattern: "junit-*"
       transport-artifacts: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["marp-openxml-observations/pptx-web-review/review-manifest.json","marp-openxml-observations/pptx-web-review/slide1-text-diff.json","marp-openxml-observations/pptx-web-review/slide1-shape-diff.json","marp-openxml-observations/pptx-web-review/presentation-order-diff.json","marp-openxml-observations/marp-openxml/manifest.json","marp-openxml-observations/marp-openxml-inspection.json","marp-openxml-observations/marp-mermaid-observation.json"]' }}
       output-artifact: "failure-identity"

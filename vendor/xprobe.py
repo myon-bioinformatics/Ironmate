@@ -19,13 +19,12 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_
            "emoji_sequences", "emoji_identity", "emoji_name", "emoji_find", "emoji_inventory",
            "load_emoji_names", "hidden_text", "hidden_text_rules", "strip_hidden", "hidden_text_scan",
            "mojibake_text", "restore_mojibake", "mojibake_scan", "decode_text", "readable_text",
-           "python_symbols", "python_definition_collisions", "discover_files", "discover_python", "inspect_openxml", "xml_inventory",
-           "openxml_relationship_target", "openxml_relationships",
+           "python_symbols", "python_definition_collisions", "discover_files", "discover_python",
            "python_import_references", "discover_import_references", "duplicate_python_symbols",
            "python_call_references", "discover_call_references",
            "probe_reference_mutations", "verify_reference_mutation_receipt", "relocation_probe", "rename_python_names",
            "python_scope_bindings", "relocation_factor_cases",
-           "python_ast_mutation_catalog"]
+           "python_ast_mutation_catalog", "identifier_collision_groups"]
 
 
 
@@ -231,8 +230,8 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     return result
 
 
-def _delete_python_definitions(source, names):
-    """Remove only unique top-level def/async def/class declarations.
+def _delete_python_statements(source, definitions=None, imports=None):
+    """Remove explicit unique top-level definitions and single-binding imports.
 
     Preserve physical line endings for diagnostic locations. Reject any edit
     that changes the remaining Python AST, including detached decorators.
@@ -243,11 +242,13 @@ def _delete_python_definitions(source, names):
     """
     import io
 
-    if (not isinstance(names, (list, tuple)) or not names
-            or any(not isinstance(name, str) or not name.isascii()
-                   or not name.isidentifier() for name in names)
-            or len(set(names)) != len(names)):
-        raise ValueError("expected unique explicit Python definition names")
+    for names, kind in ((definitions, "definition"), (imports, "import binding")):
+        if names is not None and (
+                not isinstance(names, (list, tuple)) or not names
+                or any(not isinstance(name, str) or not name.isascii()
+                       or not name.isidentifier() for name in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("expected unique explicit Python " + kind + " names")
     try:
         compile(source, "<xprobe-deletion-source>", "exec", dont_inherit=True)
         tree = ast.parse(source)
@@ -257,15 +258,27 @@ def _delete_python_definitions(source, names):
         original, encoding = _decode_mutation_source(source)
         lines = list(io.StringIO(original, newline=""))
         removed = []
-        for name in names:
+        for name in definitions or ():
             matches = [node for node in tree.body
                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
                        and node.name == name]
             if len(matches) != 1:
                 raise ValueError("expected one top-level definition: " + name)
-            node = matches[0]
+            removed.append(matches[0])
+        for name in imports or ():
+            matches = [node for node in tree.body
+                       if isinstance(node, (ast.Import, ast.ImportFrom))
+                       and any((alias.asname or alias.name.split(".", 1)[0]) == name
+                               for alias in node.names)]
+            if (len(matches) != 1 or len(matches[0].names) != 1
+                    or (isinstance(matches[0], ast.ImportFrom)
+                        and matches[0].module == "__future__")):
+                raise ValueError("expected one top-level single-binding ordinary import: " + name)
+            removed.append(matches[0])
+        for node in removed:
             start = node.lineno
-            if node.decorator_list:
+            if getattr(node, "decorator_list", ()):
+                name = node.name
                 start = min(decorator.lineno for decorator in node.decorator_list)
                 while start and not lines[start - 1].startswith("@"):
                     start -= 1
@@ -274,7 +287,6 @@ def _delete_python_definitions(source, names):
             for index in range(start - 1, node.end_lineno):
                 line = lines[index]
                 lines[index] = line[len(line.rstrip("\r\n")):]
-            removed.append(node)
         candidate = "".join(lines).encode(encoding)
         expected = ast.Module(body=[node for node in tree.body if node not in removed],
                               type_ignores=tree.type_ignores)
@@ -329,13 +341,15 @@ def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_ord
 
 def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                      python_renames=None, delete_files=None, python_deletions=None,
-                     python_rename_scopes=None):
+                     python_rename_scopes=None, python_import_deletions=None):
     """Compare observations of a declared file set at two physical placements.
 
     files maps original portable POSIX-relative file names to relocated names.
-    Windows device names, invalid characters, trailing dot/space components,
+    Windows device names, invalid characters (including Unicode surrogates),
+    trailing dot/space components,
     and inconsistent case spellings of shared directories are rejected on
-    every host before either observation.
+    every host before either observation. Declared source paths cannot
+    traverse symbolic links or Windows directory junctions below the root.
     observe(workspace, placements) receives a fresh temporary directory and
     original-name -> absolute staged Path mapping; return comparable bytes.
     A raised Exception denotes a failed execution. A baseline failure is not
@@ -347,16 +361,25 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     Only the relocated snapshot is rewritten.
     For an isolated deletion trial, use an identity layout and explicit
     delete_files (original file names) and/or python_deletions (original
-    Python file -> unique top-level def/class names). The baseline includes
-    all declared files; the candidate excludes the removed files and
-    definitions. Deleted files are absent from placements. Deletion uses
+    Python file -> unique top-level def/class names) and/or
+    python_import_deletions (original Python file -> unique top-level
+    single-binding ordinary import names, identified by their local binding).
+    Grouped imports, future imports, star imports and ambiguous bindings are
+    not supported. The baseline includes all declared files; the candidate
+    excludes the selected files and statements. Deleted files are absent
+    from placements. Deletion uses
     xprobe-deletion/1 with candidate_sha256 and deletion_failed; a passing
     observation is evidence only for the declared observer, not proof that
     no other consumer depends on the removed code. Do not combine deletion
     with relocation or renaming; run separate trials to isolate causes.
     The mutation plan counts actual relative-path, byte and deletion changes
     in the prepared snapshot. Both placements and receipt metadata are fixed
-    before the baseline observer runs. A root-only relocation is not evidence of a
+    before the baseline observer runs. Snapshot digests bind sorted relative
+    paths, permission modes and file-byte SHA-256 values, not temporary roots,
+    observer output or post-execution state. Both file layouts are staged before
+    observation; filesystem setup errors propagate without observing either.
+    The baseline workspace is cleaned before candidate observation.
+    A root-only relocation is not evidence of a
     relative-path or name change. candidate_attempted distinguishes a plan
     from an attempted candidate observation after a successful baseline.
     This is not a sandbox. Only trusted source trees/callables are supported.
@@ -384,7 +407,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
             raise ValueError("expected POSIX-relative file name")
         for part in result:
             if (part.endswith((".", " "))
-                    or any(ord(char) < 32 or char in '<>:"\\|?*' for char in part)
+                    or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF
+                           or char in '<>:"\\|?*' for char in part)
                     or part.partition(".")[0].rstrip(" ").upper() in devices):
                 raise ValueError("nonportable file placement")
         return result
@@ -417,7 +441,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                        or not scope.isidentifier()
                        for name, scope in python_rename_scopes.items())):
             raise ValueError("python_rename_scopes must select declared rename files and functions")
-    deletion = delete_files is not None or python_deletions is not None
+    deletion = any(value is not None for value in
+                   (delete_files, python_deletions, python_import_deletions))
     deleted = ()
     if deletion:
         if python_renames is not None or any(name != target for name, target in files.items()):
@@ -428,12 +453,14 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                     or len(set(delete_files)) != len(delete_files)):
                 raise ValueError("delete_files must name unique declared files")
             deleted = tuple(delete_files)
-        if python_deletions is not None:
-            if not isinstance(python_deletions, dict) or not python_deletions:
-                raise ValueError("python_deletions must be a nonempty mapping")
-            if any(name not in files or name in deleted or not name.endswith(".py")
-                   for name in python_deletions):
-                raise ValueError("definition deletion requires a retained declared Python file")
+        for rules, label in ((python_deletions, "python_deletions"),
+                             (python_import_deletions, "python_import_deletions")):
+            if rules is not None:
+                if not isinstance(rules, dict) or not rules:
+                    raise ValueError(label + " must be a nonempty mapping")
+                if any(name not in files or name in deleted or not name.endswith(".py")
+                       or names is None for name, names in rules.items()):
+                    raise ValueError("statement deletion requires a retained declared Python file and names")
         if len(deleted) == len(files):
             raise ValueError("deletion must retain at least one declared file")
     root = Path(root).resolve(strict=True)
@@ -445,8 +472,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         source = root
         for part in parts(name):
             source = source / part
-            if source.is_symlink():
-                raise ValueError("symlink in declared source path")
+            if source.is_symlink() or source.is_junction():
+                raise ValueError("symlink or junction in declared source path")
         if not source.is_file():
             raise ValueError("declared source is not a regular file: " + name)
         with source.open("rb") as stream:
@@ -457,10 +484,11 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         snapshots[name] = (data, stat.S_IMODE(source.stat().st_mode))
 
     mutated = {name: value for name, value in snapshots.items() if name not in deleted}
-    if python_deletions is not None:
-        for name, names in python_deletions.items():
-            data, mode = mutated[name]
-            mutated[name] = (_delete_python_definitions(data, names), mode)
+    definitions = python_deletions or {}
+    imports = python_import_deletions or {}
+    for name in sorted(definitions.keys() | imports.keys()):
+        data, mode = mutated[name]
+        mutated[name] = (_delete_python_statements(data, definitions.get(name), imports.get(name)), mode)
     if python_renames is not None:
         if not isinstance(python_renames, dict) or not python_renames:
             raise ValueError("python_renames must be a nonempty mapping")
@@ -473,24 +501,28 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         if sum(len(data) for data, _ in mutated.values()) > max_bytes:
             raise ValueError("mutated files exceed max_bytes")
 
-    def run(layout, prefix, contents):
-        with tempfile.TemporaryDirectory(prefix=prefix) as directory:
-            workspace = Path(directory)
-            placements = {}
-            for name, destination in layout.items():
-                target = workspace.joinpath(*parts(destination))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                data, mode = contents[name]
-                target.write_bytes(data)
-                target.chmod(mode)
-                placements[name] = target
-            try:
-                value = observe(workspace, placements)
-            except Exception as exc:
-                return None, type(exc).__name__
-            if not isinstance(value, bytes):
-                raise TypeError("observe must return bytes")
-            return hashlib.sha256(value).hexdigest(), None
+    def stage(workspace, layout, contents):
+        placements = {}
+        for name, destination in layout.items():
+            target = workspace.joinpath(*parts(destination))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data, mode = contents[name]
+            # Refuse filesystem-specific aliases rather than overwrite a
+            # previously staged declaration (e.g. a Windows short name).
+            with target.open("xb") as stream:
+                stream.write(data)
+            target.chmod(mode)
+            placements[name] = target
+        return placements
+
+    def run(workspace, placements):
+        try:
+            value = observe(workspace, placements)
+        except Exception as exc:
+            return None, type(exc).__name__
+        if not isinstance(value, bytes):
+            raise TypeError("observe must return bytes")
+        return hashlib.sha256(value).hexdigest(), None
 
     mutation_plan = {
         "workspace_root_changed": True,
@@ -499,29 +531,57 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         "files_removed": len(deleted),
     }
     candidate_layout = {name: target for name, target in files.items() if name in mutated}
+    # Bind the prepared inputs separately from the observer's output. A stable
+    # output alone does not establish that separate trials used the same bytes.
+    source_hashes = {name: hashlib.sha256(data).hexdigest()
+                     for name, (data, _) in snapshots.items()}
+
+    def snapshot_digest(layout, contents):
+        rows = []
+        for name, target in sorted(layout.items(), key=lambda item: item[1]):
+            data, mode = contents[name]
+            digest = (source_hashes[name] if data is snapshots[name][0]
+                      else hashlib.sha256(data).hexdigest())
+            rows.append([target, mode, digest])
+        encoded = json.dumps(rows, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        return hashlib.sha256(encoded).hexdigest()
+
     result = {"schema": "xprobe-relocation/1", "status": "baseline_failed",
               "files": len(files), "baseline_sha256": None,
               "relocated_sha256": None, "error_type": None,
-              "mutation_plan": mutation_plan, "candidate_attempted": False}
+              "mutation_plan": mutation_plan, "candidate_attempted": False,
+              "baseline_snapshot_sha256": snapshot_digest({name: name for name in files}, snapshots),
+              "candidate_snapshot_sha256": snapshot_digest(candidate_layout, mutated)}
     if deletion:
         result["schema"] = "xprobe-deletion/1"
         del result["relocated_sha256"]
         result.update(candidate_sha256=None, deleted_files=sorted(deleted),
                       deleted_definitions={name: sorted(names)
-                                           for name, names in sorted((python_deletions or {}).items())})
+                                           for name, names in sorted(definitions.items())})
+        if python_import_deletions is not None:
+            result["deleted_imports"] = {name: sorted(names) for name, names in sorted(imports.items())}
     if python_renames is not None:
         result["renamed_files"] = len(python_renames)
         result["rename_rules"] = sum(len(names) for names in python_renames.values())
     if python_rename_scopes is not None:
         result["rename_scopes"] = dict(sorted(python_rename_scopes.items()))
-    # Do not reread caller-owned mutable configuration after observing either layout.
-    baseline, error = run({name: name for name in files}, "xprobe-baseline-", snapshots)
-    result.update(baseline_sha256=baseline, error_type=error)
-    if error is not None:
-        return result
-    result["candidate_attempted"] = True
-    candidate, error = run(candidate_layout, "xprobe-deleted-" if deletion
-                           else "xprobe-relocated 日本語 ", mutated)
+    # Stage both placements before observation so filesystem-specific setup
+    # errors cannot leave a successful baseline as apparent mutation evidence.
+    # A staging error propagates; it is not an observer execution failure.
+    prefix = "xprobe-deleted-" if deletion else "xprobe-relocated 日本語 "
+    with tempfile.TemporaryDirectory(prefix=prefix) as directory:
+        candidate_root = Path(directory)
+        candidate_paths = stage(candidate_root, candidate_layout, mutated)
+        with tempfile.TemporaryDirectory(prefix="xprobe-baseline-") as directory:
+            baseline_root = Path(directory)
+            baseline_paths = stage(baseline_root, {name: name for name in files}, snapshots)
+            baseline, error = run(baseline_root, baseline_paths)
+            result.update(baseline_sha256=baseline, error_type=error)
+            if error is not None:
+                return result
+        # The baseline workspace has been cleaned before candidate observation.
+        result["candidate_attempted"] = True
+        candidate, error = run(candidate_root, candidate_paths)
     result["candidate_sha256" if deletion else "relocated_sha256"] = candidate
     result["error_type"] = error
     result["status"] = (("deletion_failed" if deletion else "relocated_failed") if error is not None else
@@ -1038,6 +1098,91 @@ def normalize_text(text, normalize=NORMALIZE_STEPS):
     """Apply normalize steps line by line (newlines kept), as search sees the text."""
     steps = _steps(normalize)
     return '\n'.join(_normalized_line(line, steps)[0] for line in text.split('\n'))
+
+
+_NORMALIZERS = ("nfc", "slash", "git", "camel_snake", "casefold")
+
+
+def _camel_to_snake(text):
+    chars = []
+    for index, char in enumerate(text):
+        if char == "_":
+            chars.append("_")
+            continue
+        if char.isupper() and chars and chars[-1] != "_":
+            previous = text[index - 1]
+            nxt = text[index + 1] if index + 1 < len(text) else ""
+            if previous.islower() or previous.isdigit() or (previous.isupper() and nxt.islower()):
+                chars.append("_")
+        chars.append(char)
+    return "".join(chars)
+
+
+def _apply_normalizers(text, enabled):
+    if "nfc" in enabled:
+        text = unicodedata.normalize("NFC", text)
+    if "slash" in enabled:
+        text = text.strip("/")
+    if "git" in enabled:
+        if text.casefold().endswith(".git"):
+            text = text[:-4]
+    if "camel_snake" in enabled:
+        text = _camel_to_snake(text)
+    if "casefold" in enabled:
+        text = text.casefold()
+    return text
+
+
+def _canonical(text):
+    return _apply_normalizers(text, set(_NORMALIZERS))
+
+
+def _minimal_normalizations(names):
+    wanted = _canonical(names[0])
+    found = []
+    width = len(_NORMALIZERS)
+    for mask in range(1 << width):
+        enabled = {name for bit, name in enumerate(_NORMALIZERS) if mask & (1 << bit)}
+        matched = True
+        for value in names:
+            if _apply_normalizers(value, enabled) != wanted:
+                matched = False
+                break
+        if matched:
+            found.append([name for name in _NORMALIZERS if name in enabled])
+    best = min(found, key=lambda item: (len(item), item))
+    return list(best)
+
+
+def identifier_collision_groups(names):
+    """Report distinct identifiers sharing an explicit NFC/name-normalization key.
+
+    NFC (not NFKC), outer slash removal, .git suffix removal, camel/snake and
+    casefold are applied in that order. Return the smallest subset of these
+    operations that maps every group member to the reported key. Identical
+    input rows alone are not collisions; original names are retained and no
+    survivor, equivalence, or rename is asserted. Input must be a list/tuple
+    of nonempty strings; different caller namespaces must be supplied separately.
+    """
+    if isinstance(names, str) or not isinstance(names, (list, tuple)):
+        raise ValueError("names must be a list")
+    buckets = {}
+    for name in names:
+        if not isinstance(name, str) or not name:
+            raise ValueError("names must be non-empty strings")
+        buckets.setdefault(_canonical(name), []).append(name)
+    groups = []
+    for key in sorted(buckets):
+        distinct = sorted(set(buckets[key]))
+        if len(distinct) < 2:
+            continue
+        groups.append({
+            "folded": False,
+            "ids": distinct,
+            "key": key,
+            "normalizations": _minimal_normalizations(distinct),
+        })
+    return groups
 
 
 def _pattern(pattern, regex, ignore_case, preset=None, steps=(), *, multiline=False):
@@ -2925,19 +3070,19 @@ def pytest_receipt(cases, *, expected_context=None):
             'observations': len(rows) - 2, 'phase_outcomes': counts, 'phase_counts': phases}
 
 
-def cases_from_junit(text, *, max_cases=1000, max_bytes=1_000_000,
+def cases_from_junit(root, *, max_cases=1000,
                      repository=None, commit_sha=None, report_id="junit"):
     """Import pytest-compatible JUnit failure identities, omitting logs and values.
 
     JUnit normally does not contain reconstructable target inputs. The result
     records failed test identities; attach an explicit input via merge_cases
     rather than inventing one. Parameter labels, messages, traceback and system
-    output are omitted. DTD/entity declarations are rejected before XML parsing.
+    output are omitted. Supply a bounded ElementTree root from Ironmate's
+    parse_xml_element, or a locally constructed tree. No XML parsing here.
     """
-    if not isinstance(text, str):
-        raise TypeError('JUnit text must be a string')
+    if not isinstance(root, ET.Element):
+        raise TypeError('JUnit requires an ElementTree root')
     _limit(max_cases, 'max_cases')
-    _limit(max_bytes, 'max_bytes')
     if repository is not None and (not isinstance(repository, str) or
             not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)):
         raise ValueError("repository must be owner/name")
@@ -2953,14 +3098,6 @@ def cases_from_junit(text, *, max_cases=1000, max_bytes=1_000_000,
                "report_id": report_id}
     prefix = (repository + "@" + (context["commit_sha"] or "unmeasured") + "/"
               if repository is not None else "") + report_id
-    if len(text.encode('utf-8')) > max_bytes:
-        raise ValueError('JUnit exceeds byte limit')
-    if re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b', text, re.I):
-        raise ValueError('DTD and entity declarations are unsupported')
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as error:
-        raise ValueError("invalid JUnit XML") from error
     if root.tag not in ('testsuite', 'testsuites'):
         raise ValueError('expected testsuite or testsuites')
     rows = []
@@ -3212,7 +3349,7 @@ def _workflow_escape(text, *, prop=False):
     return text.replace(":", "%3A").replace(",", "%2C") if prop else text
 
 
-def junit_annotations(text, *, max_annotations=50, max_message=300, level="error"):
+def junit_annotations(root, *, max_annotations=50, max_message=300, level="error"):
     """GitHub workflow-command lines (``::error file=…,line=…,title=…::message``) per failed testcase.
 
     CI logs and artifacts are often unreadable for an agent, while check-run
@@ -3221,20 +3358,16 @@ def junit_annotations(text, *, max_annotations=50, max_message=300, level="error
     first line of the failure message (it is already in the job log). File and
     line come from the ``file``/``line`` attributes when present (pytest
     ``junit_family=xunit1``), otherwise from ``classname`` (``tests.test_x`` ->
-    ``tests/test_x.py``). DTD/entity declarations are rejected.
+    ``tests/test_x.py``). Supply a bounded ElementTree root.
     """
-    if not isinstance(text, str):
-        raise TypeError("JUnit text must be a string")
+    if not isinstance(root, ET.Element):
+        raise TypeError("JUnit requires an ElementTree root")
     _limit(max_annotations, "max_annotations")
     _limit(max_message, "max_message")
     if level not in ("error", "warning", "notice"):
         raise ValueError("level must be error, warning or notice")
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.I):
-        raise ValueError("DTD and entity declarations are unsupported")
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as error:
-        raise ValueError("invalid JUnit XML") from error
+    if root.tag not in ("testsuite", "testsuites"):
+        raise ValueError("expected testsuite or testsuites")
     lines, failed = [], 0
     for case in root.iter("testcase"):
         bad = next((child for child in case if child.tag in ("failure", "error")), None)
@@ -3918,7 +4051,24 @@ def hidden_text_scan(roots=(".",), *, kinds=None, min_severity="medium", max_fil
             "skipped": skipped, "truncated": truncated, "counts": counts, "findings": findings}
 
 
-def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id, output=None):
+def _read_junit_root(path, *, max_bytes, xml_source=None):
+    """Read through one trusted Ironmate source; no XML parser fallback."""
+    from runpy import run_path
+
+    _limit(max_bytes, "max_bytes")
+    source = Path(xml_source) if xml_source is not None else Path(__file__).resolve().parent / "vendor/xml_structure.py"
+    if not source.is_file():
+        raise RuntimeError("Ironmate XML provider unavailable; supply its pinned source with --xml-source")
+    provider = run_path(str(source.resolve()))
+    parse, ceiling = provider.get("parse_xml_element"), provider.get("MAX_XML_BYTES")
+    if not callable(parse) or type(ceiling) is not int or ceiling <= 0:
+        raise RuntimeError("invalid Ironmate XML provider")
+    with Path(path).open("rb") as stream:
+        data = stream.read(min(max_bytes, ceiling) + 1)
+    return parse(data, max_bytes=max_bytes)
+
+
+def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id, output=None, xml_source=None):
     """Import a local JUnit file and preserve the JSON/exit contract in both CLIs."""
     import os
     import sys
@@ -3932,14 +4082,11 @@ def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id,
         return status
 
     try:
-        _limit(max_bytes, "max_bytes")
-        with Path(path).open("rb") as stream:
-            data = stream.read(max_bytes + 1)
-        if len(data) > max_bytes:
-            raise ValueError("JUnit exceeds byte limit")
-        report = cases_from_junit(data.decode("utf-8"), max_bytes=max_bytes,
-                                  max_cases=max_cases, repository=repository,
+        root = _read_junit_root(path, max_bytes=max_bytes, xml_source=xml_source)
+        report = cases_from_junit(root, max_cases=max_cases, repository=repository,
                                   commit_sha=commit_sha, report_id=report_id)
+    except RuntimeError as error:
+        return failure("provider_unavailable", type(error).__name__, 2, "Ironmate XML provider required")
     except OSError as error:
         return failure("io_error", type(error).__name__, 2)
     except (ValueError, LookupError) as error:
@@ -3971,309 +4118,6 @@ def _junit_cli(path, *, max_bytes, max_cases, repository, commit_sha, report_id,
     return 0
 
 
-
-
-def xml_inventory(raw, *, max_bytes=1024 * 1024, max_depth=64, max_nodes=20000):
-    """Inspect UTF-8 XML 1.0 in one bounded pass, without a DOM or value report.
-
-    Counts use expanded QNames; namespace declarations are separate. Nonempty
-    contiguous text and CDATA runs are counted across parser callbacks.
-    DTDs and custom entities are rejected before their contents are processed.
-    """
-    from collections import Counter
-    from xml.parsers import expat
-
-    for name, limit in (("max_bytes", max_bytes), ("max_depth", max_depth),
-                        ("max_nodes", max_nodes)):
-        _limit(limit, name)
-    if type(raw) is not bytes or len(raw) > max_bytes:
-        raise ValueError("XML requires bytes within the size limit")
-    raw.decode("utf-8")
-    if b"\x00" in raw:
-        raise ValueError("XML requires UTF-8 without NUL bytes")
-    separator = "\x1f"
-    parser = expat.ParserCreate(namespace_separator=separator)
-    elements, attributes, kinds = Counter(), Counter(), Counter()
-    namespaces = set()
-    stack = []
-    root = None
-    nodes = mixed = 0
-    active = None
-    cdata = False
-
-    def qualified(name):
-        if separator not in name:
-            return name
-        uri, local = name.split(separator, 1)
-        return "{" + uri + "}" + local
-
-    def declaration(version, encoding, standalone):
-        if version != "1.0" or (encoding and encoding.lower() not in ("utf-8", "utf8")):
-            raise ValueError("only XML 1.0 / UTF-8 is supported")
-
-    def reject(*args):
-        raise ValueError("DTD and entity declarations are unsupported")
-
-    def count(kind):
-        nonlocal nodes
-        nodes += 1
-        if nodes > max_nodes:
-            raise ValueError("XML node limit exceeded")
-        kinds[kind] += 1
-
-    def boundary():
-        nonlocal active
-        active = None
-
-    def namespace(prefix, uri):
-        namespaces.add(("xmlns:" + prefix if prefix else "xmlns", uri or ""))
-
-    def start(name, attrs):
-        nonlocal root
-        boundary()
-        if len(stack) >= max_depth:
-            raise ValueError("XML nesting limit exceeded")
-        count("element")
-        qname = qualified(name)
-        if root is None:
-            root = qname
-        if stack:
-            stack[-1][0] = True
-        stack.append([False, False])
-        elements[qname] += 1
-        attributes.update(qualified(key) for key in attrs)
-
-    def end(name):
-        nonlocal mixed
-        boundary()
-        has_child, has_text = stack.pop()
-        mixed += has_child and has_text
-
-    def text(data):
-        nonlocal active
-        if not stack or not data:
-            return
-        kind = "cdata" if cdata else "text"
-        if active != kind:
-            count(kind)
-            active = kind
-        if data.strip():
-            stack[-1][1] = True
-
-    def begin_cdata():
-        nonlocal cdata
-        boundary()
-        cdata = True
-
-    def end_cdata():
-        nonlocal cdata
-        boundary()
-        cdata = False
-
-    def other(kind):
-        def event(*args):
-            boundary()
-            count(kind)
-        return event
-
-    parser.XmlDeclHandler = declaration
-    parser.StartDoctypeDeclHandler = reject
-    parser.EntityDeclHandler = reject
-    parser.ExternalEntityRefHandler = reject
-    parser.StartNamespaceDeclHandler = namespace
-    parser.StartElementHandler = start
-    parser.EndElementHandler = end
-    parser.CharacterDataHandler = text
-    parser.StartCdataSectionHandler = begin_cdata
-    parser.EndCdataSectionHandler = end_cdata
-    parser.CommentHandler = other("comment")
-    parser.ProcessingInstructionHandler = other("pi")
-    try:
-        parser.Parse(raw, True)
-    except expat.ExpatError as exc:
-        raise ValueError("invalid XML") from exc
-    return {"root": root, "bytes": len(raw),
-            "elements": dict(sorted(elements.items())),
-            "attributes": dict(sorted(attributes.items())),
-            "namespaces": [{"name": name, "uri": uri} for name, uri in sorted(namespaces)],
-            "text_nodes": kinds["text"], "cdata_nodes": kinds["cdata"],
-            "comments": kinds["comment"], "processing_instructions": kinds["pi"],
-            "mixed_content_elements": mixed}
-
-
-def _relationship_source_dir(part):
-    """Return the owning part directory for an OPC relationship member."""
-    import posixpath
-
-    if (type(part) is not str or not part or "\\" in part
-            or any(p in ("", ".", "..") for p in part.split("/"))):
-        raise ValueError("invalid_rels_path")
-    if part == "_rels/.rels":
-        return ""
-    # Root-level source parts use _rels/name.xml.rels; nested parts
-    # use directory/_rels/name.xml.rels.
-    parent, _, rel_file = part.rpartition("/")
-    if not (parent == "_rels" or parent.endswith("/_rels")):
-        raise ValueError("invalid_rels_path")
-    if not rel_file.endswith(".rels") or rel_file == ".rels":
-        raise ValueError("invalid_rels_path")
-    return posixpath.dirname(parent)
-
-
-def openxml_relationship_target(part, target):
-    """Resolve an internal OPC relationship URI to a ZIP member, without I/O.
-
-    The part is the relationship member, not the owning document. Relative
-    and package-absolute paths are supported; escaping the package, external
-    URLs, invalid percent encoding, backslashes and query strings are rejected.
-    A fragment is not part of the target member name.
-    """
-    import posixpath
-    from urllib.parse import unquote, urlsplit
-
-    directory = _relationship_source_dir(part)
-    if (type(target) is not str or not target or len(target) > 16384
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in target)
-            or "\\" in target or re.search(r"%(?![0-9a-fA-F]{2})", target)):
-        raise ValueError("invalid_target")
-    try:
-        url = urlsplit(target)
-        path = unquote(url.path, errors="strict")
-    except (ValueError, UnicodeError) as exc:
-        raise ValueError("invalid_target") from exc
-    if (url.scheme or url.netloc or url.query or not path or "\\" in path
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)):
-        raise ValueError("invalid_target")
-    # Keep package-absolute paths relative until after normalization so
-    # '/../../x' cannot be silently clamped to '/x'.
-    resolved = posixpath.normpath(
-        path[1:] if path.startswith("/") else posixpath.join(directory, path))
-    if (resolved in (".", "..") or resolved.startswith(("../", "/"))
-            or path.endswith("/")):
-        raise ValueError("invalid_target")
-    return resolved
-
-
-def _relationship_rows(root, part):
-    """Shared relationship decoder; issues have the existing probe vocabulary."""
-    ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
-    rows, issues = [], []
-    if root.tag != ns + "Relationships":
-        return rows, [{"kind": "invalid_relationships_root", "part": part}]
-    try:
-        _relationship_source_dir(part)
-    except ValueError:
-        return rows, [{"kind": "invalid_rels_path", "part": part}]
-    seen = set()
-    for rel in root:
-        if rel.tag != ns + "Relationship":
-            issues.append({"kind": "invalid_relationship", "part": part})
-            continue
-        identity = rel.get("Id")
-        if not identity or identity in seen:
-            issues.append({"kind": "duplicate_or_empty_id", "part": part})
-        seen.add(identity)
-        mode, target = rel.get("TargetMode", "Internal"), rel.get("Target", "")
-        row = {"id": identity, "type": rel.get("Type"), "mode": mode, "member": None}
-        rows.append(row)
-        if mode == "External":
-            continue
-        try:
-            if mode != "Internal":
-                raise ValueError("invalid_target")
-            row["member"] = openxml_relationship_target(part, target)
-        except ValueError:
-            issues.append({"kind": "invalid_target", "part": part})
-    return rows, issues
-
-
-def openxml_relationships(raw, part, *, max_bytes=1024 * 1024):
-    """Return ordered relationship identities/types/resolved members and findings.
-
-    Use this read-only decoder in editing consumers; no target is fetched or
-    extracted. External target text is omitted. Consumers choose allowed types,
-    require findings to be empty, and check selected members against their ZIP.
-    """
-    _limit(max_bytes, "max_bytes")
-    xml_inventory(raw, max_bytes=max_bytes)
-    root = ET.fromstring(raw)
-    rows, issues = _relationship_rows(root, part)
-    return {"relationships": rows, "issues": issues}
-
-
-def inspect_openxml(source, *, max_members=2000, max_xml_bytes=2_000_000,
-                    max_total_bytes=64_000_000):
-    """Read-only, bounded OOXML ZIP structure probe; not an Office conformance check.
-
-    Return XML root names/element counts and missing internal relationship targets.
-    No text/cell contents are returned. Accept a path or bytes, without extracting.
-    """
-    import io
-    from zipfile import ZipFile, BadZipFile
-
-    for name, limit in (("max_members", max_members), ("max_xml_bytes", max_xml_bytes),
-                        ("max_total_bytes", max_total_bytes)):
-        _limit(limit, name)
-    package = io.BytesIO(bytes(source)) if isinstance(source, (bytes, bytearray, memoryview)) else source
-    issues, parts, relationships = [], [], 0
-    try:
-        with ZipFile(package) as archive:
-            entries = archive.infolist()
-            if len(entries) > max_members or sum(e.file_size for e in entries) > max_total_bytes:
-                raise ValueError("package size or member count exceeds limit")
-            names = set()
-            for entry in entries:
-                path = entry.filename
-                if (not path or path.startswith("/") or "\\" in path
-                        or any(p in ("", ".", "..") for p in path.rstrip("/").split("/"))):
-                    raise ValueError("unsafe package member name")
-                if entry.flag_bits & 1:
-                    raise ValueError("encrypted package member unsupported")
-                if entry.is_dir():
-                    continue
-                if path in names:
-                    raise ValueError("duplicate package member")
-                names.add(path)
-            if "[Content_Types].xml" not in names:
-                raise ValueError("not an OpenXML package (missing content types)")
-            kind = ("pptx" if "ppt/presentation.xml" in names else
-                    "xlsx" if "xl/workbook.xml" in names else
-                    "docx" if "word/document.xml" in names else "other-openxml")
-            for entry in entries:
-                name = entry.filename
-                if entry.is_dir() or not (name.endswith(".xml") or name.endswith(".rels")):
-                    continue
-                if entry.file_size > max_xml_bytes:
-                    raise ValueError("XML part size exceeds limit")
-                with archive.open(entry) as stream:
-                    payload = stream.read(max_xml_bytes + 1)
-                if len(payload) > max_xml_bytes or len(payload) != entry.file_size:
-                    raise ValueError("XML part exceeds declared size or limit")
-                if b"<!DOCTYPE" in payload.upper() or b"<!ENTITY" in payload.upper():
-                    raise ValueError("XML DTD and entities unsupported")
-                try:
-                    root = ET.fromstring(payload)
-                except ET.ParseError:
-                    issues.append({"kind": "invalid_xml", "part": name})
-                    continue
-                parts.append({"path": name, "root": root.tag,
-                              "elements": sum(1 for _ in root.iter())})
-                if name == "[Content_Types].xml" and root.tag != (
-                        "{http://schemas.openxmlformats.org/package/2006/content-types}Types"):
-                    issues.append({"kind": "invalid_content_types_root", "part": name})
-                if not name.endswith(".rels"):
-                    continue
-                rows, findings = _relationship_rows(root, name)
-                relationships += len(rows)
-                issues.extend(findings)
-                for row in rows:
-                    resolved = row["member"]
-                    if resolved is not None and resolved not in names:
-                        issues.append({"kind": "missing_target", "part": name, "target": resolved})
-            return {"kind": kind, "members": len(names), "xml_parts": parts,
-                    "relationships": relationships, "issues": issues}
-    except BadZipFile as error:
-        raise ValueError("invalid ZIP package") from error
 
 
 def _print_cli_report(report, format):
@@ -4335,8 +4179,6 @@ def main(argv=None):
     parser.add_argument("--format", choices=("json", "jsonl", "text"), default="json",
                         help="Output format for search, configuration, environment or factor reports")
     modes.add_argument("--corpus", action="store_true", help="Show existing explained regression inputs")
-    modes.add_argument("--openxml", metavar="FILE", help="Inspect a PPTX/XLSX/DOCX ZIP without extracting; 0 valid, 1 findings, 2 invalid")
-    modes.add_argument("--xml-inventory", metavar="FILE", help="Count XML structure without text or attribute values; - reads stdin")
     modes.add_argument("--junit", metavar="FILE",
                        help="Read JUnit failure identities as JSON; 0 complete, 2 invalid, 3 partial")
     parser.add_argument("--repository", help="Explicit owner/name for --junit provenance")
@@ -4345,6 +4187,7 @@ def main(argv=None):
     parser.add_argument("--output", metavar="FILE",
                         help="Atomically write complete --junit JSON to FILE on exit 0 only (never on error/truncation)")
     modes.add_argument("--annotate-junit", metavar="FILE", help="Print ::error workflow commands for failed JUnit testcases")
+    parser.add_argument("--xml-source", metavar="FILE", help="Trusted pinned Ironmate xml_structure.py for JUnit modes (default: vendor/xml_structure.py beside xprobe)")
     modes.add_argument("--emoji", action="store_true", help="Emoji used under --root: counts, spellings, files")
     modes.add_argument("--emoji-find", metavar="WORDS", help="Emoji whose Unicode name has these words (e.g. 'house', 'flag jp')")
     modes.add_argument("--emoji-explain", metavar="TEXT", help="Split TEXT into emoji sequences with names and code points")
@@ -4376,33 +4219,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.text_report and args.read_text_file is None:
         parser.error("--text-report requires --read-text")
-    if args.xml_inventory is not None:
-        try:
-            _limit(args.max_bytes, "max_bytes")
-            if args.xml_inventory == "-":
-                raw = sys.stdin.buffer.read(args.max_bytes + 1)
-            else:
-                with open(args.xml_inventory, "rb") as stream:
-                    raw = stream.read(args.max_bytes + 1)
-            report = xml_inventory(raw, max_bytes=args.max_bytes)
-        except (OSError, ValueError) as error:
-            print(type(error).__name__, file=sys.stderr)
-            return 2
-        _print_cli_report(report, args.format)
-        return 0
-    if args.openxml is not None:
-        try:
-            report = inspect_openxml(args.openxml, max_xml_bytes=args.max_bytes)
-        except (OSError, ValueError, RuntimeError) as error:
-            print(type(error).__name__, file=sys.stderr)
-            return 2
-        _print_cli_report(report, args.format)
-        return 1 if report["issues"] else 0
+    if args.xml_source is not None and args.junit is None and args.annotate_junit is None:
+        parser.error("--xml-source requires a JUnit mode")
     if args.junit is not None:
         return _junit_cli(args.junit, max_bytes=args.max_bytes, max_cases=args.max_matches,
                           repository=args.repository, commit_sha=args.commit_sha,
                           report_id=args.report_id if args.report_id is not None else "junit",
-                          output=args.output)
+                          output=args.output, xml_source=args.xml_source)
     if any(v is not None for v in (args.repository, args.commit_sha, args.report_id, args.output)):
         parser.error("--repository, --commit-sha, --report-id and --output require --junit")
     if args.python_code_call and not args.retired_import:
@@ -4516,7 +4339,8 @@ def main(argv=None):
                 print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
             return 2 if report["truncated"] else (0 if rows else 1)
         if args.annotate_junit is not None:
-            for line in junit_annotations(Path(args.annotate_junit).read_text(encoding="utf-8")):
+            root = _read_junit_root(args.annotate_junit, max_bytes=args.max_bytes, xml_source=args.xml_source)
+            for line in junit_annotations(root):
                 print(line)
             return 0
         if args.emoji_find is not None or args.emoji_explain is not None:

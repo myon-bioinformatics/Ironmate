@@ -28,7 +28,12 @@ only test/class and failure/error; pass/skip and sentinels are absent.
 The local tests use the same verified `vendor/xprobe.py` as the Open XML tests.
 The recorded commit and digest in `vendor.lock.json` identify the actual bytes;
 the parent collector continues to use its separately declared shared provider.
-The duplicate CI checkout is retired.
+The duplicate CI checkout is retired. Ironmate's bounded `parse_xml_element`
+parses each report once with the former 1 MB limit; xprobe's fixed ElementTree
+API only classifies the parsed result. Existing Python 3.12 XML regression lane
+also runs controlled child evidence, invalid XML and staged-provider relocation
+cases (directory, filename, scoped local name); the latter load only two declared
+files through xprobe's relocation probe. No public API or frozen evidence is renamed.
 
 The canonical reusable collector is
 `myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main` (🔁 own sources follow main, 2026-11-28).

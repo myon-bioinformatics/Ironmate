@@ -2014,6 +2014,30 @@ def _url_evidence(url: str) -> dict:
         return {"url": "[invalid-url]", "query_omitted": None}
 
 
+def index_network_evidence(section: dict) -> dict[tuple[str, bool | None], list[dict]]:
+    """Group already-published network rows once by (evidence URL, query_omitted).
+
+    Preserve event order, duplicates and response/requestfailed rows. True and
+    None are not exact-URL matches. Absence from this index is not proof of
+    absence of network activity; the caller retains the section's coverage.
+    No URL normalization, new redaction, network access or status inference.
+    """
+    if (not isinstance(section, dict)
+            or section.get("source") not in ("playwright:page.response", "playwright:request")
+            or section.get("coverage") not in ("attach_limited", "truncated")
+            or not isinstance(section.get("items"), list)):
+        raise ValueError("expected a recorded Playwright network section")
+    index: dict[tuple[str, bool | None], list[dict]] = {}
+    for row in section["items"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("url"), str)
+                or "query_omitted" not in row
+                or (row["query_omitted"] is not None and type(row["query_omitted"]) is not bool)):
+            raise ValueError("network row lacks valid URL evidence")
+        key = (row["url"], row["query_omitted"])
+        index.setdefault(key, []).append(row)
+    return index
+
+
 def strip_userinfo(url: str) -> str:
     """Evidence URL only: omit credentials, query and fragment; never use for navigation."""
     return _url_evidence(url)["url"]

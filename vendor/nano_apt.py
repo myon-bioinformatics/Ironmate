@@ -60,8 +60,9 @@ def _add(result, name, version):
     result[name] = version or old
 
 
-def read_list(path):
-    """Parse one regular, non-symlink list file into {name: version-or-None}."""
+def read_list(path, *, digests=None):
+    """Parse a bounded list and optionally record the SHA-256 of those same bytes."""
+    key = os.fspath(path)
     path = Path(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError(str(path) + ": expected a regular, non-symlink file")
@@ -82,13 +83,15 @@ def read_list(path):
         if not match:
             raise ValueError("%s:%d: expected 'name' or 'name=version'" % (path, number))
         _add(result, *match.groups())
+    if digests is not None:
+        digests[key] = hashlib.sha256(data).hexdigest()
     return result
 
 
-def merge(paths):
+def merge(paths, *, digests=None):
     merged = {}
-    for path in paths:
-        for name, version in read_list(path).items():
+    for path in dict.fromkeys(paths):
+        for name, version in read_list(path, digests=digests).items():
             _add(merged, name, version)
     return merged
 
@@ -342,7 +345,8 @@ def main(argv=None):
         parser.error("--no-remove requires --install")
     started = time.monotonic()
     try:
-        packages = merge(args.list)
+        digests = {}
+        packages = merge(args.list, digests=digests)
         if args.strict and not packages:
             raise ValueError("no packages listed (--strict)")
         outputs = [args.receipt, args.log]
@@ -351,7 +355,6 @@ def main(argv=None):
         for out in outputs:
             if out and os.path.lexists(out):
                 raise ValueError(out + ": already exists; a new file is required")
-        digests = {path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in args.list}
         if args.background:
             pid = start_background(args)
             print(json.dumps({"schema": SCHEMA, "status": "started", "pid": pid, "state": args.state,

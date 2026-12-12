@@ -322,9 +322,11 @@ def main(argv=None):
         elif args.action == "mermaid":
             result = kg.graph_mermaid(graph, focus=args.focus)
         elif args.action == "cycles":
-            result = kg.relation_cycles(graph["edges"])
+            from ontolib.graph_algorithms import relation_cycles
+            result = relation_cycles(graph["edges"])
         else:
-            result = kg.topological_order(graph["edges"])
+            from ontolib.graph_algorithms import topological_order
+            result = topological_order(graph["edges"])
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, json.JSONDecodeError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
     print(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=2))

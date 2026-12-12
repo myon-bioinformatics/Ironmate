@@ -3,7 +3,7 @@
 """ASCII art generation, conversion, layout and text-based diagrams in one standard-library file."""
 
 import argparse, csv, html, json, math, re, sys, unicodedata
-from collections import deque
+from graphlib import CycleError, TopologicalSorter
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
 from urllib.parse import urlsplit
@@ -45,7 +45,6 @@ __all__ = [
     "from_dot",
     "to_markdown_outline",
     "from_markdown_outline",
-    "inventory",
     "validate_flow",
     "flow_html",
     "flow_mermaid",
@@ -98,7 +97,6 @@ SUPPORTED = {
         "lossless Diagram <-> dict / JSON serialization",
         "edge-list and adjacency adapters",
         "Mermaid / DOT / Markdown-outline subset conversion",
-        "Diagram inventory and topology statistics",
         "JSON tree preview of literal types, commas and indexed arrays with optional caller-owned validation",
         "PySaiyanWeBoo HTML contract v1 document emission for Diagram or text art",
     ],
@@ -193,58 +191,39 @@ def _normalize_edge(value: tuple[str, str] | Edge) -> Edge:
     return edge
 
 
-def _validate_dag(value: Diagram) -> None:
+def _diagram_sorter(value: Diagram) -> TopologicalSorter:
+    """Validate diagram endpoints and prepare the stdlib DAG sorter."""
     node_ids = [node.id for node in value.nodes]
     if len(node_ids) != len(set(node_ids)):
         raise ValueError("node ids must be unique")
-    known = set(node_ids)
+    predecessors = {node_id: [] for node_id in node_ids}
     for edge in value.edges:
-        if edge.source not in known or edge.target not in known:
+        if edge.source not in predecessors or edge.target not in predecessors:
             raise ValueError("every edge endpoint must reference a known node")
         if edge.source == edge.target:
             raise ValueError("self edges are not supported")
+        predecessors[edge.target].append(edge.source)
+    sorter = TopologicalSorter(predecessors)
+    try:
+        sorter.prepare()
+    except CycleError as exc:
+        raise ValueError("diagram must be acyclic") from exc
+    return sorter
 
-    indegree = {node_id: 0 for node_id in node_ids}
-    outgoing = {node_id: [] for node_id in node_ids}
-    for edge in value.edges:
-        indegree[edge.target] += 1
-        outgoing[edge.source].append(edge.target)
 
-    ready = deque(node_id for node_id in node_ids if indegree[node_id] == 0)
-    visited = 0
-    while ready:
-        current = ready.popleft()
-        visited += 1
-        for target in outgoing[current]:
-            indegree[target] -= 1
-            if indegree[target] == 0:
-                ready.append(target)
-    if visited != len(node_ids):
-        raise ValueError("diagram must be acyclic")
+def _validate_dag(value: Diagram) -> None:
+    _diagram_sorter(value)
 
 
 def _topological_layers(value: Diagram) -> list[list[str]]:
-    _validate_dag(value)
-    node_ids = [node.id for node in value.nodes]
-    indegree = {node_id: 0 for node_id in node_ids}
-    outgoing = {node_id: [] for node_id in node_ids}
-    for edge in value.edges:
-        indegree[edge.target] += 1
-        outgoing[edge.source].append(edge.target)
-
-    rank = {node_id: index for index, node_id in enumerate(node_ids)}
-    layer = [node_id for node_id in node_ids if indegree[node_id] == 0]
-    layers: list[list[str]] = []
-    while layer:
+    """Only the ordered frontiers needed by the renderer."""
+    sorter = _diagram_sorter(value)
+    rank = {node.id: index for index, node in enumerate(value.nodes)}
+    layers = []
+    while sorter.is_active():
+        layer = sorted(sorter.get_ready(), key=rank.__getitem__)
         layers.append(layer)
-        following = []
-        for source in layer:
-            for target in outgoing[source]:
-                indegree[target] -= 1
-                if indegree[target] == 0:
-                    following.append(target)
-        # Edge traversal order can differ from input node order.
-        layer = sorted(following, key=rank.__getitem__)
+        sorter.done(*layer)
     return layers
 
 
@@ -580,27 +559,6 @@ def from_markdown_outline(text: str) -> Diagram:
             edges.append(Edge(stack[-1][1], node_id))
         stack.append((level, node_id))
     return diagram(nodes, edges)
-
-
-def inventory(value: Diagram) -> dict[str, Any]:
-    """Return deterministic structural statistics without mutating the Diagram."""
-
-    _validate_dag(value)
-    indegree = {node.id: 0 for node in value.nodes}
-    outdegree = {node.id: 0 for node in value.nodes}
-    for edge in value.edges:
-        indegree[edge.target] += 1
-        outdegree[edge.source] += 1
-    layers = _topological_layers(value)
-    return {
-        "nodes": len(value.nodes),
-        "edges": len(value.edges),
-        "roots": [node.id for node in value.nodes if indegree[node.id] == 0],
-        "leaves": [node.id for node in value.nodes if outdegree[node.id] == 0],
-        "layers": layers,
-        "max_depth": max((index + 1 for index, layer in enumerate(layers) if layer), default=0),
-        "is_dag": True,
-    }
 
 
 def _charset(name: str) -> dict[str, str]:
@@ -1890,7 +1848,7 @@ def patch_flow_workspace(workspace, operations):
 # contract; every concrete figure continues to use its canonical validator
 # and renderer. Neither Markdown nor consumers need to duplicate layout code.
 FIGURE_SCHEMA = "ascii-artist-figure/1"
-FIGURE_KINDS = ("flow", "axis", "checklist", "diagram", "grid", "panel")
+FIGURE_KINDS = ("flow", "axis", "checklist", "diagram", "grid", "panel", "set-relation")
 
 
 def _strict_json(source, *, name):
@@ -2212,24 +2170,34 @@ _CARD_DIAGRAM_LINE_CSS = """
     overflow:hidden !important;clip-path:inset(50%);white-space:nowrap;
     padding:0 !important
   }
+  .aa-diagram-route-row > div > section > [data-diagram-route-label] {
+    display:block !important
+  }
 }
 """
 
 
 def _card_diagram_routes(previous, following, incoming):
-    """Return only unambiguous, unlabeled edges between simple adjacent rows."""
+    """Return unambiguous edges between simple adjacent rows; labelled fan-in stays local."""
     if not previous or max(len(previous), len(following)) > 4:
         return []
     edges = [e for target in following for e in incoming[target]]
-    if not edges or any(e["source"] not in previous or e["label"] for e in edges):
+    if not edges or any(e["source"] not in previous for e in edges):
+        return []
+    # A label can sit inside its target card only when exactly one incoming
+    # edge reaches that target. Otherwise keep the full named local relations.
+    if any(e["label"] and len(incoming[e["target"]]) != 1 for e in edges):
         return []
     pairs = [(e["source"], e["target"]) for e in edges]
     if len(pairs) != len(set(pairs)):
         return []
     fan = len(previous) == 1 or len(following) == 1
     if fan:
-        # A shared segment cannot faithfully show two conflicting styles.
-        if len({(e.get("style", "solid"), e.get("tone", "neutral")) for e in edges}) > 1:
+        # A fan-out can separate branch styles from a neutral shared rail.
+        # A mixed fan-in still needs named local arrows to avoid ambiguity.
+        if len(previous) != 1 and len({
+            (e.get("style", "solid"), e.get("tone", "neutral")) for e in edges
+        }) > 1:
             return []
     elif len(previous) != len(following) or any(
         previous.index(a) != following.index(b) for a, b in pairs
@@ -2244,6 +2212,20 @@ def _card_diagram_lines(previous, following, edges):
         return (row.index(identity) + .5) * 1000 / len(row)
 
     paths, heads = [], {}
+    mixed_fan = len(previous) == 1 and len({
+        (e.get("style", "solid"), e.get("tone", "neutral")) for e in edges
+    }) > 1
+    if mixed_fan:
+        # Only individual branches carry status; the shared rail is topology,
+        # not a claim that every downstream edge has the same state.
+        origin = center(previous, previous[0])
+        positions = [origin, *(center(following, e["target"]) for e in edges)]
+        paths.append(
+            '<path data-diagram-shared-line="" '
+            f'd="M{origin:g} 0 V17 M{min(positions):g} 17 H{max(positions):g}" '
+            'style="stroke:var(--ui-muted,currentColor)" '
+            'vector-effect="non-scaling-stroke"/>'
+        )
     for edge in edges:
         a, b = center(previous, edge["source"]), center(following, edge["target"])
         stroke = _CARD_DIAGRAM_TONES[edge.get("tone", "neutral")]
@@ -2251,16 +2233,16 @@ def _card_diagram_lines(previous, following, edges):
             stroke = "var(--ui-muted,currentColor)"
         dash = ' stroke-dasharray="5 4"' if edge.get("style") == "dashed" else ""
         # Adjacent-row routes share a final segment on fan-in. Draw one
-        # directional head per target, not a second semantic edge. Mixed
-        # fan styles already fall back to the named local arrows.
+        # directional head per target, not a second semantic edge.
         heads.setdefault(edge["target"],
             '<polyline data-diagram-arrow-target="' + html.escape(edge["target"], quote=True)
             + f'" points="{b-7:g},26 {b:g},33 {b+7:g},26" style="stroke:{stroke}"'
             + ' vector-effect="non-scaling-stroke"/>')
+        route = f"M{b:g} 17 V34" if mixed_fan else f"M{a:g} 0 V17 H{b:g} V34"
         paths.append(
             '<path data-diagram-line-source="' + html.escape(edge["source"], quote=True)
             + '" data-diagram-line-target="' + html.escape(edge["target"], quote=True)
-            + f'" d="M{a:g} 0 V17 H{b:g} V34" style="stroke:{stroke}"'
+            + f'" d="{route}" style="stroke:{stroke}"'
             + dash + ' vector-effect="non-scaling-stroke"/>'
         )
     return ('<svg class="aa-diagram-line-gap" aria-hidden="true" focusable="false" '
@@ -2316,16 +2298,25 @@ def _card_diagram_html(data):
 
     def render_node(n, routed, *, tiles=False):
         identity = n["id"]
-        arrows = []
+        arrows, route_labels = [], []
         for edge in incoming[identity]:
             source = name(nodes[edge["source"]])
             relation = " · " + edge["label"] if edge["label"] else ""
-            fallback = (' class="aa-diagram-route-fallback"'
-                        if (edge["source"], identity, edge["label"]) in routed else "")
+            is_routed = (edge["source"], identity, edge["label"]) in routed
+            fallback = ' class="aa-diagram-route-fallback"' if is_routed else ""
             style = edge.get("style", "solid")
             tone = edge.get("tone", "neutral")
             color = "var(--ui-muted,inherit)" if tone == "neutral" else _CARD_DIAGRAM_TONES[tone]
             arrow = "⇣" if style == "dashed" else "↓"
+            if is_routed and edge["label"]:
+                # At wide widths the actual connector reaches this card.
+                # Keep the complete named edge accessible and visible on narrow
+                # screens; the wide label is a visual projection of that edge.
+                route_labels.append(
+                    '<span data-diagram-route-label="" aria-hidden="true" '
+                    'style="display:none;text-align:center;overflow-wrap:anywhere;'
+                    'font-size:.85em;color:' + color + ';margin-bottom:.3em">'
+                    + esc(edge["label"]) + '</span>')
             arrows.append(
                 '<div data-diagram-edge-source="' + esc(edge["source"], quote=True)
                 + '" data-diagram-edge-target="' + esc(identity, quote=True)
@@ -2381,7 +2372,7 @@ def _card_diagram_html(data):
             'overflow-wrap:anywhere;border:' + border
             + ';border-radius:.85rem;padding:' + (".35rem" if tiles else ".65rem")
             + ';background:' + background + '">'
-            + card
+            + "".join(route_labels) + card
             + (render_rows(n["rows"], tiles=n.get("density") == "tiles") if group else "")
             + "</section></div>"
         )
@@ -2462,7 +2453,7 @@ def _grid_items(items):
     result, values, chars = [], set(), set()
     for raw in items:
         _figure_fields(raw, ("value", "char", "color"), ("label", "note"))
-        value = _grid_number(raw["value"])
+        value = None if raw["value"] is None else _grid_number(raw["value"])
         char, color = raw["char"], raw["color"]
         if type(char) is not str or len(char) != 1 or not 32 <= ord(char) <= 126:
             raise ValueError("grid char must be one printable ASCII character")
@@ -2481,12 +2472,12 @@ def _grid_items(items):
 
 
 def validate_grid(spec):
-    """Detached row-major numeric matrix; row zero at top, no inferred meaning."""
+    """Detached row-major numeric matrix; explicitly mapped null means unobserved."""
     return _validate_grid(spec, limit=64)
 
 
 def _validate_grid(spec, *, limit):
-    _figure_fields(spec, ("matrix",), ("title", "caption", "items", "colors", "show_values",
+    _figure_fields(spec, ("matrix",), ("title", "caption", "items", "colors", "show_values", "show_labels",
                                       "row_labels", "column_labels", "cell_style"))
     raw = spec["matrix"]
     if type(raw) is not list or not 1 <= len(raw) <= limit:
@@ -2498,7 +2489,7 @@ def _validate_grid(spec, *, limit):
     for row in raw:
         if type(row) is not list or len(row) != width:
             raise ValueError("grid matrix must be rectangular")
-        matrix.append([_grid_number(v) for v in row])
+        matrix.append([None if v is None and "items" in spec else _grid_number(v) for v in row])
     result = {"matrix": matrix}
     for key, length in (("title", 120), ("caption", 240)):
         if key in spec:
@@ -2525,6 +2516,19 @@ def _validate_grid(spec, *, limit):
         if type(spec["show_values"]) is not bool:
             raise ValueError("show_values must be boolean")
         result["show_values"] = spec["show_values"]
+    if "show_labels" in spec:
+        if type(spec["show_labels"]) is not bool:
+            raise ValueError("show_labels must be boolean")
+        if spec["show_labels"]:
+            if (spec.get("show_values") or spec.get("cell_style") != "blocks"
+                    or "items" not in result):
+                raise ValueError("show_labels requires blocks and items, without show_values")
+            used = {v for row in matrix for v in row}
+            for item in result["items"]:
+                if item["value"] in used and (
+                        not item.get("label") or not 1 <= display_width(item["label"]) <= 32):
+                    raise ValueError("each displayed item needs a label of 1..32 display columns")
+        result["show_labels"] = spec["show_labels"]
     for key, count, axis in (("row_labels", len(matrix), "rows"),
                              ("column_labels", width, "columns")):
         if key in spec:
@@ -2575,6 +2579,12 @@ def _grid_svg(data, *, pixel_width=None, pixel_height=None):
     columns = data.get("column_labels", [])
     label_width = min(8, max(2, (max(map(len, labels)) + 1) // 2)) if labels else 0
     step = 2 if blocks else 1
+    show_labels = data.get("show_labels", False)
+    if show_labels:
+        # Preserve a 16px native font; longer categorical labels widen the
+        # existing block geometry rather than shrinking the text.
+        step = max(2, .5 * max(display_width(items[v]["label"])
+                              for row in data["matrix"] for v in row) + .5)
     gap = .16 if blocks else 0
     # Keep the font fixed. Blocks have enough width for short horizontal
     # lines; square cells retain rotation rather than one-character lines.
@@ -2623,31 +2633,52 @@ def _grid_svg(data, *, pixel_width=None, pixel_height=None):
         for x, value in enumerate(row):
             item = items.get(value, {})
             color = data["colors"][y][x] if "colors" in data else item.get("color", "#eeeeee")
-            label = " · ".join(str(v) for v in (value, item.get("label"), item.get("note"))
+            shown = "null" if value is None else str(value)
+            label = " · ".join(str(v) for v in (shown, item.get("label"), item.get("note"))
                                if v is not None and v != "")
             left = label_width + x * step
             geometry = (f'x="{left+gap/2:.5g}" y="{top+gap/2:.5g}" width="{step-gap:.5g}" '
                         f'height="{1-gap:.5g}" rx=".12"' if blocks else
                         f'x="{left}" y="{top}" width="1" height="1"')
             cells.append(f'<rect data-grid-row="{y}" data-grid-column="{x}" '
-                         f'data-grid-value="{esc(str(value), quote=True)}" '
+                         f'data-grid-value="{esc(shown, quote=True)}" '
                          f'{geometry} fill="{color}">'
                          + '<title>' + esc(label) + '</title></rect>')
-            if data.get("show_values"):
-                shown = str(value)
-                # Keep exact labels, shrink long labels; the numeric text
-                # and title remain available even for tiny cells.
-                size = min(.5, 1.35 / max(1, len(shown)))
+            if value is None or data.get("show_values") or show_labels:
                 rgb = bytes.fromhex(color[1:])
                 ink = "#ffffff" if 299*rgb[0]+587*rgb[1]+114*rgb[2] < 140000 else "#111111"
-                cells.append(f'<text x="{left+step/2}" y="{top+.5}" font-size="{size:.5g}" '
-                             f'fill="{ink}" text-anchor="middle" dominant-baseline="central">'
+            if value is None:
+                # Fixed, inset hatch segments: no SVG pattern IDs or shared state.
+                # Missing is distinct even when its palette color equals numeric zero.
+                cell_width = step - gap
+                x0, y0 = left + gap/2, top + gap/2
+                segments = " ".join(
+                    f"M{x0+a*cell_width:.5g} {y0+b*(1-gap):.5g} "
+                    f"L{x0+c*cell_width:.5g} {y0+e*(1-gap):.5g}"
+                    for a, b, c, e in ((.12,.38,.38,.12),(.12,.72,.72,.12),
+                                       (.28,.88,.88,.28),(.62,.88,.88,.62)))
+                cells.append(f'<path data-grid-missing="" d="{segments}" fill="none" '
+                             f'stroke="{ink}" stroke-opacity=".28" stroke-width=".05" '
+                             'aria-hidden="true" pointer-events="none"/>')
+            if data.get("show_values") or show_labels:
+                # Keep the original numeric/null identity in the rect/title.
+                # Labels are a categorical projection, never replacement data.
+                if show_labels:
+                    shown = item["label"]
+                    size = .5
+                    attrs = (f' data-grid-cell-label="{y},{x}" '
+                             'font-weight="600" pointer-events="none"')
+                else:
+                    size = .45 if value is None and blocks else min(.5, 1.35 / max(1, len(shown)))
+                    attrs = ""
+                cells.append(f'<text x="{left+step/2}" y="{top+.5}" font-size="{size:.5g}"'
+                             + attrs + f' fill="{ink}" text-anchor="middle" dominant-baseline="central">'
                              + esc(shown) + '</text>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" role="img" '
             f'aria-label="{esc(title, quote=True)}" viewBox="0 0 {view_width} {view_height}" '
             f'width="{pixel_width or view_width * scale}" '
             f'height="{pixel_height or view_height * scale}" '
-            f'style="max-width:{"none" if columns else "100%"};height:auto;display:block" '
+            f'style="max-width:{"none" if columns or show_labels else "100%"};height:auto;display:block" '
             f'shape-rendering="{"geometricPrecision" if blocks else "crispEdges"}">'
             + "".join(cells) + '</svg>')
 
@@ -2674,7 +2705,7 @@ def grid_html(spec):
     if ("items" in data or "colors" in data or data.get("show_values") or blocks
             or data.get("row_labels") or data.get("column_labels")):
         body = _grid_svg(data)
-        if data.get("column_labels"):
+        if data.get("column_labels") or data.get("show_labels"):
             # Only the matrix scrolls; the caption and legend remain responsive.
             body = (f'<div data-grid-scroll="" role="region" tabindex="0" '
                     f'aria-label="{esc(title, quote=True)}" '
@@ -2683,13 +2714,67 @@ def grid_html(spec):
     text = '<pre style="overflow:auto">' + esc(grid_text(data)) + '</pre>'
     if blocks:
         if data.get("items"):
-            body += _color_legend_html((item["color"], item.get("label") or str(item["value"]))
+            body += _color_legend_html((item["color"], item.get("label") or ("null" if item["value"] is None else str(item["value"])))
                                        for item in data["items"])
         text = '<details><summary>Text</summary>' + text + '</details>'
     caption = ('<p>' + esc(data["caption"]) + '</p>') if data.get("caption") else ""
     return ('<figure class="ascii-artist-grid" style="min-width:0;max-width:100%;margin:1rem 0">'
             + '<figcaption>' + esc(title) + '</figcaption>' + body
             + text + caption + '</figure>')
+
+
+# Geometry is illustrative, not proportional to cardinality. The first two
+# relations are inclusive predicates; the other five distinguish RCC-5
+# relations on nonempty sets. A and B keep their roles in every diagram.
+_SET_RELATIONS = {
+    "intersects": (((59, 48, 36, 36, 39), (101, 48, 36, 36, 121)), "A ∩ B ≠ ∅"),
+    "contains_all": (((80, 48, 68, 40, 27), (80, 48, 36, 22, 80)), "B ⊆ A"),
+    "equal": (((80, 48, 39, 39, 68), (80, 48, 39, 39, 92)), "A = B"),
+    "proper_subset": (((80, 48, 20, 20, 80), (80, 48, 40, 40, 109)), "A ⊊ B"),
+    "proper_superset": (((80, 48, 40, 40, 51), (80, 48, 20, 20, 80)), "A ⊋ B"),
+    "overlap": (((59, 48, 36, 36, 39), (101, 48, 36, 36, 121)),
+                "A ∩ B ≠ ∅; A ⊄ B; B ⊄ A"),
+    "disjoint": (((40, 48, 29, 29, 40), (120, 48, 29, 29, 120)), "A ∩ B = ∅"),
+}
+
+
+def _validate_set_relation(spec):
+    """An explicitly selected, non-quantitative two-set schematic."""
+    _figure_fields(spec, ("title", "a", "b", "relation"), ("caption",))
+    result = {key: _flow_label(spec[key], length=120) for key in ("title", "a", "b")}
+    result["relation"] = _axis_choice(spec["relation"],
+                                      tuple(_SET_RELATIONS), "set relation")
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _set_relation_html(spec):
+    data = _validate_set_relation(spec)
+    esc = html.escape
+    geometry, formula = _SET_RELATIONS[data["relation"]]
+    shapes, marks = [], []
+    for key, (cx, cy, rx, ry, x), color in zip(
+            ("a", "b"), geometry, ("#318ca8", "#27865e")):
+        # Equal sets have identical outlines; a dashed B outline exposes both.
+        dash = ' stroke-dasharray="4 3"' if key == "b" and data["relation"] == "equal" else ""
+        shapes.append(f'<ellipse data-set-role="{key}" cx="{cx}" cy="{cy}" '
+                      f'rx="{rx}" ry="{ry}" fill="{color}" fill-opacity=".15" '
+                      f'stroke="{color}" stroke-width="2"{dash}/>')
+        marks.append(f'<text x="{x}" y="48" text-anchor="middle" '
+                     f'dominant-baseline="middle" fill="currentColor">{key.upper()}</text>')
+    caption = '<p>' + esc(data["caption"]) + '</p>' if data.get("caption") else ""
+    return ('<figure class="ascii-artist-set-relation" data-set-relation="'
+            + data["relation"] + '" style="min-width:0;max-width:100%;margin:1rem 0;'
+            'text-align:center;overflow-wrap:anywhere">'
+            '<figcaption>' + esc(data["title"]) + '</figcaption>'
+            '<svg aria-hidden="true" focusable="false" viewBox="0 0 160 96" '
+            'width="160" height="96" style="display:block;max-width:100%;height:auto;'
+            'margin:auto;font-size:14px">'
+            + "".join(shapes + marks) + '</svg>'
+            '<p data-set-formula="">' + formula + '</p>'
+            '<p>A: ' + esc(data["a"]) + ' / B: ' + esc(data["b"]) + '</p>'
+            + caption + '</figure>')
 
 
 def _validate_panel(spec):
@@ -2735,7 +2820,8 @@ def validate_figure(spec):
     kind = _axis_choice(spec["kind"], FIGURE_KINDS, "figure kind")
     validators = {"flow": validate_flow, "axis": validate_axis,
                   "checklist": validate_checklist, "diagram": _validate_diagram_figure,
-                  "grid": validate_grid, "panel": _validate_panel}
+                  "grid": validate_grid, "panel": _validate_panel,
+                  "set-relation": _validate_set_relation}
     return {"schema": FIGURE_SCHEMA, "kind": kind,
             "data": validators[kind](spec["data"])}
 
@@ -2762,6 +2848,9 @@ def figure_template(kind):
         return make_figure("grid", title="Untitled grid", matrix=[[0, 1], [1, 0]],
                            items=[{"value": 0, "char": " ", "color": "#eeeeee"},
                                   {"value": 1, "char": "#", "color": "#27865e"}])
+    if kind == "set-relation":
+        return make_figure("set-relation", title="Untitled relation",
+                           a="Set A", b="Set B", relation="intersects")
     if kind == "panel":
         return make_figure("panel", title="Untitled panel", columns=2,
                            figures=[figure_template("grid"), figure_template("axis")])
@@ -2778,7 +2867,8 @@ def figure_html(spec):
     """Render the validated figure using its canonical renderer only."""
     normalized = validate_figure(spec)
     renderers = {"flow": flow_html, "axis": axis_html, "checklist": checklist_html,
-                 "diagram": _diagram_figure_html, "grid": grid_html, "panel": _panel_html}
+                 "diagram": _diagram_figure_html, "grid": grid_html, "panel": _panel_html,
+                 "set-relation": _set_relation_html}
     return renderers[normalized["kind"]](normalized["data"])
 
 
@@ -2956,8 +3046,6 @@ def _cli_convert(args: argparse.Namespace) -> str:
     value = _CLI_READERS[args.source_format](_cli_read(args.input))
     if args.target_format == "render":
         return render_diagram(value, charset=args.charset, layout=args.layout or "adjacency")
-    if args.target_format == "inventory":
-        return json.dumps(inventory(value), ensure_ascii=False, indent=2)
     writers: dict[str, Callable[[Diagram], str]] = {
         "json": to_json,
         "mermaid": to_mermaid,
@@ -3057,7 +3145,7 @@ def _cli_parser() -> argparse.ArgumentParser:
                          help="UTF-8 diagram file; - or omitted reads stdin")
     convert.add_argument("--from", dest="source_format", choices=sorted(_CLI_READERS), required=True,help="input diagram format")
     convert.add_argument("--to", dest="target_format", required=True,
-                         choices=sorted([*_CLI_READERS, "render", "inventory"]),help="output format; render draws it, inventory prints structural statistics")
+                         choices=sorted([*_CLI_READERS, "render"]),help="output diagram format; render draws it")
     convert.add_argument("--charset", choices=("unicode", "ascii"), default="unicode",
                          help="charset for --to render (default: unicode)")
     convert.add_argument("--layout", choices=("adjacency", "layered"),

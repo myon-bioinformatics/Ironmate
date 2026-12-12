@@ -171,7 +171,7 @@ The CLI reads at most 64 KiB of JSON, rejects duplicate keys and invalid
 formula shapes, and uses the same bounded `formula()` implementation as
 Python callers. It writes one native display MathML document, with exclusive
 file output when requested. For Markdown authoring, the existing
-`renderer: math` TOON fence uses the same formula data model; LaTeX conversion
+`math:` TOON entry uses the same formula data model; LaTeX conversion
 belongs to MAKIMONO's existing Temml integration, not another XML engine.
 
 

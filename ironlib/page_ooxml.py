@@ -14,6 +14,8 @@ pages, Markdown or a browser:
 * ``pptx`` — a title slide, then a slide at each heading of the first two levels (a long one goes on over the next),
   each slide written by ``pptx_mapping.write_slide_xml`` into the package shell (``slide_shell.json``).
 
+A scene editor's deck (text boxes, shapes, arrows, pictures) is written by ``deck_pptx`` into a shell the caller gives.
+
 Standard library only, so the same file is made by the CLI, by Node (``py_launch``) and in a Pyodide room. The same
 blocks give the same bytes. A Word file is opened again by ``file_blocks`` (this module's own, or one Word wrote:
 its headings, lists, tables, emphasis and links); a workbook and a deck are for reading only. Each kind loads only its
@@ -459,3 +461,154 @@ def file_blocks(kind, data):
         if block.get("runs") is not None and not any(run.keys() - {"text"} for run in block["runs"]):
             del block["runs"]                                  # plain words need no runs
     return {"title": title or "", "blocks": page_blocks(blocks[:5000])}
+
+
+# 📽 A deck of editor scenes as a PPTX: the scene editor (PySaiyanWeBoo's slide studio) checks the deck, measures its text and
+# draws what Office cannot keep; this part says the rest in Office's XML. Same deck, same bytes (a stored ZIP, one fixed date).
+_DECK_LIMIT = 32 * 1024 * 1024
+
+
+def _js_round(value):
+    floor = math.floor(value)                                               # JavaScript's Math.round: a half goes up
+    return floor + 1 if value - floor >= 0.5 else floor
+
+
+def deck_layer_native(layer):
+    """Whether a scene layer stays an editable shape or text box: rectangles, ellipses, triangles, text that is not a stamp,
+    arrows with a triangular head. Anything else goes in as a picture."""
+    return (layer.get("kind") in ("rect", "ellipse", "triangle") or (layer.get("kind") == "text" and not layer.get("mono"))
+            or (layer.get("kind") == "arrow" and layer.get("headStyle") != "beginner"))
+
+
+def zip_stored(files):
+    """A ZIP of ``files`` (name to text or bytes) in their order, stored without compression, UTF-8 names, one fixed date
+    (2000-01-01), so the same files give the same bytes; at most 32 MiB. What a PPTX, a DOCX or an XLSX is packed in."""
+    import struct, zlib
+    entries = [(name.encode("utf-8"), data.encode("utf-8") if isinstance(data, str) else data) for name, data in files.items()]
+    if not all(isinstance(data, (bytes, bytearray)) for _, data in entries):
+        raise ValueError("ZIPデータが不正です。")
+    if 22 + sum(76 + 2 * len(name) + len(data) for name, data in entries) > _DECK_LIMIT:
+        raise ValueError("PPTXは32MiB以下にしてください。")
+    date, out, central = (20 << 9) | (1 << 5) | 1, bytearray(), bytearray()
+    for name, data in entries:
+        fields = (0x800, 0, 0, date, zlib.crc32(data), len(data), len(data), len(name), 0)
+        central += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, *fields, 0, 0, 0, 0, len(out)) + name
+        out += struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, *fields) + name + data
+    return bytes(out + central + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(entries), len(entries), len(central), len(out), 0))
+
+
+def deck_pptx(deck, shell, picture=None, *, text_lines, arrow_points):
+    """A checked deck ``{"title", "slides": [scene, ...]}`` (scenes of one size: ``width``, ``height``, ``background``, ``layers``)
+    as a PPTX: ``{"data": bytes, "native", "images", "slides"}``. ``shell`` is the empty package the slides go into, part name to
+    text (content types, presentation, master, layout, theme). The editor says what only it knows: ``text_lines(layer)`` the
+    lines of a text box, one list a paragraph; ``arrow_points(layer)`` the three corners of an arrow's head; ``picture(layer,
+    scene)`` PNG bytes for a layer that is not native (``deck_layer_native``). Text boxes (Meiryo, or MS Gothic for the mono face),
+    rectangles, ellipses, triangles and arrows (a group of shaft and head) stay editable and are counted in ``native``; equal
+    pictures are stored once. A whole slide is never one picture. Refusals are ``ValueError`` in the editor's words (Japanese)."""
+    files = dict(shell)
+    if not all(isinstance(files.get(part), str) for part in ("[Content_Types].xml", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels", "docProps/core.xml")):
+        raise ValueError("PPTXの空パッケージが不正です。")
+    a, pres, rel = "http://schemas.openxmlformats.org/drawingml/2006/main", "http://schemas.openxmlformats.org/presentationml/2006/main", _REL
+    declaration = _HEAD.rstrip("\n")
+    unit = 9144000 / max(deck["slides"][0]["width"], deck["slides"][0]["height"])
+
+    def emu(n):
+        return _js_round(n * unit)
+
+    def xml(text):
+        if any((ord(c) < 32 and ord(c) not in (9, 10, 13)) or 0xD800 <= ord(c) <= 0xDFFF or ord(c) in (0xFFFE, 0xFFFF) for c in text):
+            raise ValueError("PPTXに保存できない制御文字が含まれています。")
+        return escape(text, {'"': "&quot;", "'": "&apos;"})
+
+    def nv(shape_id, name, tx=False):
+        box = ' txBox="1"' if tx else ""
+        return f'<p:nvSpPr><p:cNvPr id="{shape_id}" name="{xml(name)}"/><p:cNvSpPr{box}/><p:nvPr/></p:nvSpPr>'
+
+    def transform(l):
+        return f'<a:xfrm rot="{_js_round(l["rotation"] * 60000)}"><a:off x="{emu(l["x"])}" y="{emu(l["y"])}"/><a:ext cx="{emu(l["w"])}" cy="{emu(l["h"])}"/></a:xfrm>'
+
+    def fill(color, opacity):
+        return "<a:noFill/>" if color == "none" else f'<a:solidFill><a:srgbClr val="{color[1:].upper()}"><a:alpha val="{_js_round(opacity * 100000)}"/></a:srgbClr></a:solidFill>'
+
+    def line(l):
+        return f'<a:ln w="{emu(l["strokeWidth"])}">{fill(l["stroke"], l["opacity"]) if l["strokeWidth"] else "<a:noFill/>"}<a:prstDash val="solid"/></a:ln>'
+
+    media = {}
+    native = images = 0
+    slide_ids, pres_rels = [], []
+    for number, scene in enumerate(deck["slides"], 1):
+        parts, rels, next_id = [], [f'<Relationship Id="rIdLayout" Type="{rel}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'], 2
+        for l in scene["layers"]:
+            name = l.get("name") or l["id"]
+            if l["kind"] == "text" and not l.get("mono"):
+                size = _js_round(l["fontSize"] * unit / 127)
+                font = "MS Gothic" if l.get("font") == "mono" else "Meiryo"
+                if not 100 <= size <= 400000:
+                    raise ValueError("PPTXの文字サイズが1〜4000ptの範囲を超えています。キャンバスまたは文字サイズを調整してください。")
+                italic = ' i="1"' if l.get("italic") else ""
+                properties = f'<a:rPr lang="ja-JP" sz="{size}" b="{1 if l.get("bold") else 0}"{italic}>{fill(l["fill"], l["opacity"])}<a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr>'
+                paragraphs = "".join(                                    # a typed newline is a paragraph, a measured wrap an editable line break
+                    f'<a:p><a:pPr><a:lnSpc><a:spcPts val="{_js_round(size * 1.3)}"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>'
+                    + f"<a:br>{properties}</a:br>".join(f'<a:r>{properties}<a:t xml:space="preserve">{xml(t)}</a:t></a:r>' for t in lines)
+                    + f'<a:endParaRPr lang="ja-JP" sz="{size}"/></a:p>' for lines in text_lines(l))
+                parts.append(f'<p:sp>{nv(next_id, name, True)}<p:spPr>{transform(l)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>'
+                             f'<p:txBody><a:bodyPr wrap="{"square" if l.get("wrap") else "none"}" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t" vertOverflow="overflow"><a:noAutofit/></a:bodyPr>'
+                             f"<a:lstStyle/>{paragraphs}</p:txBody></p:sp>")
+                next_id += 1
+                native += 1
+            elif l["kind"] in ("rect", "ellipse", "triangle"):
+                parts.append(f'<p:sp>{nv(next_id, name)}<p:spPr>{transform(l)}<a:prstGeom prst="{l["kind"]}"><a:avLst/></a:prstGeom>{fill(l["fill"], l["opacity"])}{line(l)}</p:spPr></p:sp>')
+                next_id += 1
+                native += 1
+            elif l["kind"] == "arrow" and l.get("headStyle") != "beginner":
+                points = arrow_points(l)
+                group_id, shaft_id, head_id = next_id, next_id + 1, next_id + 2
+                next_id += 3
+                group = (f'<a:xfrm rot="{_js_round(l["rotation"] * 60000)}"><a:off x="{emu(l["x"])}" y="{emu(l["y"])}"/><a:ext cx="{emu(l["w"])}" cy="{emu(l["h"])}"/>'
+                         f'<a:chOff x="0" y="0"/><a:chExt cx="{emu(l["w"])}" cy="{emu(l["h"])}"/></a:xfrm>')
+                local = {**l, "x": 0, "y": 0, "rotation": 0}
+                shaft = {**local, "y": l["h"] / 2, "h": 0}
+                custom = (f'<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="{emu(l["w"])}" h="{emu(l["h"])}">'
+                          f'<a:moveTo><a:pt x="{emu(points[0][0])}" y="{emu(points[0][1])}"/></a:moveTo>'
+                          + "".join(f'<a:lnTo><a:pt x="{emu(p[0])}" y="{emu(p[1])}"/></a:lnTo>' for p in points[1:]) + "<a:close/></a:path></a:pathLst></a:custGeom>")
+                parts.append(f'<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{group_id}" name="{xml(name)}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>{group}</p:grpSpPr>'
+                             f'<p:sp>{nv(shaft_id, "Arrow shaft")}<p:spPr>{transform(shaft)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/>{line(l)}</p:spPr></p:sp>'
+                             f'<p:sp>{nv(head_id, "Arrow head")}<p:spPr>{transform(local)}{custom}{fill(l["fill"], l["opacity"])}<a:ln><a:noFill/></a:ln></p:spPr></p:sp></p:grpSp>')
+                native += 2
+            else:
+                if not callable(picture):
+                    raise ValueError("画像化が必要なレイヤーがあります。ブラウザから書き出してください。")
+                png = picture(l, scene)
+                if not (isinstance(png, (bytes, bytearray)) and bytes(png[:8]) == b"\x89PNG\r\n\x1a\n"):
+                    raise ValueError("埋め込み画像はPNGが必要です。")
+                png = bytes(png)
+                if png not in media:
+                    media[png] = f"image{len(media) + 1}.png"
+                    files["ppt/media/" + media[png]] = png
+                images += 1
+                rels.append(f'<Relationship Id="rIdImage{images}" Type="{rel}/image" Target="../media/{media[png]}"/>')
+                parts.append(f'<p:pic><p:nvPicPr><p:cNvPr id="{next_id}" name="{xml(name)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
+                             f'<p:blipFill><a:blip r:embed="rIdImage{images}"><a:alphaModFix amt="{_js_round(l["opacity"] * 100000)}"/></a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+                             f'<p:spPr>{transform(l)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>')
+                next_id += 1
+        background = "<a:noFill/>" if scene["background"] == "none" else f'<a:solidFill><a:srgbClr val="{scene["background"][1:]}"/></a:solidFill>'
+        files[f"ppt/slides/slide{number}.xml"] = (
+            declaration + f'<p:sld xmlns:a="{a}" xmlns:r="{rel}" xmlns:p="{pres}"><p:cSld name="Slide {number}"><p:bg><p:bgPr>{background}<a:effectLst/></p:bgPr></p:bg>'
+            '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>'
+            f'<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>{"".join(parts)}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>')
+        files[f"ppt/slides/_rels/slide{number}.xml.rels"] = declaration + f'<Relationships xmlns="{_PACKAGE}/relationships">{"".join(rels)}</Relationships>'
+        slide_ids.append(f'<p:sldId id="{255 + number}" r:id="rIdBrowserSlide{number}"/>')
+        pres_rels.append(f'<Relationship Id="rIdBrowserSlide{number}" Type="{rel}/slide" Target="slides/slide{number}.xml"/>')
+    first = deck["slides"][0]
+    files["ppt/presentation.xml"] = re.sub(r"<p:sldSz[^>]*/>", lambda _: f'<p:sldSz cx="{emu(first["width"])}" cy="{emu(first["height"])}"/>', re.sub(
+        r"<p:sldIdLst>[\s\S]*?</p:sldIdLst>", lambda _: f'<p:sldIdLst>{"".join(slide_ids)}</p:sldIdLst>', files["ppt/presentation.xml"], count=1), count=1)
+    files["ppt/_rels/presentation.xml.rels"] = re.sub(r'<Relationship\b[^>]*Type="[^"]*/slide"[^>]*/>', "", files["ppt/_rels/presentation.xml.rels"]).replace(
+        "</Relationships>", "".join(pres_rels) + "</Relationships>", 1)
+    overrides = "".join(f'<Override PartName="/ppt/slides/slide{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+                        for i in range(1, len(deck["slides"]) + 1))
+    files["[Content_Types].xml"] = re.sub(r'<Override\b[^>]*PartName="/ppt/slides/[^"]*"[^>]*/>', "", files["[Content_Types].xml"]).replace("</Types>", overrides + "</Types>", 1)
+    title = xml(deck["title"])
+    files["docProps/core.xml"] = re.sub(r"<dc:title>[\s\S]*?</dc:title>", lambda _: f"<dc:title>{title}</dc:title>", files["docProps/core.xml"], count=1)
+    files["docProps/app.xml"] = (declaration + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Ironmate</Application>'
+                                 f"<Slides>{len(deck['slides'])}</Slides><Notes>0</Notes><HiddenSlides>0</HiddenSlides></Properties>")
+    return {"data": zip_stored(files), "native": native, "images": images, "slides": len(deck["slides"])}

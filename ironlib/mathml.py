@@ -22,6 +22,10 @@ def mathml_fence_html(source: str) -> str:
     processing instruction, script or layout engine. XML syntax and escaping
     are delegated to ElementTree; math typography belongs to the browser.
     """
+    return _render_math(_parse_mathml(source))
+
+
+def _parse_mathml(source: str) -> ET.Element:
     if not isinstance(source, str):
         raise ValueError("MathML fence requires text")
     try:
@@ -31,27 +35,54 @@ def mathml_fence_html(source: str) -> str:
     if size > _MAX_BYTES or "<!" in source or "<?" in source:
         raise ValueError("invalid or oversized MathML fence")
     try:
-        root = ET.fromstring(source)
+        return ET.fromstring(source)
     except (ET.ParseError, RecursionError) as exc:
         raise ValueError("invalid MathML XML") from exc
 
-    return _render_math(root)
+
+def mathml_exchange(source: str) -> tuple[str, str | None]:
+    """Return validated display markup and an optional *supplied* TeX annotation.
+
+    The annotation is plain text, not a reverse conversion or proof that the
+    source describes the presentation. The strict fence does not accept it.
+    """
+    root = _parse_mathml(source)
+    namespace = _math_namespace(root)
+    if len(root) != 1 or root[0].tag != namespace + "semantics":
+        return _render_math(root), None
+    semantics = root[0]
+    if (semantics.attrib or len(semantics) != 2
+            or (semantics.text or "").strip() or (semantics.tail or "").strip()):
+        raise ValueError("expected one MathML presentation and one TeX annotation")
+    presentation, annotation = semantics
+    tex = annotation.text
+    if (annotation.tag != namespace + "annotation"
+            or annotation.attrib != {"encoding": "application/x-tex"} or len(annotation)
+            or not tex or not tex.strip() or (annotation.tail or "").strip()):
+        raise ValueError("MathML TeX annotation requires nonempty plain text")
+    root[:] = [presentation]
+    return _render_math(root, extra_nodes=2, extra_depth=1), tex
 
 
-def _render_math(root: ET.Element) -> str:
-    """Apply the same bounded structure check to parsed and constructed trees."""
+def _math_namespace(root: ET.Element) -> str:
     namespace = "{" + _NAMESPACE + "}" if root.tag == "{" + _NAMESPACE + "}math" else ""
     if root.tag != namespace + "math":
         raise ValueError("MathML requires a math root")
+    return namespace
+
+
+def _render_math(root: ET.Element, *, extra_nodes=0, extra_depth=0) -> str:
+    """Apply the same bounded structure check to parsed and constructed trees."""
+    namespace = _math_namespace(root)
     if root.attrib not in ({}, {"display": "block"}):
         raise ValueError("unsupported MathML root attributes")
 
-    nodes = 0
+    nodes = extra_nodes
 
     def copy(node, depth, parent=None):
         nonlocal nodes
         nodes += 1
-        if nodes > _MAX_NODES or depth > _MAX_DEPTH:
+        if nodes > _MAX_NODES or depth + extra_depth > _MAX_DEPTH:
             raise ValueError("MathML structural limit exceeded")
         tag = node.tag.removeprefix(namespace) if isinstance(node.tag, str) else ""
         if node.tag != namespace + tag or (tag not in _TOKENS and

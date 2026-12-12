@@ -6,6 +6,65 @@ from ironlib import mathml as m
 from ironlib.mathml import mathml_fence_html
 
 
+class MathMLExchangeTests(unittest.TestCase):
+    @staticmethod
+    def wrapped(body, annotation=r'<annotation encoding="application/x-tex">\frac{x_1}{2}</annotation>'):
+        return f'<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics>{body}{annotation}</semantics></math>'
+
+    def test_exchange_keeps_supplied_tex_separate_from_validated_presentation(self):
+        expr = "<mfrac><msub><mi>x</mi><mn>1</mn></msub><mn>2</mn></mfrac>"
+        annotated = self.wrapped(expr)
+        expected = m.formula({"frac": [{"sub": ["x", 1]}, 2]})
+        self.assertEqual(m.mathml_exchange(annotated), (expected, r"\frac{x_1}{2}"))
+        self.assertEqual(m.mathml_exchange(expected), (expected, None))
+        with self.assertRaises(ValueError):
+            mathml_fence_html(annotated)
+
+        # Source text can differ from the displayed expression: no inferred
+        # semantic match and no annotation markup enters the display output.
+        source = '<annotation encoding="application/x-tex"> a&amp;b &lt;tag&gt; </annotation>'
+        self.assertEqual(m.mathml_exchange(self.wrapped(expr, source)), (expected, " a&b <tag> "))
+
+    def test_exchange_rejects_unsupported_or_malformed_markup(self):
+        token = "<mi>x</mi>"
+        bad = (
+            self.wrapped('<mi style="color:red">x</mi>'),
+            self.wrapped('<mi xmlns="">x</mi>'),
+            self.wrapped("<mfrac><mi>x</mi></mfrac>"),
+            self.wrapped(token, '<annotation encoding="text/plain">x</annotation>'),
+            self.wrapped(token, '<annotation encoding="application/x-tex"><mi>x</mi></annotation>'),
+            self.wrapped(token, '<annotation encoding="application/x-tex"> </annotation>'),
+            self.wrapped(token, '<annotation-xml encoding="application/x-tex">x</annotation-xml>'),
+            self.wrapped(token, '<annotation encoding="application/x-tex">x</annotation>tail'),
+            self.wrapped(token, '<annotation xmlns="" encoding="application/x-tex">x</annotation>'),
+            self.wrapped(token + '<annotation encoding="application/x-tex">y</annotation>'),
+            self.wrapped(token, ""),
+            self.wrapped(token + "tail"),
+            self.wrapped(token).replace("<semantics>", '<semantics id="foreign">'),
+            self.wrapped(token).replace("</semantics>", "</semantics><mi>extra</mi>"),
+            self.wrapped(token).replace("</math>", ""),
+            "<!DOCTYPE math>" + self.wrapped(token),
+            "<?xml version='1.0'?>" + self.wrapped(token),
+        )
+        for source in bad:
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                m.mathml_exchange(source)
+
+    def test_exchange_counts_wrappers_in_the_existing_limits(self):
+        for valid, invalid in (
+            ("<mrow>" + 252 * "<mi>x</mi>" + "</mrow>",
+             "<mrow>" + 253 * "<mi>x</mi>" + "</mrow>"),
+            ("<mrow>" * 22 + "<mi>x</mi>" + "</mrow>" * 22,
+             "<mrow>" * 23 + "<mi>x</mi>" + "</mrow>" * 23),
+        ):
+            self.assertIsNotNone(m.mathml_exchange(self.wrapped(valid))[1])
+            with self.assertRaisesRegex(ValueError, "structural limit"):
+                m.mathml_exchange(self.wrapped(invalid))
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            m.mathml_exchange(self.wrapped("<mi>x</mi>", '<annotation encoding="application/x-tex">'
+                                          + "x" * 16384 + '</annotation>'))
+
+
 class FormulaInputTests(unittest.TestCase):
     def test_scalars_and_operations_match_native_constructors(self):
         cases = (

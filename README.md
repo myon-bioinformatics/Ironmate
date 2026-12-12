@@ -179,6 +179,14 @@ file output when requested. For Markdown authoring, the existing
 `math:` TOON entry uses the same formula data model; LaTeX conversion
 belongs to MAKIMONO's existing Temml integration, not another XML engine.
 
+For interchange, `mathml_exchange(source)` returns a pair: the validated
+presentation without annotations, and a supplied `application/x-tex` annotation
+as inert text (or `None` for plain presentation MathML). It accepts exactly one
+presentation child and one text-only annotation inside a top-level
+`semantics` wrapper. It does not infer LaTeX or verify that the annotation agrees
+with the presentation. The Markdown fence keeps its stricter unannotated input
+contract.
+
 
 The profile keeps its own limits (16 KiB, 256 elements, depth index 24)
 and rejects DTDs, processing instructions, arbitrary attributes, foreign

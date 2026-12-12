@@ -105,6 +105,11 @@ a workbook and a deck take the plain text. `file_blocks("docx", data)` opens a W
 comes back as it was given (a fence's language rides along as hidden text), and one Word wrote is read by what it shows (heading
 styles, lists, tables, emphasis, links). A workbook and a deck are for reading only.
 
+📽🐍 `deck_pptx(deck, shell, picture, text_lines=..., arrow_points=...)` is the one writer of a scene editor's deck (text boxes,
+rectangles, ellipses, triangles, arrows; anything else a PNG): the editor checks the deck, measures its text and draws its pictures,
+this says the rest in Office's XML and packs it with `zip_stored` (same deck, same bytes). PySaiyanWeBoo vendors it at a fixed SHA;
+the JS writer in `studio_model.cjs` must write the same bytes (`tests/test_browser_slides.py`).
+
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),
 and `xml_to_structure` is only an optional projection. XML is never routed through HTML

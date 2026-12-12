@@ -185,3 +185,55 @@ def test_legacy_decks_default_to_wrap_without_mutation_and_false_is_preserved():
       originalMissing:!Object.hasOwn(JSON.parse(source).layers[0],'wrap')}));""")
     assert result == {'wrapped': [True, False], 'invalid': True,
                                         'originalMissing': True}
+
+
+def test_python_deck_writer_writes_what_the_js_writer_writes():
+    """🐍 page_ooxml.deck_pptx (the canonical writer) against D.exportPptx on random decks: the same PPTX byte for byte,
+    the same counts and the same refusals. JS checks the deck, measures the text and gives the arrow heads."""
+    import base64, hashlib, random
+    from ironlib.page_ooxml import deck_layer_native, deck_pptx
+
+    rng = random.Random(int(1 + 9 * random.random()) * 10 ** random.randint(3, 9))
+    num = lambda a, b: rng.choice([rng.randint(int(a), int(b)), round(rng.uniform(a, b), rng.randint(0, 6))])
+    color = lambda: rng.choice(["#000000", "#ff8800", "#18A7A1"])
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+    def layer(i):
+        kind = rng.choice(["text", "text", "rect", "ellipse", "triangle", "arrow"])
+        made = {"id": f"l{i}", "kind": kind, "name": rng.choice([f"L{i}", "名前 <&>"]), "x": num(-50, 1280), "y": num(-50, 720),
+                "w": num(8, 1280), "h": num(8, 720), "rotation": num(-360, 360), "opacity": num(0, 1)}
+        if kind == "text":
+            made.update(text=rng.choice(["Title <>&", "本文\nSecond line", "long " * 30, "日本語の長い文章を折り返します。", ""]), fill=color(),
+                        fontSize=num(16, 200), font=rng.choice(["sans", "mono"]), mono=rng.random() < .15, bold=rng.random() < .5,
+                        **({"wrap": rng.random() < .6} if rng.random() < .7 else {}), **({"italic": True} if rng.random() < .3 else {}))
+        else:
+            made.update(fill=rng.choice([color(), "none"]), stroke=color(), strokeWidth=rng.choice([0, num(0, 64)]),
+                        **({"headStyle": rng.choice(["triangle", "beginner"]), "headSize": num(4, 120), "headPlacement": rng.choice(["tip", "middle"])}
+                           if kind == "arrow" and rng.random() < .6 else {}))
+        return made
+
+    decks = [{"schema": "ironmate-slide-deck/1", "title": rng.choice(["My deck", "資料 <1> & $& $$", "bad\x01"]),
+              "slides": [{"schema": "ironmate-image-studio/1", "width": 1280, "height": 720, "background": rng.choice(["#FFFFFF", "none"]),
+                          "layers": [layer(i) for i in range(rng.randint(0, 5))]} for _ in range(rng.randint(1, 3))]} for _ in range(12)]
+    shell = json.loads((ROOT / "ironlib/slide_shell.json").read_text(encoding="utf-8"))
+    made = node("""(async()=>{const crypto=require('node:crypto'),png=Uint8Array.from(Buffer.from(input.png,'base64')),out=[];
+      for(const deck of input.decks){try{const checked=D.validate(deck),layers=checked.slides.flatMap(s=>s.layers),
+        r=await D.exportPptx(deck,()=>png);
+        out.push({checked,sha:crypto.createHash('sha256').update(r.data).digest('hex'),native:r.native,images:r.images,
+          lines:layers.filter(l=>l.kind==='text').map(l=>C.textLayout(l)),
+          points:layers.filter(l=>l.kind==='arrow').map(l=>C.arrowGeometry(l.w,l.h,l.headSize??28,l.headPlacement??'tip').points)});}
+      catch(e){out.push({error:e.message})}}console.log(JSON.stringify(out));})();""",
+               {"decks": decks, "png": base64.b64encode(png).decode()})
+    for deck, js in zip(decks, made):
+        if "error" in js:
+            continue
+        layers = [l for s in js["checked"]["slides"] for l in s["layers"]]
+        lines = iter(js["lines"][[l for l in layers if l["kind"] == "text"].index(l)] for l in layers if l["kind"] == "text" and deck_layer_native(l))
+        points = iter(js["points"][[l for l in layers if l["kind"] == "arrow"].index(l)] for l in layers if l["kind"] == "arrow" and deck_layer_native(l))
+        ours = deck_pptx(js["checked"], shell, lambda l, s: png, text_lines=lambda l: next(lines), arrow_points=lambda l: next(points))
+        assert (hashlib.sha256(ours["data"]).hexdigest(), ours["native"], ours["images"]) == (js["sha"], js["native"], js["images"])
+    refused = [deck for deck, js in zip(decks, made) if "error" in js and "制御文字" in js["error"]]
+    for deck in refused:
+        with pytest.raises(ValueError, match="制御文字"):
+            deck_pptx({**deck, "slides": [{**deck["slides"][0], "layers": []}]}, shell, text_lines=list, arrow_points=list)
+    assert sum("sha" in js for js in made) >= 6, made

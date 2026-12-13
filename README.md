@@ -187,6 +187,11 @@ presentation child and one text-only annotation inside a top-level
 with the presentation. The Markdown fence keeps its stricter unannotated input
 contract.
 
+For a terminal, `mathml_text(source)` reads the same validated MathML as one
+line of plain text: `x₁/2`, `E = mc²`, `√(a + b)`, `[1 2; 3 4]`. Scripts use
+Unicode super- and subscripts where every character has one, otherwise
+`^(…)` and `_(…)`. It is a reading aid, not a typesetter or a TeX converter.
+
 
 The profile keeps its own limits (16 KiB, 256 elements, depth index 24)
 and rejects DTDs, processing instructions, arbitrary attributes, foreign

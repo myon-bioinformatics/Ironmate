@@ -25,6 +25,63 @@ def mathml_fence_html(source: str) -> str:
     return _render_math(_parse_mathml(source))
 
 
+_SUPERSCRIPT = str.maketrans("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ")
+_SUBSCRIPT = str.maketrans("0123456789+-=()aeijox", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑᵢⱼₒₓ")
+_SPACED = frozenset("=+-−±×÷·<>≤≥≠≈≡→←↔⇒⇔∈∉⊂⊆∪∩")
+
+
+def mathml_text(source: str) -> str:
+    """🖥️ The same validated MathML as one line of plain text for a terminal.
+
+    The fence contract is checked first (the same subset and limits as
+    mathml_fence_html). Fractions read a/b, scripts use Unicode super- and
+    subscripts where every character has one (otherwise ^(…) and _(…)), roots
+    read √, and a table reads [a b; c d]. Not a typesetter or a TeX converter.
+    """
+    root = ET.fromstring(_render_math(_parse_mathml(source)))
+
+    def tag(node):
+        return node.tag.rsplit("}", 1)[-1]
+
+    def group(text):
+        return text if len(text) == 1 or text.isalnum() or text[:1] + text[-1:] in ("()", "[]") else f"({text})"
+
+    def script(text, table, mark):
+        text = "".join(text.split())
+        mapped = text.translate(table)
+        if all(a != b for a, b in zip(text, mapped)):
+            return mapped
+        return f"{mark}{text}" if len(text) == 1 else f"{mark}({text})"
+
+    def walk(node):
+        name, kids = tag(node), list(node)
+        if name in ("mi", "mn", "mtext"):
+            return node.text.strip()
+        if name == "mo":
+            symbol = node.text.strip()
+            return f" {symbol} " if symbol in _SPACED else symbol
+        parts = [walk(child) for child in kids]
+        if name in ("math", "mrow", "mtd"):
+            return "".join(parts)
+        if name == "mfrac":
+            return f"{group(parts[0].strip())}/{group(parts[1].strip())}"
+        if name == "msqrt":
+            return "√" + group("".join(parts).strip())
+        if name == "mroot":
+            return script(parts[1], _SUPERSCRIPT, "^") + "√" + group(parts[0].strip())
+        if name in ("msup", "mover"):
+            return parts[0] + script(parts[1], _SUPERSCRIPT, "^")
+        if name in ("msub", "munder"):
+            return parts[0] + script(parts[1], _SUBSCRIPT, "_")
+        if name in ("msubsup", "munderover"):
+            return parts[0] + script(parts[1], _SUBSCRIPT, "_") + script(parts[2], _SUPERSCRIPT, "^")
+        if name == "mtr":
+            return " ".join(parts)
+        return "[" + "; ".join(parts) + "]"  # mtable
+
+    return " ".join(walk(root).split())
+
+
 def _parse_mathml(source: str) -> ET.Element:
     if not isinstance(source, str):
         raise ValueError("MathML fence requires text")

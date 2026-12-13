@@ -4,25 +4,25 @@
     {
       "repository": "myon-bioinformatics/ascii_artist",
       "ref": "main",
-      "commit": "b8baca089cc5c4af614eae880114f8300dcf23c6",
+      "commit": "c2848a8516840de06548544361e0fa0c87d32606",
       "source": "ascii_artist.py",
       "destination": "vendor/ascii_artist.py",
-      "blob_sha": "479728979e186fb20d32e96fe986135706023d99",
-      "sha256": "9caee13f293c222da33e727df32e04404935e7faa7440c8b64ae309e895db89f"
+      "blob_sha": "28af13e494caa7ee172df6364d7d1ef49cea6215",
+      "sha256": "b5c76ed466f5f7c6271c79e7426a5c052f748fc7b9251fe37d318c0ced165db8"
     },
     {
       "repository": "myon-bioinformatics/markdown",
       "ref": "main",
-      "commit": "be93f9578860ae70e2eeba8baa421c66a09040a3",
+      "commit": "c7930661f90bf685d2aa8c93b204ee01b820ec07",
       "source": "markdown.py",
       "destination": "vendor/markdown.py",
-      "blob_sha": "ff4e435b0bdb59058d854917b0f9d2622be94506",
-      "sha256": "1a441521b082f352a461ee23485e9a842ceccb1469a52c547c2d7d6f99d74e28"
+      "blob_sha": "7476db77080d3f9addac3bba7ca177711429322a",
+      "sha256": "fe066b93b2eb74390dbe0403f5949a1f634f8195bc2bbed8672e218a116ad80c"
     },
     {
       "repository": "myon-bioinformatics/ascii_artist",
       "ref": "main",
-      "commit": "b8baca089cc5c4af614eae880114f8300dcf23c6",
+      "commit": "c2848a8516840de06548544361e0fa0c87d32606",
       "source": "LICENSE",
       "destination": "vendor/ascii_artist-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -31,7 +31,7 @@
     {
       "repository": "myon-bioinformatics/markdown",
       "ref": "main",
-      "commit": "be93f9578860ae70e2eeba8baa421c66a09040a3",
+      "commit": "c7930661f90bf685d2aa8c93b204ee01b820ec07",
       "source": "LICENSE",
       "destination": "vendor/markdown-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -202,7 +202,7 @@
     {
       "repository": "myon-bioinformatics/markdown",
       "ref": "main",
-      "commit": "be93f9578860ae70e2eeba8baa421c66a09040a3",
+      "commit": "c7930661f90bf685d2aa8c93b204ee01b820ec07",
       "source": "fixtures/contracts/slide-split.json",
       "destination": "tests/fixtures/markdown-slide-split.json",
       "blob_sha": "f499d10a10e35991a54ffcce2a1ff79f100d6c55",

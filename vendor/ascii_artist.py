@@ -2,7 +2,7 @@
 # metadata: __all__=48 | base_sha=7c21bacfac7b60327b77f9b31a87869ef7838a7e | updated_at=2026-09-23T05:39:43Z
 """ASCII art generation, conversion, layout and text-based diagrams in one standard-library file."""
 
-import argparse, csv, html, json, math, re, sys, unicodedata
+import argparse, csv, hashlib, html, inspect, itertools, json, math, os, re, sys, unicodedata
 from graphlib import CycleError, TopologicalSorter
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
@@ -72,10 +72,19 @@ __all__ = [
     "make_figure",
     "figure_template",
     "validate_figure",
+    "FIGURE_INPUT_FORMATS",
+    "parse_figure",
     "parse_figure_json",
     "figure_html",
+    "figure_text",
+    "FIGURE_TARGETS",
+    "COLOR_LEVELS",
+    "figure_render",
+    "figure_ansi",
+    "render_figure",
     "figure_markdown",
     "figure_fence_html",
+    "figure_fence_renderer",
     "diagram_diff",
     "compare_diagram_figures",
     "validate_grid",
@@ -92,6 +101,8 @@ SUPPORTED = {
         "built-in text-art templates",
         "built-in 5-row banner font (A-Z, 0-9, space and common punctuation)",
         "plain-text tables with display_width-based (CJK-aware) padding",
+        "figure text and ANSI measured in terminal cells: CJK wide characters and emoji (pictographs, VS16, ZWJ"
+        " sequences, flags) are 2 cells",
         "bounded numeric grid with explicit text and cell-color projections",
         "Diagram IR with deterministic flow / branch / tree rendering",
         "lossless Diagram <-> dict / JSON serialization",
@@ -99,6 +110,8 @@ SUPPORTED = {
         "Mermaid / DOT / Markdown-outline subset conversion",
         "JSON tree preview of literal types, commas and indexed arrays with optional caller-owned validation",
         "PySaiyanWeBoo HTML contract v1 document emission for Diagram or text art",
+        "ANSI SGR colour for checklist / card-board / tree / prompt / algorithm / terminal / icon-array / grid / frames / compare / bits / sequence / chat-scene / flow / axis / panel / diagram / set-relation / ui-mock / bento figures"
+        " (16, 256 or truecolor; an explicit color=auto is NO_COLOR, FORCE_COLOR, TERM and TTY aware)",
     ],
     "llm_adapter": [
         "plain callable generator",
@@ -123,7 +136,6 @@ UNSUPPORTED = {
         "automatic monospace capability detection",
     ],
     "rendering": [
-        "ANSI color rendering",
         "terminal capability negotiation",
         "image/raster rendering or image decoding",
         "banner glyphs outside the built-in A-Z / 0-9 / punctuation set",
@@ -899,6 +911,45 @@ def display_width(text: str) -> int:
         width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
     return width
 
+
+
+# Terminal figures (figure_text and figure_render's text and ansi) measure with _cell_width; display_width stays as it
+# is for generate_box, render_table and render_diagram, whose output must not move (spec §21.4).
+def _cell_width(text):
+    """Terminal cells of authored text as an emoji-capable terminal draws it (spec §24.3): wide and fullwidth
+    characters and pictographs (U+1F300-1FAFF, even the ones without default emoji presentation such as 🖼) are 2; a
+    character followed by VS16 (U+FE0F) is 2; a ZWJ sequence, a skin-tone modifier on its base and a pair of regional
+    indicators (a flag) count as one 2-cell glyph; combining, format and other zero-width marks are 0; the rest is
+    1, ambiguous-width characters included."""
+    width, last, joined, flag, emoji = 0, 0, False, False, False
+    for ch in text:
+        code = ord(ch)
+        category = unicodedata.category(ch)
+        pictograph = category == "So" and (0x2600 <= code <= 0x27BF or 0x1F300 <= code <= 0x1FAFF)
+        if ch == "\u200d":
+            joined = emoji
+            continue
+        if ch == "\ufe0f":
+            width, last = width + (1 if last == 1 else 0), 2 if last else 0
+            continue
+        if unicodedata.combining(ch) or category in ("Mn", "Me", "Cf"):
+            continue
+        # Width alone isn't evidence of an emoji sequence: don't hide CJK or Latin text.
+        if (joined and pictograph) or (0x1F3FB <= code <= 0x1F3FF and emoji):
+            joined = False
+            continue
+        joined = False
+        emoji = pictograph
+        if 0x1F1E6 <= code <= 0x1F1FF:
+            flag = not flag
+            if not flag:
+                continue
+        else:
+            flag = False
+        last = 2 if (unicodedata.east_asian_width(ch) in ("W", "F") or 0x1F300 <= code <= 0x1FAFF
+                     or 0x1F1E6 <= code <= 0x1F1FF) else 1
+        width += last
+    return width
 
 def _box_padding(padding: int | tuple[int, int]) -> tuple[int, int]:
     """Return (horizontal, vertical) padding. A single int is horizontal only."""
@@ -1848,7 +1899,7 @@ def patch_flow_workspace(workspace, operations):
 # contract; every concrete figure continues to use its canonical validator
 # and renderer. Neither Markdown nor consumers need to duplicate layout code.
 FIGURE_SCHEMA = "ascii-artist-figure/1"
-FIGURE_KINDS = ("flow", "axis", "checklist", "diagram", "grid", "panel", "set-relation")
+FIGURE_KINDS = ("flow", "axis", "checklist", "diagram", "grid", "panel", "set-relation", "card-board", "frames", "chat-scene", "sequence", "bits", "icon-array", "compare", "tree", "prompt", "terminal", "algorithm", "ui-mock", "bento")
 
 
 def _strict_json(source, *, name):
@@ -1970,7 +2021,7 @@ def _figure_url(value):
 
 def validate_checklist(spec):
     """Validate a domain-neutral, grouped list of recorded statuses."""
-    _figure_fields(spec, ("title", "sections"), ("caption", "align"))
+    _figure_fields(spec, ("title", "sections"), ("caption", "align", "progress"))
     groups = spec["sections"]
     if type(groups) is not list or not 1 <= len(groups) <= 12:
         raise ValueError("checklist needs 1..12 sections")
@@ -1982,6 +2033,10 @@ def validate_checklist(spec):
         "align": align,
         "sections": [],
     }
+    if "progress" in spec:
+        if type(spec["progress"]) is not bool:
+            raise ValueError("checklist progress must be boolean")
+        result["progress"] = spec["progress"]
     total = 0
     for group in groups:
         _figure_fields(group, ("heading", "items"))
@@ -2008,25 +2063,50 @@ def validate_checklist(spec):
     return result
 
 
+_CHECKLIST_STYLES = {"done": ("✓", "#228466", "success"), "doing": ("◐", "#b17b2b", "warning"),
+                     "todo": ("○", "#777", "neutral"), "blocked": ("×", "#c44747", "danger"),
+                     "info": ("•", "#607ea7", "info")}
+
+# The inline colours above were picked for a white page and fall below 4.5:1 on the
+# dark theme and on bento cards. They stay first so the terminal remap still finds
+# them. light-dark() follows color-scheme, which a dark host page may not set, so
+# each mark instead gets a dark colour on its own white chip, whatever the page.
+# The terminal remap sets the mark colour with !important and clears the chip.
+_CHECKLIST_MARK_COLORS = {"done": "#1f785d", "doing": "#8e6222", "todo": "#6b6b6b",
+                          "blocked": "#be3d3d", "info": "#516c92"}
+_CHECKLIST_CHIP = ";background:#fff;border-radius:.2em"
+
+def _checklist_counts(data):
+    """Count explicitly recorded done rows, not inferred CI or task state."""
+    done = total = 0
+    for group in data["sections"]:
+        for item in group["items"]:
+            done += item["state"] == "done"
+            total += 1
+    return done, total
+
+
 def checklist_html(spec):
     """Escaped, accessible status-list fragment; never infer completion."""
     data = validate_checklist(spec)
     esc = lambda x: html.escape(x, quote=True)
-    colors = {"done": ("✓", "#228466"), "doing": ("◐", "#b17b2b"),
-              "todo": ("○", "#777"), "blocked": ("×", "#c44747"),
-              "info": ("•", "#607ea7")}
     parts = [
         '<figure class="ascii-artist-checklist" '
         'style="max-width:52rem;min-width:0;margin:1rem auto;overflow-wrap:anywhere;'
         f'text-align:{data["align"]}">',
         f'<figcaption style="font-weight:700;font-size:1.2em">{esc(data["title"])}</figcaption>',
     ]
+    if data.get("progress"):
+        done, total = _checklist_counts(data)
+        parts.append(f'<div><strong style="font-size:1.5em">{done}/{total}</strong>'
+                     f'<progress aria-label="Completed checklist items" value="{done}" max="{total}" '
+                     f'style="display:block;width:100%;accent-color:#228466">{done}/{total}</progress></div>')
     for group in data["sections"]:
         parts.append('<section style="margin:1em 0">')
         parts.append(f'<h3 style="margin:.4em 0">{esc(group["heading"])}</h3>')
         parts.append('<ul style="padding:0;list-style:none;display:grid;gap:.8em">')
         for item in group["items"]:
-            symbol, color = colors[item["state"]]
+            symbol, color, _ = _CHECKLIST_STYLES[item["state"]]
             label = esc(item["label"])
             if "url" in item:
                 label = (f'<a href="{esc(item["url"])}" rel="noopener noreferrer">'
@@ -2034,7 +2114,8 @@ def checklist_html(spec):
             parts.append('<li data-state="' + item["state"]
                          + '" style="display:flex;align-items:flex-start;gap:.6rem;text-align:left">')
             parts.append('<span aria-label="' + item["state"]
-                         + '" style="flex:none;font-weight:700;color:' + color + '">'
+                         + '" style="flex:none;font-weight:700;color:' + color + ';color:'
+                         + _CHECKLIST_MARK_COLORS[item["state"]] + _CHECKLIST_CHIP + '">'
                          + symbol + '</span>')
             parts.append('<div style="min-width:0">')
             parts.append('<strong>' + label + '</strong>')
@@ -2387,10 +2468,831 @@ def _card_diagram_html(data):
             + render_rows(data["rows"]) + caption + "</figure>")
 
 
+# A compact left-to-right strip is one more static view of explicit stages.
+# Rows are stages; return and skip relations are listed below the stages and
+# never drawn as inferred routes. Only layout "strip" accepts these fields.
+_STRIP_SHAPES = ("decision", "barrier", "meter", "chip")
+
+_STRIP_CSS = """
+.aa-strip-box{container-type:inline-size;min-width:0;overflow-wrap:anywhere}
+.aa-strip-box *{box-sizing:border-box}
+.aa-strip{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.35rem;min-width:0}
+.aa-strip-stage{display:flex;flex-direction:column;gap:.3rem;min-width:0}
+.aa-strip-node{position:relative;min-width:0;padding:.3rem .5rem;border:2px solid var(--aa-c);border-radius:.6rem;background:color-mix(in srgb,var(--aa-c) 10%,transparent);text-align:center;font-size:.8em;font-weight:650;line-height:1.35}
+.aa-strip-node small{display:block;font-weight:700;font-size:.85em}
+.aa-strip-arrow{display:flex;flex-direction:column;align-items:center;color:var(--ui-muted,currentColor);font-size:.8em;line-height:1.2}
+.aa-strip-arrow::before{content:"→"}
+.aa-strip-arrow[data-strip-style="dashed"]::before{content:"⇢"}
+.aa-strip-arrow small{font-size:.75em;max-width:6em;text-align:center}
+.aa-strip-decision{border:0;background:none;padding:.55rem .9rem;z-index:0}
+.aa-strip-decision::before{content:"";position:absolute;inset:50% auto auto 50%;width:72%;aspect-ratio:1;max-height:100%;translate:-50% -50%;rotate:45deg;border:2px solid var(--aa-c);background:color-mix(in srgb,var(--aa-c) 10%,transparent);z-index:-1}
+.aa-strip-barrier{border-style:dashed;background:repeating-linear-gradient(135deg,transparent 0 4px,color-mix(in srgb,var(--aa-c) 14%,transparent) 4px 8px)}
+.aa-strip-meter{display:grid;gap:.2rem;min-width:5.5rem}
+.aa-strip-bar{display:block;height:.55rem;border:1px solid var(--aa-c);border-radius:999px;overflow:hidden}
+.aa-strip-bar i{display:block;height:100%;background:var(--aa-c)}
+.aa-strip-rails{display:flex;flex-wrap:wrap;justify-content:center;gap:.25rem;margin:.35rem 0 0;padding:0;list-style:none;font-size:.75em;color:var(--ui-muted,currentColor)}
+.aa-strip-rails li{padding:.05em .6em;border:1px dashed currentColor;border-radius:999px}
+.aa-strip-rails li[data-strip-style="solid"]{border-style:solid}
+@container (max-width:14rem){.aa-strip{flex-direction:column}.aa-strip-arrow::before{content:"↓"}.aa-strip-arrow[data-strip-style="dashed"]::before{content:"⇣"}.aa-strip-stage{flex-direction:row;flex-wrap:wrap;justify-content:center}}
+"""
+
+# Extras (meter threshold/display, chip, active/chosen, boxes, in-node items) add
+# their rules only when a strip uses them, so every other strip keeps its bytes.
+_STRIP_EXTRA_CSS = """
+.aa-strip-chip{padding:.1rem .5rem;border-radius:999px;font-size:.75em}
+.aa-strip-active,.aa-strip-chosen{border-width:4px;font-weight:750}
+.aa-strip-chosen{border-style:double}
+.aa-strip-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.aa-strip-bar{position:relative}
+.aa-strip-tick{position:absolute;top:-1px;bottom:-1px;width:2px;margin-left:-1px;background:var(--ui-fg,#111);box-shadow:0 0 0 1px var(--ui-bg,#fff)}
+.aa-strip-items{margin:.2rem 0 0;padding:0;list-style:none;text-align:start;font-weight:600}
+.aa-strip-items li::before{content:"◇ "}
+.aa-strip-group{display:flex;flex-wrap:wrap;justify-content:center;gap:.3rem;min-width:0;padding:.3rem .4rem;border:2px dashed var(--aa-c);border-radius:.8rem}
+.aa-strip-group-label{flex:0 0 100%;text-align:center;font-size:.7em;font-weight:700;color:var(--aa-c)}
+"""
+
+
+def _strip_css(diagrams):
+    """Base strip CSS, plus the extras when any of the diagrams uses one."""
+    if any("boxes" in d or any(n.get("shape") == "chip" or any(k in n for k in _STRIP_EXTRA_KEYS)
+                               for n in d["nodes"]) for d in diagrams):
+        return _STRIP_CSS + _STRIP_EXTRA_CSS
+    return _STRIP_CSS
+
+
+_STRIP_EXTRA_KEYS = ("threshold", "display", "active", "chosen", "items")
+
+
+def _strip_unset(raw, key):
+    """A TOON table spells an empty cell as ''; treat it like an omitted field."""
+    return raw.get(key, "") == ""
+
+
+def _validate_strip_diagram(spec):
+    _figure_fields(spec, ("title", "nodes", "rows", "layout"), ("edges", "caption", "boxes"))
+    title = _flow_label(spec["title"], length=120)
+    raw_nodes, raw_edges = spec["nodes"], spec.get("edges", [])
+    if type(raw_nodes) is not list or not 1 <= len(raw_nodes) <= 64:
+        raise ValueError("diagram needs 1..64 nodes")
+    if type(raw_edges) is not list or len(raw_edges) > 256:
+        raise ValueError("diagram allows at most 256 edges")
+    nodes, edges, seen_edges = [], [], set()
+    for raw in raw_nodes:
+        _figure_fields(raw, ("id", "label"), ("note", "tone", "icon", "shape", "value",
+                                              "threshold", "display", "active", "chosen", "items"))
+        node = {
+            "id": _flow_label(raw["id"], length=120),
+            "label": _flow_label(raw["label"], length=240),
+            "note": _flow_label(raw.get("note", ""), required=False),
+            "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                raw["tone"], tuple(_CARD_DIAGRAM_TONES), "diagram tone"),
+            "icon": _flow_label(raw.get("icon", ""), required=False, length=16),
+        }
+        if not _strip_unset(raw, "shape"):
+            node["shape"] = _axis_choice(raw["shape"], _STRIP_SHAPES, "strip shape")
+        if node.get("shape") == "meter":
+            value = raw.get("value", "")
+            if type(value) is not int or not 0 <= value <= 100:
+                raise ValueError("strip meter needs an integer value in 0..100")
+            node["value"] = value
+        elif not _strip_unset(raw, "value"):
+            raise ValueError("strip value is only for meter nodes")
+        for key in ("threshold", "display"):
+            if _strip_unset(raw, key):
+                continue
+            if node.get("shape") != "meter":
+                raise ValueError(f"strip {key} is only for meter nodes")
+            if key == "display":
+                # The author's text (for example a score and a verdict); never computed.
+                node[key] = _flow_label(raw[key], length=40)
+            elif type(raw[key]) is not int or not 0 <= raw[key] <= 100:
+                raise ValueError("strip threshold must be an integer in 0..100")
+            else:
+                node[key] = raw[key]
+        for key in ("active", "chosen"):
+            if not _strip_unset(raw, key):
+                if type(raw[key]) is not bool:
+                    raise ValueError(f"strip {key} must be a boolean")
+                if raw[key]:
+                    node[key] = True
+        if node.get("active") and node.get("chosen"):
+            raise ValueError("strip node cannot be both active and chosen")
+        if "items" in raw:
+            items = raw["items"]
+            if node.get("shape") == "meter" or type(items) is not list or not 1 <= len(items) <= 8:
+                raise ValueError("strip items are 1..8 short texts on a non-meter node")
+            node["items"] = [_flow_label(item, length=80) for item in items]
+        nodes.append(node)
+    for raw in raw_edges:
+        _figure_fields(raw, ("source", "target"), ("label", "style", "tone", "return", "limit", "skip"))
+        edge = {
+            "source": _flow_label(raw["source"], length=120),
+            "target": _flow_label(raw["target"], length=120),
+            "label": _flow_label(raw.get("label", ""), required=False, length=120),
+        }
+        if not _strip_unset(raw, "style"):
+            edge["style"] = _axis_choice(raw["style"], ("solid", "dashed"), "diagram edge style")
+        if not _strip_unset(raw, "tone"):
+            edge["tone"] = _axis_choice(raw["tone"], tuple(_CARD_DIAGRAM_TONES), "diagram edge tone")
+        for key in ("return", "skip"):
+            if not _strip_unset(raw, key):
+                if type(raw[key]) is not bool:
+                    raise ValueError("strip edge return and skip must be booleans")
+                if raw[key]:
+                    edge[key] = True
+        if edge.get("return") and edge.get("skip"):
+            raise ValueError("strip edge cannot both return and skip")
+        if not _strip_unset(raw, "limit"):
+            if not edge.get("return"):
+                raise ValueError("strip limit requires a return edge")
+            if type(raw["limit"]) is not int or not 1 <= raw["limit"] <= 99:
+                raise ValueError("strip limit must be an integer in 1..99")
+            edge["limit"] = raw["limit"]
+        key = (edge["source"], edge["target"], edge["label"])
+        if key in seen_edges:
+            raise ValueError("duplicate diagram edge")
+        seen_edges.add(key)
+        edges.append(edge)
+    # Forward and skip edges keep the canonical DAG check; only an explicit
+    # return edge may point back, and its endpoints must still exist.
+    diagram([Node(n["id"], n["label"]) for n in nodes],
+            [(e["source"], e["target"]) for e in edges if not e.get("return")])
+    known = {n["id"] for n in nodes}
+    if any(e["source"] not in known or e["target"] not in known for e in edges):
+        raise ValueError("every edge endpoint must reference a known node")
+    rows, stage = spec["rows"], {}
+    if type(rows) is not list or not 1 <= len(rows) <= 64:
+        raise ValueError("strip rows must be a nonempty list of at most 64 stages")
+    for index, row in enumerate(rows):
+        if type(row) is not list or not 1 <= len(row) <= 64:
+            raise ValueError("diagram row needs 1..64 node IDs")
+        for identity in row:
+            if type(identity) is not str or identity not in known:
+                raise ValueError("diagram row references unknown node")
+            if identity in stage:
+                raise ValueError("diagram node placed more than once (or containment cycle)")
+            stage[identity] = index
+    if stage.keys() != known:
+        raise ValueError("every diagram node must be placed exactly once")
+    for edge in edges:
+        gap = stage[edge["target"]] - stage[edge["source"]]
+        if edge.get("return"):
+            fits = gap <= 0
+        elif edge.get("skip"):
+            fits = gap >= 2
+        else:
+            fits = gap == 1
+        if not fits:
+            raise ValueError("strip edges reach the next stage; mark backward edges "
+                             "return and edges to later stages skip")
+    result = {"title": title, "layout": "strip", "nodes": nodes, "edges": edges,
+              "rows": [list(row) for row in rows]}
+    if "boxes" in spec:
+        result["boxes"] = _validate_strip_boxes(spec["boxes"], stage)
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _validate_strip_boxes(raw_boxes, stage):
+    """Frames around nodes of one stage; a node belongs to at most one frame."""
+    if type(raw_boxes) is not list or not 1 <= len(raw_boxes) <= 16:
+        raise ValueError("strip boxes are 1..16 frames")
+    boxes, framed = [], set()
+    for raw in raw_boxes:
+        _figure_fields(raw, ("label", "members"), ("tone",))
+        members = raw["members"]
+        if type(members) is not list or not 1 <= len(members) <= 16:
+            raise ValueError("strip box needs 1..16 members")
+        for identity in members:
+            if type(identity) is not str or identity not in stage:
+                raise ValueError("strip box references unknown node")
+            if identity in framed:
+                raise ValueError("strip node is in more than one box")
+            framed.add(identity)
+        if len({stage[identity] for identity in members}) != 1:
+            raise ValueError("strip box members must share one stage")
+        boxes.append({"label": _flow_label(raw["label"], length=60),
+                      "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                          raw["tone"], tuple(_CARD_DIAGRAM_TONES), "strip box tone"),
+                      "members": list(members)})
+    return boxes
+
+
+def _strip_body_html(data):
+    """Static stages, arrows and rails; the CSS is supplied once by the caller."""
+    esc = html.escape
+    nodes = {n["id"]: n for n in data["nodes"]}
+    counts = {}
+    for n in nodes.values():
+        counts[n["label"]] = counts.get(n["label"], 0) + 1
+
+    def name(identity):
+        n = nodes[identity]
+        return n["label"] + (f' [{identity}]' if counts[n["label"]] > 1 else "")
+
+    def edge_attrs(edge):
+        attrs = f' data-strip-style="{edge["style"]}"' if "style" in edge else ""
+        if edge.get("tone", "neutral") != "neutral":
+            attrs += f' style="color:{_CARD_DIAGRAM_TONES[edge["tone"]]}"'
+        return attrs
+
+    def node_html(n):
+        shape = n.get("shape")
+        emphasis = "active" if n.get("active") else "chosen" if n.get("chosen") else ""
+        attrs = ('class="aa-strip-node' + (f' aa-strip-{shape}' if shape else "")
+                 + (f' aa-strip-{emphasis}' if emphasis else "") + '" data-strip-node="'
+                 + esc(n["id"], quote=True) + '"' + (f' data-strip-{emphasis}=""' if emphasis else "")
+                 + f' style="--aa-c:{_CARD_DIAGRAM_TONES[n["tone"]]}"')
+        text = (esc(n["icon"]) + " " if n["icon"] else "") + esc(n["label"])
+        if emphasis:
+            text = ('<span aria-hidden="true">' + ("▶" if emphasis == "active" else "✓") + ' </span>'
+                    + text + '<span class="aa-strip-sr">'
+                    + ("（いま動作中）" if emphasis == "active" else "（選択）") + '</span>')
+        note = f'<small>{esc(n["note"])}</small>' if n["note"] else ""
+        if shape == "meter":
+            value = n["value"]
+            shown = n.get("display") or f"{value}%"
+            threshold = n.get("threshold")
+            valuetext = f' aria-valuetext="{esc(shown, quote=True)}"' if "display" in n else ""
+            limit = f"（しきい値 {threshold}%）" if threshold is not None else ""
+            tick = (f'<b class="aa-strip-tick" style="left:{threshold}%"></b>'
+                    if threshold is not None else "")
+            return (f'<div {attrs} role="meter" aria-valuenow="{value}" aria-valuemin="0" '
+                    f'aria-valuemax="100"{valuetext} aria-label="{esc(name(n["id"]) + " " + shown + limit, quote=True)}">'
+                    f'<span>{text} {esc(shown)}</span><span class="aa-strip-bar">'
+                    f'<i style="width:{value}%"></i>{tick}</span>{note}</div>')
+        items = ('<ul class="aa-strip-items">' + "".join(f'<li>{esc(item)}</li>' for item in n["items"])
+                 + '</ul>') if "items" in n else ""
+        return f'<div {attrs}>{text}{note}{items}</div>'
+
+    box_of = {identity: box for box in data.get("boxes", ()) for identity in box["members"]}
+
+    def stage_html(row):
+        out, framed = [], set()
+        for identity in row:
+            box = box_of.get(identity)
+            if box is None:
+                out.append(node_html(nodes[identity]))
+            elif id(box) not in framed:
+                framed.add(id(box))
+                out.append('<div class="aa-strip-group" role="group" aria-label="' + esc(box["label"], quote=True)
+                           + f'" style="--aa-c:{_CARD_DIAGRAM_TONES[box["tone"]]}"><span class="aa-strip-group-label">'
+                           + esc(box["label"]) + "</span>"
+                           + "".join(node_html(nodes[i]) for i in row if box_of.get(i) is box) + "</div>")
+        return "".join(out)
+
+    relations = "、".join(
+        name(e["source"]) + " → " + name(e["target"]) + (f'（{e["label"]}）' if e["label"] else "")
+        for e in data["edges"])
+    label = data["title"] + ("：" + relations if relations else "")
+    stage = {identity: i for i, row in enumerate(data["rows"]) for identity in row}
+    forward = [e for e in data["edges"] if not e.get("return") and not e.get("skip")]
+    parts = ['<div class="aa-strip-box"><div class="aa-strip" role="group" aria-label="'
+             + esc(label, quote=True) + '">']
+    for index, row in enumerate(data["rows"]):
+        if index:
+            between = [e for e in forward if stage[e["source"]] == index - 1]
+            shown = next((e for e in between if e["label"]), between[0] if between else None)
+            attrs = edge_attrs(shown) if shown else ""
+            small = f'<small>{esc(shown["label"])}</small>' if shown and shown["label"] else ""
+            parts.append(f'<span class="aa-strip-arrow" aria-hidden="true"{attrs}>{small}</span>')
+        parts.append('<div class="aa-strip-stage">' + stage_html(row) + "</div>")
+    parts.append("</div>")
+    rails = [e for e in data["edges"] if e.get("return") or e.get("skip")]
+    if rails:
+        parts.append('<ul class="aa-strip-rails">')
+        for edge in rails:
+            kind = "return" if edge.get("return") else "skip"
+            text = edge["label"] or name(edge["source"]) + " → " + name(edge["target"])
+            limit = f' · 上限 {edge["limit"]}回' if "limit" in edge else ""
+            parts.append(f'<li data-strip-rail="{kind}"{edge_attrs(edge)}>'
+                         + ("↺ " if kind == "return" else "↷ ") + esc(text) + limit + "</li>")
+        parts.append("</ul>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def _strip_diagram_html(data):
+    esc = html.escape
+    caption = '<p>' + esc(data["caption"]) + '</p>' if data.get("caption") else ""
+    return ('<figure class="ascii-artist-strip-diagram" style="min-width:0;max-width:100%;margin:1rem 0">'
+            '<style>' + _strip_css([data]) + '</style>'
+            '<figcaption style="font-weight:700;text-align:center">' + esc(data["title"])
+            + '</figcaption>' + _strip_body_html(data) + caption + '</figure>')
+
+
+# A board of small cards with a badge, one to three caption lines, an optional
+# strip diagram and the facts of one shared table. The grid and the table are
+# two projections of the same validated cards; nothing is written twice.
+_BOARD_SOLID = dict(_CARD_DIAGRAM_TONES, neutral="#617083")
+_BOARD_SCALE_TONES = {2: ("success", "danger"), 3: ("success", "warning", "danger")}
+
+_BOARD_CSS = """
+.aa-board{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-board *{box-sizing:border-box}
+.aa-board>figcaption{font-weight:700;font-size:1.15em}
+.aa-board>p{margin:.25rem 0}
+.aa-board-legend{display:flex;flex-wrap:wrap;gap:.35rem .75rem;margin:.5rem 0 1rem;padding:0;list-style:none;font-size:.85em}
+.aa-board-legend li{display:inline-flex;align-items:center;gap:.3rem;min-width:0}
+.aa-board-mark{display:inline-grid;place-items:center;min-width:1.4em;height:1.4em;border:2px solid var(--aa-c);border-radius:.4em;color:var(--aa-c);font-weight:700;line-height:1}
+.aa-board-grid{display:grid;gap:.75rem;margin:0;padding:0;list-style:none}
+.aa-board-card{min-width:0;display:flex;flex-direction:column;gap:.5rem;padding:.75rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.85rem;background:var(--ui-panel,transparent)}
+.aa-board-head{display:flex;align-items:flex-start;justify-content:space-between;gap:.5rem;min-width:0}
+.aa-board-head strong{min-width:0;font-weight:750}
+.aa-board-badge{flex:none;max-width:55%;padding:.1em .6em;border-radius:999px;background:var(--aa-c);color:#fff;font-size:.75em;font-weight:700;line-height:1.6;text-align:center}
+.aa-board-body{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:.5rem 0}
+.aa-board-line{margin:0;font-size:.85em;line-height:1.5}
+.aa-board-warn{color:color-mix(in srgb,#c2410c 85%,var(--ui-fg,currentColor));font-weight:600}
+.aa-board-tip{color:color-mix(in srgb,#318ca8 85%,var(--ui-fg,currentColor))}
+.aa-board-tags{display:inline-flex;flex-wrap:wrap;gap:.25rem;margin-inline-start:.5rem;vertical-align:middle}
+.aa-board-tag{padding:0 .5em;border:1px solid var(--ui-border,#c9ced6);border-radius:999px;font-size:.7em;font-weight:600}
+.aa-board-head a{color:inherit}
+.aa-board-footer{margin:.75rem 0 0;font-size:.8em;color:var(--ui-muted,currentColor)}
+.aa-board-rows{grid-template-columns:minmax(0,1fr)}
+.aa-board-rows .aa-board-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));align-items:center;gap:.5rem .75rem}
+.aa-board-text{display:flex;flex-direction:column;gap:.5rem;min-width:0}
+.aa-board-tablewrap{container-type:inline-size;min-width:0;margin-top:1.25rem}
+.aa-board-table{width:100%;border-collapse:collapse}
+.aa-board-table caption{text-align:left;font-weight:700;padding:.25rem 0}
+.aa-board-table th,.aa-board-table td{padding:.4rem .5rem;border:1px solid var(--ui-border,#c9ced6);text-align:left;vertical-align:top}
+.aa-board-pill{display:inline-block;padding:0 .6em;border-radius:999px;background:var(--aa-c);color:#fff;font-weight:700;font-size:.85em}
+@container (max-width:40rem){.aa-board-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.aa-board-table,.aa-board-table tbody,.aa-board-table tr,.aa-board-table th,.aa-board-table td{display:block;width:100%}.aa-board-table tr{margin:0 0 .6rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem}.aa-board-table th,.aa-board-table td{border:0;border-bottom:1px solid color-mix(in srgb,var(--ui-border,#c9ced6) 50%,transparent)}.aa-board-table th::before,.aa-board-table td::before{content:attr(data-label) "：";font-weight:700}}
+"""
+
+
+_BOARD_LINE_CLASS = {"plain": "", "warn": " aa-board-warn", "tip": " aa-board-tip"}
+# Written only when the board has groups, so boards without them keep their bytes.
+_BOARD_GROUP_CSS = """
+.aa-board-group{grid-column:1/-1;min-width:0;margin:.4rem 0 -.25rem;padding:0 0 .2rem;border-bottom:1px solid var(--ui-border,#c9ced6)}
+.aa-board-group>h5{margin:0;font-size:1em;font-weight:750}
+"""
+
+
+def _board_strong(text):
+    """Escape a caption line; only paired, nonempty **word** spans become <strong>."""
+    pieces = text.split("**")
+    if len(pieces) % 2 == 0:
+        pieces[-2:] = [pieces[-2] + "**" + pieces[-1]]
+    out = []
+    for index, piece in enumerate(pieces):
+        if index % 2 and piece:
+            out.append("<strong>" + html.escape(piece) + "</strong>")
+        elif index % 2:
+            out.append("****")
+        else:
+            out.append(html.escape(piece))
+    return "".join(out)
+
+
+def _validate_board_table(raw):
+    _figure_fields(raw, ("columns",), ("title", "scale", "row_label"))
+    columns, keys = raw["columns"], set()
+    if type(columns) is not list or not 1 <= len(columns) <= 6:
+        raise ValueError("card-board table needs 1..6 columns")
+    table = {"row_label": "パターン", "columns": []}
+    if "title" in raw:
+        table["title"] = _flow_label(raw["title"], length=120)
+    if "row_label" in raw:
+        table["row_label"] = _flow_label(raw["row_label"], length=40)
+    for column in columns:
+        _figure_fields(column, ("key", "label"), ("scale",))
+        item = {"key": _flow_label(column["key"], length=40),
+                "label": _flow_label(column["label"], length=120),
+                "scale": "text" if _strip_unset(column, "scale") else _axis_choice(
+                    column["scale"], ("text", "ordinal"), "card-board column scale")}
+        if item["key"] in keys:
+            raise ValueError("duplicate card-board table column")
+        keys.add(item["key"])
+        table["columns"].append(item)
+    ordinal = any(c["scale"] == "ordinal" for c in table["columns"])
+    if ordinal != ("scale" in raw):
+        raise ValueError("card-board table scale is required exactly when a column is ordinal")
+    if ordinal:
+        scale = raw["scale"]
+        if type(scale) is not list or len(scale) not in _BOARD_SCALE_TONES:
+            raise ValueError("card-board table scale needs 2 or 3 levels")
+        table["scale"] = [_flow_label(level, length=40) for level in scale]
+        if len(set(table["scale"])) != len(scale):
+            raise ValueError("duplicate card-board scale level")
+    return table
+
+
+def _validate_card_board(spec):
+    _figure_fields(spec, ("title", "cards"), ("caption", "legend", "columns", "table", "layout",
+                                              "numbered", "tags", "footer", "groups"))
+    result = {"title": _flow_label(spec["title"], length=120),
+              "layout": "grid" if _strip_unset(spec, "layout") else _axis_choice(
+                  spec["layout"], ("grid", "rows"), "card-board layout"),
+              "numbered": spec.get("numbered", False)}
+    if type(result["numbered"]) is not bool:
+        raise ValueError("card-board numbered must be a boolean")
+    for key in ("caption", "footer"):
+        if key in spec:
+            result[key] = _flow_label(spec[key], required=False)
+    tags = spec.get("tags", [])
+    if type(tags) is not list or len(tags) > 8:
+        raise ValueError("card-board tags allow at most 8 entries")
+    result["tags"] = [_flow_label(tag, length=40) for tag in tags]
+    legend, keys = spec.get("legend", []), set()
+    if type(legend) is not list or len(legend) > 8:
+        raise ValueError("card-board legend allows at most 8 entries")
+    result["legend"] = []
+    for raw in legend:
+        _figure_fields(raw, ("key", "label", "tone", "mark"))
+        entry = {"key": _flow_label(raw["key"], length=40),
+                 "label": _flow_label(raw["label"], length=120),
+                 "tone": _axis_choice(raw["tone"], tuple(_CARD_DIAGRAM_TONES), "card-board legend tone"),
+                 "mark": _flow_label(raw["mark"], length=16)}
+        if len(_clusters(entry["mark"])) > 2:
+            raise ValueError("card-board legend mark must be 1 or 2 characters")
+        if entry["key"] in keys:
+            raise ValueError("duplicate card-board legend key")
+        keys.add(entry["key"])
+        result["legend"].append(entry)
+    if result["layout"] == "grid":
+        columns = spec.get("columns", 4)
+        if type(columns) is not int or not 1 <= columns <= 4:
+            raise ValueError("card-board columns must be 1..4")
+        result["columns"] = columns
+    elif "columns" in spec:
+        raise ValueError("card-board columns are only for layout grid")
+    table = _validate_board_table(spec["table"]) if "table" in spec else None
+    cards, ids = spec["cards"], set()
+    if type(cards) is not list or not 1 <= len(cards) <= 16:
+        raise ValueError("card-board needs 1..16 cards")
+    result["cards"] = []
+    for raw in cards:
+        _figure_fields(raw, ("id", "title", "lines"), ("badge", "badge_tone", "diagram", "ui-mock", "facts", "href"))
+        card = {"id": _flow_label(raw["id"], length=120),
+                "title": _flow_label(raw["title"], length=120),
+                "badge": _flow_label(raw.get("badge", ""), required=False, length=40),
+                "badge_tone": "info" if _strip_unset(raw, "badge_tone") else _axis_choice(
+                    raw["badge_tone"], tuple(_CARD_DIAGRAM_TONES), "card-board badge tone"),
+                "lines": []}
+        if "href" in raw:
+            card["href"] = _figure_url(raw["href"])
+        if card["id"] in ids:
+            raise ValueError("duplicate card-board card id")
+        ids.add(card["id"])
+        if type(raw["lines"]) is not list or not 1 <= len(raw["lines"]) <= 3:
+            raise ValueError("card-board card needs 1..3 lines")
+        for line in raw["lines"]:
+            _figure_fields(line, ("text",), ("tone",))
+            card["lines"].append({
+                "text": _flow_label(line["text"]),
+                "tone": "plain" if _strip_unset(line, "tone") else _axis_choice(
+                    line["tone"], ("plain", "warn", "tip"), "card-board line tone")})
+        if "diagram" in raw:
+            if type(raw["diagram"]) is not dict or raw["diagram"].get("layout") != "strip":
+                raise ValueError("card-board diagrams use layout strip")
+            card["diagram"] = _validate_strip_diagram({"title": card["title"], **raw["diagram"]})
+        if "ui-mock" in raw:
+            if type(raw["ui-mock"]) is not dict or "diagram" in raw:
+                raise ValueError("a card-board card takes one ui-mock object or one strip diagram")
+            card["ui-mock"] = _validate_ui_mock({"title": card["title"], **raw["ui-mock"]})
+        if table is None:
+            if "facts" in raw:
+                raise ValueError("card-board facts require a table")
+        else:
+            facts = raw.get("facts")
+            if type(facts) is not dict or facts.keys() != {c["key"] for c in table["columns"]}:
+                raise ValueError("card-board facts must match the table columns")
+            card["facts"] = {}
+            for column in table["columns"]:
+                value = _flow_label(facts[column["key"]], required=False)
+                if column["scale"] == "ordinal" and value not in table["scale"]:
+                    raise ValueError("card-board ordinal value is not in the table scale")
+                card["facts"][column["key"]] = value
+        result["cards"].append(card)
+    if table is not None:
+        result["table"] = table
+    if "groups" in spec:
+        _board_groups(spec["groups"], result)
+    return result
+
+
+def _board_groups(raw_groups, result):
+    """Each card id in exactly one group; the cards are reordered group by group, in each group's ids order."""
+    if type(raw_groups) is not list or not 1 <= len(raw_groups) <= 16:
+        raise ValueError("card-board groups need 1..16 entries")
+    by_id = {card["id"]: card for card in result["cards"]}
+    result["groups"], order = [], []
+    for raw in raw_groups:
+        _figure_fields(raw, ("label", "ids"))
+        ids = raw["ids"]
+        if type(ids) is not list or not ids or any(type(i) is not str or i not in by_id for i in ids):
+            raise ValueError("card-board group ids must name existing cards")
+        result["groups"].append({"label": _flow_label(raw["label"], length=120), "ids": list(ids)})
+        order.extend(ids)
+    if sorted(order) != sorted(by_id):
+        raise ValueError("every card-board card must be in exactly one group")
+    result["cards"] = [by_id[i] for i in order]
+
+
+def _card_board_html(spec):
+    """Static card grid plus the same cards as one table; CSS stays in the figure."""
+    data = _validate_card_board(spec)
+    esc = html.escape
+
+    def tone(name):
+        return f'style="--aa-c:{_BOARD_SOLID[name]}"'
+
+    strips = any("diagram" in card for card in data["cards"])
+    mocks = _MOCK_CSS if any("ui-mock" in card for card in data["cards"]) else ""
+    tags = ('<span class="aa-board-tags">' + "".join(
+        f'<span class="aa-board-tag">{esc(tag)}</span>' for tag in data["tags"]) + '</span>'
+        if data["tags"] else "")
+    group_css = _BOARD_GROUP_CSS if "groups" in data else ""
+    starts = {g["ids"][0]: g["label"] for g in data.get("groups", ())}
+    parts = ['<figure class="aa-board"><style>' + _BOARD_CSS + (_strip_css([c["diagram"] for c in data["cards"] if "diagram" in c]) if strips else "") + group_css
+             + mocks + '</style><figcaption>' + esc(data["title"]) + tags + '</figcaption>']
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    if data["legend"]:
+        parts.append('<ul class="aa-board-legend" aria-label="凡例">' + "".join(
+            f'<li {tone(x["tone"])}><span class="aa-board-mark" aria-hidden="true">{esc(x["mark"])}</span>'
+            + esc(x["label"]) + '</li>' for x in data["legend"]) + '</ul>')
+    rows = data["layout"] == "rows"
+    if rows:
+        parts.append('<ul class="aa-board-grid aa-board-rows">')
+    else:
+        columns = data["columns"]
+        parts.append('<ul class="aa-board-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,'
+                     f'max(15rem,calc((100% - {0.75 * (columns - 1):g}rem)/{columns}))),1fr))">')
+    for number, card in enumerate(data["cards"], 1):
+        if card["id"] in starts:
+            parts.append('<li class="aa-board-group"><h5>' + esc(starts[card["id"]]) + '</h5></li>')
+        badge = (f'<span class="aa-board-badge" {tone(card["badge_tone"])}>{esc(card["badge"])}</span>'
+                 if card["badge"] else "")
+        title = (f"{number}. " if data["numbered"] else "") + esc(card["title"])
+        if "href" in card:
+            title = f'<a href="{esc(card["href"], quote=True)}">{title}</a>'
+        head = '<div class="aa-board-head"><strong>' + title + '</strong>' + badge + '</div>'
+        body = ('<div class="aa-board-body">' + _strip_body_html(card["diagram"]) + '</div>'
+                if "diagram" in card else "")
+        if "ui-mock" in card:
+            body = '<div class="aa-board-body">' + _ui_mock_markup(card["ui-mock"]) + '</div>'
+
+        lines = "".join(f'<p class="aa-board-line{_BOARD_LINE_CLASS[line["tone"]]}">'
+                        + _board_strong(line["text"]) + '</p>' for line in card["lines"])
+        content = ('<div class="aa-board-text">' + head + lines + '</div>' + body if rows
+                   else head + body + lines)
+        parts.append('<li class="aa-board-card" data-board-card="' + esc(card["id"], quote=True)
+                     + '">' + content + '</li>')
+    parts.append('</ul>')
+    table = data.get("table")
+    if table:
+        levels = dict(zip(table.get("scale", ()), _BOARD_SCALE_TONES.get(len(table.get("scale", ())), ())))
+        row_label = esc(table["row_label"], quote=True)
+        parts.append('<div class="aa-board-tablewrap"><table class="aa-board-table">'
+                     + ('<caption>' + esc(table["title"]) + '</caption>' if "title" in table else "")
+                     + '<thead><tr><th scope="col">' + row_label + '</th>'
+                     + "".join('<th scope="col">' + esc(c["label"]) + '</th>' for c in table["columns"])
+                     + '</tr></thead><tbody>')
+        for card in data["cards"]:
+            badge = f' <small>{esc(card["badge"])}</small>' if card["badge"] else ""
+            parts.append(f'<tr><th scope="row" data-label="{row_label}">{esc(card["title"])}{badge}</th>')
+            for column in table["columns"]:
+                value = card["facts"][column["key"]]
+                shown = (f'<span class="aa-board-pill" {tone(levels[value])}>{esc(value)}</span>'
+                         if column["scale"] == "ordinal" else esc(value))
+                parts.append(f'<td data-label="{esc(column["label"], quote=True)}">{shown}</td>')
+            parts.append('</tr>')
+        parts.append('</tbody></table></div>')
+    if data.get("footer"):
+        parts.append('<p class="aa-board-footer">' + esc(data["footer"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+
+# A row of tab names: plain text, never links or buttons. The active one is bold and
+# underlined and carries aria-current; written only where tabs are used.
+_TABS_CSS = """
+.aa-tabs{display:inline-flex;flex-wrap:wrap;gap:.1rem .7rem;min-width:0;font-weight:600}
+.aa-tabs>span{min-width:0}
+.aa-tabs>[aria-current]{font-weight:800;text-decoration:underline 2px;text-underline-offset:.3em}
+.aa-term-bar:has(>.aa-tabs){flex-wrap:wrap}
+.aa-term-bar .aa-tabs{margin-left:auto}
+.aa-term-bar .aa-tabs>[aria-current]{color:#d6dbe6}
+"""
+
+
+def _validate_tabs(raw_tabs, owner):
+    if type(raw_tabs) is not list or not 1 <= len(raw_tabs) <= 6:
+        raise ValueError(f"{owner} tabs need 1..6 entries")
+    tabs = []
+    for raw in raw_tabs:
+        _figure_fields(raw, ("label",), ("active",))
+        active = False if _strip_unset(raw, "active") else raw["active"]
+        if type(active) is not bool:
+            raise ValueError(f"{owner} tab active must be a boolean")
+        tabs.append({"label": _flow_label(raw["label"], length=40), "active": active})
+    if sum(tab["active"] for tab in tabs) != 1:
+        raise ValueError(f"{owner} tabs need exactly one active tab")
+    return tabs
+
+
+def _tabs_html(tabs):
+    return '<span class="aa-tabs">' + "".join(
+        ('<span aria-current="true">' if tab["active"] else '<span>') + html.escape(tab["label"]) + '</span>'
+        for tab in tabs) + '</span>'
+
+
+# Still frames: two to eight static panels read in order, each one existing
+# figure. Motion is shown as numbered stills joined by a static ▸, never animated.
+_FRAME_BODIES = ("diagram", "grid", "checklist", "sequence", "icon-array", "terminal", "ui-mock", "bento")
+
+_FRAMES_CSS = """
+.aa-frames{container-type:inline-size;min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-frames *{box-sizing:border-box}
+.aa-frames>figcaption{font-weight:700;text-align:center}
+.aa-frames-list{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0 0;padding:0;list-style:none}
+.aa-frames-item{flex:1 1 12rem;display:flex;gap:.5rem;min-width:0}
+.aa-frames-item+.aa-frames-item::before{content:"▸"/"";flex:none;align-self:center;color:var(--ui-muted,currentColor);font-weight:700}
+.aa-frames-item>figure{flex:1;min-width:0;margin:0;padding:.5rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem}
+.aa-frames-item>figure>figcaption{font-weight:700;font-size:.9em;margin:0 0 .35rem}
+.aa-frames-item>figure>figure{margin:0!important}
+.aa-frames-note{margin:.35rem 0 0;font-size:.8em;color:var(--ui-muted,currentColor)}
+@container (max-width:40rem){.aa-frames-list,.aa-frames-item{display:block}.aa-frames-item+.aa-frames-item{margin-top:.25rem}.aa-frames-item+.aa-frames-item::before{display:block;content:"▾"/"";text-align:center;margin-bottom:.25rem}}
+"""
+
+
+def _validate_frames(spec):
+    _figure_fields(spec, ("title", "frames"), ("caption", "numbered", "tabs"))
+    result = {"title": _flow_label(spec["title"], length=120),
+              "numbered": True if _strip_unset(spec, "numbered") else spec["numbered"]}
+    if type(result["numbered"]) is not bool:
+        raise ValueError("frames numbered must be a boolean")
+    if not _strip_unset(spec, "tabs"):
+        if spec["tabs"] is not True and spec["tabs"] is not False:
+            raise ValueError("frames tabs must be a boolean")
+        if spec["tabs"]:
+            result["tabs"] = True
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    frames = spec["frames"]
+    if type(frames) is not list or not 2 <= len(frames) <= 8:
+        raise ValueError("frames needs 2..8 frames")
+    result["frames"] = []
+    for raw in frames:
+        _figure_fields(raw, ("label",), ("note",) + _FRAME_BODIES)
+        bodies = [key for key in _FRAME_BODIES if key in raw]
+        if len(bodies) != 1:
+            raise ValueError("each frame needs exactly one of " + ", ".join(_FRAME_BODIES))
+        kind = bodies[0]
+        frame = {"label": _flow_label(raw["label"], length=120)}
+        if not _strip_unset(raw, "note"):
+            frame["note"] = _flow_label(raw["note"])
+        body = raw[kind]
+        if type(body) is not dict:
+            raise ValueError("frame body must be an object")
+        figure = validate_figure({"schema": FIGURE_SCHEMA, "kind": kind,
+                                  "data": {"title": frame["label"], **body}})
+        frame[kind] = figure["data"]
+        result["frames"].append(frame)
+    return result
+
+
+def _frames_html(spec):
+    """Numbered static panels side by side, stacked below 40rem; CSS stays in the figure."""
+    data = _validate_frames(spec)
+    esc = html.escape
+    strips = [f["diagram"] for f in data["frames"] if f.get("diagram", {}).get("layout") == "strip"]
+    mocks = _MOCK_CSS if any("ui-mock" in f for f in data["frames"]) else ""
+    tabs = data.get("tabs")
+    parts = ['<figure class="aa-frames"><style>' + _FRAMES_CSS + (_strip_css(strips) if strips else "") + mocks
+             + (_TABS_CSS if tabs else "")
+             + '</style><figcaption>' + esc(data["title"]) + '</figcaption><ol class="aa-frames-list">']
+    for number, frame in enumerate(data["frames"]):
+        kind = next(key for key in _FRAME_BODIES if key in frame)
+        body = frame[kind]
+        if kind == "diagram" and body["layout"] == "strip":
+            inner = _strip_body_html(body)
+        elif kind == "ui-mock":
+            inner = _ui_mock_markup(body)
+        else:
+            inner = figure_html({"schema": FIGURE_SCHEMA, "kind": kind, "data": body})
+        mark = chr(0x2460 + number) + " " if data["numbered"] else ""
+        note = f'<p class="aa-frames-note">{esc(frame["note"])}</p>' if "note" in frame else ""
+        label = esc(frame["label"])
+        if tabs:
+            label = _tabs_html([{"label": f["label"], "active": f is frame} for f in data["frames"]])
+        parts.append('<li class="aa-frames-item"><figure><figcaption>' + mark + label
+                     + '</figcaption>' + inner + note + '</figure></li>')
+    parts.append('</ol>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+
+# A still chat scene: a cast row and speech bubbles. The stage dims, darkens or
+# grays the cast members who are not speaking; nothing moves.
+_CHAT_STAGES = ("none", "dim_others", "darken_others", "gray_others")
+
+_CHAT_CSS = """
+.aa-chat{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-chat *{box-sizing:border-box}
+.aa-chat>figcaption{font-weight:700}
+.aa-chat>p{margin:.5rem 0 0}
+.aa-chat-cast{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0;padding:0;list-style:none}
+.aa-chat-cast li{min-width:0;padding:.25rem .6rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem;background:var(--ui-panel,transparent)}
+.aa-chat[data-chat-stage="dim_others"] .aa-chat-other{opacity:.5}
+.aa-chat[data-chat-stage="darken_others"] .aa-chat-other{filter:brightness(.5)}
+.aa-chat[data-chat-stage="gray_others"] .aa-chat-other{filter:grayscale(1)}
+.aa-chat-log{display:flex;flex-direction:column;gap:.5rem;margin:0;padding:0;list-style:none}
+.aa-chat-msg{max-width:85%;min-width:0;padding:.5rem .75rem;border:1px solid var(--ui-border,#c9ced6);border-radius:1rem;line-height:1.5}
+.aa-chat-left{align-self:flex-start;border-bottom-left-radius:.25rem;background:var(--ui-panel,transparent)}
+.aa-chat-right{align-self:flex-end;border-bottom-right-radius:.25rem;background:color-mix(in srgb,#318ca8 14%,transparent)}
+.aa-chat-name{display:block;font-size:.8em;font-weight:700}
+"""
+
+
+def _validate_chat_scene(spec):
+    _figure_fields(spec, ("title", "cast", "messages"), ("caption", "stage", "speaker"))
+    result = {"title": _flow_label(spec["title"], length=120),
+              "stage": "none" if _strip_unset(spec, "stage") else _axis_choice(
+                  spec["stage"], _CHAT_STAGES, "chat-scene stage")}
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    cast, ids = spec["cast"], set()
+    if type(cast) is not list or not 1 <= len(cast) <= 8:
+        raise ValueError("chat-scene needs 1..8 cast members")
+    result["cast"] = []
+    for raw in cast:
+        _figure_fields(raw, ("id", "name"), ("icon",))
+        person = {"id": _flow_label(raw["id"], length=40),
+                  "name": _flow_label(raw["name"], length=40),
+                  "icon": _flow_label(raw.get("icon", ""), required=False, length=16)}
+        if person["id"] == "you" or person["id"] in ids:
+            raise ValueError("chat-scene cast ids must be unique and not 'you'")
+        ids.add(person["id"])
+        result["cast"].append(person)
+    if result["stage"] == "none":
+        if not _strip_unset(spec, "speaker"):
+            raise ValueError("chat-scene speaker requires a stage")
+    else:
+        if type(spec.get("speaker")) is not str or spec["speaker"] not in ids:
+            raise ValueError("chat-scene stage needs a speaker from the cast")
+        result["speaker"] = spec["speaker"]
+    messages = spec["messages"]
+    if type(messages) is not list or not 1 <= len(messages) <= 32:
+        raise ValueError("chat-scene needs 1..32 messages")
+    result["messages"] = []
+    for raw in messages:
+        _figure_fields(raw, ("who", "text"), ("side",))
+        if type(raw["who"]) is not str or raw["who"] not in ids | {"you"}:
+            raise ValueError("chat-scene message is from 'you' or a cast id")
+        result["messages"].append({
+            "who": raw["who"], "text": _flow_label(raw["text"]),
+            "side": ("right" if raw["who"] == "you" else "left") if _strip_unset(raw, "side")
+            else _axis_choice(raw["side"], ("left", "right"), "chat-scene side")})
+    return result
+
+
+def _chat_scene_html(spec):
+    """Cast row plus left/right bubbles; the stage is a static CSS state."""
+    data = _validate_chat_scene(spec)
+    esc = html.escape
+    people = {p["id"]: p for p in data["cast"]}
+    speaker = data.get("speaker")
+
+    def face(person):
+        icon = f'<span aria-hidden="true">{esc(person["icon"])}</span> ' if person["icon"] else ""
+        return icon + esc(person["name"])
+
+    parts = [f'<figure class="aa-chat" data-chat-stage="{data["stage"]}"><style>' + _CHAT_CSS
+             + '</style><figcaption>' + esc(data["title"]) + '</figcaption><ul class="aa-chat-cast" aria-label="登場人物">']
+    for person in data["cast"]:
+        if speaker is None:
+            state = ""
+        elif person["id"] == speaker:
+            state = ' aria-current="true"'
+        else:
+            state = ' class="aa-chat-other"'
+        parts.append(f'<li data-chat-cast="{esc(person["id"], quote=True)}"{state}>' + face(person) + '</li>')
+    parts.append('</ul><ol class="aa-chat-log">')
+    for message in data["messages"]:
+        name = ("" if message["who"] == "you"
+                else '<b class="aa-chat-name">' + face(people[message["who"]]) + '</b>')
+        parts.append(f'<li class="aa-chat-msg aa-chat-{message["side"]}" data-chat-who="'
+                     + esc(message["who"], quote=True) + '">' + name + esc(message["text"]) + '</li>')
+    parts.append('</ol>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
 def _validate_diagram_figure(spec):
     """Bound the existing DAG representation at the JSON/HTML figure boundary."""
     if type(spec) is dict and spec.get("layout") == "cards":
         return _validate_card_diagram(spec)
+    if type(spec) is dict and spec.get("layout") == "strip":
+        return _validate_strip_diagram(spec)
     _figure_fields(spec, ("title", "nodes", "edges"), ("layout", "charset"))
     title = _flow_label(spec["title"], length=120)
     nodes, edges = spec["nodes"], spec["edges"]
@@ -2418,6 +3320,8 @@ def _diagram_figure_html(spec):
     data = _validate_diagram_figure(spec)
     if data["layout"] == "cards":
         return _card_diagram_html(data)
+    if data["layout"] == "strip":
+        return _strip_diagram_html(data)
     value = from_dict({"nodes": data["nodes"], "edges": data["edges"]})
     text = render_diagram(value, charset=data["charset"], layout=data["layout"])
     return ('<figure class="ascii-artist-diagram" style="min-width:0;margin:1rem 0">'
@@ -2450,9 +3354,9 @@ def _grid_number(value):
 def _grid_items(items):
     if type(items) is not list or not 1 <= len(items) <= 95:
         raise ValueError("grid items need 1..95 palette entries")
-    result, values, chars = [], set(), set()
+    result, values, chars, glyphs = [], set(), set(), set()
     for raw in items:
-        _figure_fields(raw, ("value", "char", "color"), ("label", "note"))
+        _figure_fields(raw, ("value", "char", "color"), ("label", "note", "glyph"))
         value = None if raw["value"] is None else _grid_number(raw["value"])
         char, color = raw["char"], raw["color"]
         if type(char) is not str or len(char) != 1 or not 32 <= ord(char) <= 126:
@@ -2465,6 +3369,13 @@ def _grid_items(items):
         for key in ("label", "note"):
             if key in raw:
                 item[key] = _flow_label(raw[key], required=False)
+        if not _strip_unset(raw, "glyph"):
+            # A shown symbol such as ■ ○ ▲ ✓; char stays the ASCII input key.
+            glyph = _flow_label(raw["glyph"], length=16)
+            if len(_clusters(glyph)) > 2 or glyph in glyphs:
+                raise ValueError("grid glyphs must be unique and 1 or 2 characters")
+            glyphs.add(glyph)
+            item["glyph"] = glyph
         result.append(item)
         values.add(value)
         chars.add(char)
@@ -2560,7 +3471,7 @@ def grid_text(spec):
     """Render the matrix as explicit ASCII cells or aligned numeric text."""
     data = validate_grid(spec)
     if "items" in data:
-        chars = {item["value"]: item["char"] for item in data["items"]}
+        chars = {item["value"]: item.get("glyph", item["char"]) for item in data["items"]}
         return "\n".join("".join(chars[v] for v in row) for row in data["matrix"])
     rows = [[str(v) for v in row] for row in data["matrix"]]
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
@@ -2674,6 +3585,12 @@ def _grid_svg(data, *, pixel_width=None, pixel_height=None):
                 cells.append(f'<text x="{left+step/2}" y="{top+.5}" font-size="{size:.5g}"'
                              + attrs + f' fill="{ink}" text-anchor="middle" dominant-baseline="central">'
                              + esc(shown) + '</text>')
+            elif "glyph" in item:
+                size = .6 if len(_clusters(item["glyph"])) == 1 else .4
+                cells.append(f'<text data-grid-cell-glyph="{y},{x}" x="{left+step/2}" y="{top+.5}" '
+                             f'font-size="{size:.5g}" fill="currentColor" text-anchor="middle" '
+                             'dominant-baseline="central" aria-hidden="true" pointer-events="none">'
+                             + esc(item["glyph"]) + '</text>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" role="img" '
             f'aria-label="{esc(title, quote=True)}" viewBox="0 0 {view_width} {view_height}" '
             f'width="{pixel_width or view_width * scale}" '
@@ -2721,6 +3638,1226 @@ def grid_html(spec):
     return ('<figure class="ascii-artist-grid" style="min-width:0;max-width:100%;margin:1rem 0">'
             + '<figcaption>' + esc(title) + '</figcaption>' + body
             + text + caption + '</figure>')
+
+
+# A sequence (ladder) diagram: actors as columns, numbered messages as rows.
+# Lifelines are a static background; replies are dashed and lost messages end in ✕.
+_SEQ_CSS = """
+.aa-seq{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-seq *{box-sizing:border-box}
+.aa-seq>figcaption{font-weight:700}
+.aa-seq>p{margin:.5rem 0 0}
+.aa-seq-grid{display:grid;gap:.35rem 0;min-width:0;margin-top:.5rem}
+.aa-seq-actor{justify-self:center;max-width:100%;min-width:0;padding:.2rem .5rem;border:2px solid var(--aa-c);border-radius:.6rem;color:var(--aa-c);font-weight:700;font-size:.8em;text-align:center;background:linear-gradient(color-mix(in srgb,var(--aa-c) 10%,transparent),color-mix(in srgb,var(--aa-c) 10%,transparent)),var(--ui-bg,#fff)}
+.aa-seq-phase{grid-column:1/-1;margin:.25rem 0 0;padding:.1rem .5rem;border-radius:.4rem;background:color-mix(in srgb,var(--ui-muted,#617083) 14%,var(--ui-bg,#fff));font-size:.75em;font-weight:700;text-align:center}
+.aa-seq-msg{position:relative;min-width:0;margin-inline:calc(50% / var(--aa-span));text-align:center;font-size:.78em;line-height:1.3}
+.aa-seq-msg b{display:inline-grid;place-items:center;min-width:1.3em;height:1.3em;margin-right:.25em;border-radius:50%;background:var(--aa-c);color:#fff;font-size:.9em}
+.aa-seq-msg small{display:block;color:var(--ui-muted,currentColor)}
+.aa-seq-msg i{display:block;height:0;margin-top:.15rem;border-bottom:2px solid var(--aa-c);position:relative}
+.aa-seq-reply i{border-bottom-style:dashed}
+.aa-seq-msg i::after{content:"";position:absolute;bottom:-5px;width:0;height:0;border:4px solid transparent}
+.aa-seq-r i::after{right:-1px;border-left:7px solid var(--aa-c);border-right:0}
+.aa-seq-l i::after{left:-1px;border-right:7px solid var(--aa-c);border-left:0}
+.aa-seq-lost i::after{content:"✕"/"";border:0;bottom:-.65em;color:var(--aa-c);font-style:normal}
+.aa-seq-lost.aa-seq-r i::after{right:-.2em}
+.aa-seq-lost.aa-seq-l i::after{left:-.2em}
+.aa-seq-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+"""
+
+
+def _seq_flag(raw, key):
+    if _strip_unset(raw, key):
+        return False
+    if type(raw[key]) is not bool:
+        raise ValueError("sequence reply and lost must be booleans")
+    return raw[key]
+
+
+def _validate_sequence(spec):
+    _figure_fields(spec, ("title", "actors", "messages"), ("caption", "phases"))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    actors, ids = spec["actors"], set()
+    if type(actors) is not list or not 2 <= len(actors) <= 5:
+        raise ValueError("sequence needs 2..5 actors")
+    result["actors"] = []
+    for raw in actors:
+        _figure_fields(raw, ("id", "label"), ("tone", "icon"))
+        actor = {"id": _flow_label(raw["id"], length=40),
+                 "label": _flow_label(raw["label"], length=120),
+                 "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                     raw["tone"], tuple(_BOARD_SOLID), "sequence tone"),
+                 "icon": _flow_label(raw.get("icon", ""), required=False, length=16)}
+        if actor["id"] in ids:
+            raise ValueError("duplicate sequence actor id")
+        ids.add(actor["id"])
+        result["actors"].append(actor)
+    messages = spec["messages"]
+    if type(messages) is not list or not 1 <= len(messages) <= 24:
+        raise ValueError("sequence needs 1..24 messages")
+    result["messages"] = []
+    for raw in messages:
+        _figure_fields(raw, ("from", "to", "label"), ("note", "reply", "lost", "tone"))
+        ends = (raw["from"], raw["to"])
+        if any(type(end) is not str or end not in ids for end in ends):
+            raise ValueError("sequence message endpoints must be actor ids")
+        if ends[0] == ends[1]:
+            raise ValueError("sequence message cannot go from an actor to itself")
+        message = {"from": ends[0], "to": ends[1], "label": _flow_label(raw["label"], length=120),
+                   "note": _flow_label(raw.get("note", ""), required=False, length=120),
+                   "reply": _seq_flag(raw, "reply"), "lost": _seq_flag(raw, "lost"),
+                   "tone": "info" if _strip_unset(raw, "tone") else _axis_choice(
+                       raw["tone"], tuple(_BOARD_SOLID), "sequence tone")}
+        result["messages"].append(message)
+    phases, last = spec.get("phases", []), 0
+    if type(phases) is not list or len(phases) > 8:
+        raise ValueError("sequence allows at most 8 phases")
+    result["phases"] = []
+    for raw in phases:
+        _figure_fields(raw, ("label", "from", "to"))
+        first, end = raw["from"], raw["to"]
+        if (type(first) is not int or type(end) is not int
+                or not last < first <= end <= len(messages)):
+            raise ValueError("sequence phases are ordered, nonoverlapping 1-based message ranges")
+        last = end
+        result["phases"].append({"label": _flow_label(raw["label"], length=120), "from": first, "to": end})
+    return result
+
+
+def _sequence_html(spec):
+    """Static ladder: actor columns, numbered message rows and optional phase bands."""
+    data = _validate_sequence(spec)
+    esc = html.escape
+    count = len(data["actors"])
+    column = {a["id"]: i for i, a in enumerate(data["actors"])}
+    names = {a["id"]: a["label"] for a in data["actors"]}
+    lines = ",".join(f"linear-gradient(var(--ui-border,#c9ced6),var(--ui-border,#c9ced6)) "
+                     f"calc({2 * i + 1} * 100% / {2 * count}) 0/1px 100% no-repeat" for i in range(count))
+    parts = ['<figure class="aa-seq"><style>' + _SEQ_CSS + '</style><figcaption>' + esc(data["title"])
+             + '</figcaption><div class="aa-seq-grid" role="group" aria-label="' + esc(data["title"], quote=True)
+             + f'" style="grid-template-columns:repeat({count},minmax(0,1fr));background:{lines}">']
+    for index, actor in enumerate(data["actors"]):
+        icon = f'<span aria-hidden="true">{esc(actor["icon"])}</span> ' if actor["icon"] else ""
+        parts.append(f'<div class="aa-seq-actor" style="--aa-c:{_BOARD_SOLID[actor["tone"]]};grid-column:{index + 1}">'
+                     + icon + esc(actor["label"]) + '</div>')
+    starts = {p["from"]: p for p in data["phases"]}
+    for number, message in enumerate(data["messages"], 1):
+        if number in starts:
+            phase = starts[number]
+            parts.append(f'<div class="aa-seq-phase">{esc(phase["label"])}（{phase["from"]}〜{phase["to"]}）</div>')
+        source, target = column[message["from"]], column[message["to"]]
+        low, span = min(source, target), abs(source - target) + 1
+        classes = "aa-seq-msg aa-seq-" + ("r" if target > source else "l")
+        classes += " aa-seq-reply" if message["reply"] else ""
+        classes += " aa-seq-lost" if message["lost"] else ""
+        route = names[message["from"]] + " → " + names[message["to"]] + ("（届かない）" if message["lost"] else "") + "："
+        note = f'<small>{esc(message["note"])}</small>' if message["note"] else ""
+        parts.append(f'<div class="{classes}" data-seq-message="{number}" style="grid-column:{low + 1}/span {span};'
+                     f'--aa-span:{span};--aa-c:{_BOARD_SOLID[message["tone"]]}"><b>{number}</b>'
+                     f'<span class="aa-seq-sr">{esc(route)}</span>{esc(message["label"])}{note}<i></i></div>')
+    parts.append('</div>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# Octet and bit tables: rows of equal-width cells with optional column spans
+# (for example the network and host parts of an address). Numbers use tabular figures.
+_BITS_CSS = """
+.aa-bits{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-bits *{box-sizing:border-box}
+.aa-bits>figcaption{font-weight:700}
+.aa-bits>p{margin:.5rem 0 0}
+.aa-bits-wrap{container-type:inline-size;min-width:0;margin-top:.5rem}
+.aa-bits-grid{display:grid;gap:.25rem;min-width:0}
+.aa-bits-label{grid-column:1/-1;font-size:.75em;font-weight:700;color:var(--ui-muted,currentColor)}
+.aa-bits-cell{min-width:0;padding:.3rem .1rem;border:2px solid var(--aa-c);border-radius:.45rem;background:color-mix(in srgb,var(--aa-c) 12%,transparent);text-align:center;font-weight:700;font-variant-numeric:tabular-nums;font-size:clamp(.6rem,4.5cqi,1rem)}
+.aa-bits-span{min-width:0;padding:.25rem .4rem;border-radius:.45rem;background:var(--aa-c);color:#fff;text-align:center;font-size:.8em;font-weight:700}
+"""
+
+
+def _validate_bits(spec):
+    _figure_fields(spec, ("title", "rows"), ("caption", "columns", "spans"))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    rows = spec["rows"]
+    if type(rows) is not list or not 1 <= len(rows) <= 16:
+        raise ValueError("bits needs 1..16 rows")
+    first = rows[0].get("cells") if type(rows[0]) is dict else None
+    columns = (len(first) if type(first) is list else 0) if _strip_unset(spec, "columns") else spec["columns"]
+    if type(columns) is not int or not 1 <= columns <= 16:
+        raise ValueError("bits columns must be 1..16")
+    result["columns"], result["rows"] = columns, []
+    for raw in rows:
+        _figure_fields(raw, ("cells",), ("label",))
+        cells = raw["cells"]
+        if type(cells) is not list or len(cells) != columns:
+            raise ValueError("every bits row needs exactly columns cells")
+        row = {"label": _flow_label(raw.get("label", ""), required=False, length=120), "cells": []}
+        for cell in cells:
+            _figure_fields(cell, ("text",), ("tone",))
+            row["cells"].append({"text": _flow_label(cell["text"], length=16),
+                                 "tone": "neutral" if _strip_unset(cell, "tone") else _axis_choice(
+                                     cell["tone"], tuple(_BOARD_SOLID), "bits tone")})
+        result["rows"].append(row)
+    spans, used = spec.get("spans", []), set()
+    if type(spans) is not list or len(spans) > 16:
+        raise ValueError("bits allows at most 16 spans")
+    result["spans"] = []
+    for raw in spans:
+        _figure_fields(raw, ("from", "to", "label"), ("tone",))
+        first, end = raw["from"], raw["to"]
+        if type(first) is not int or type(end) is not int or not 1 <= first <= end <= columns:
+            raise ValueError("bits span needs 1-based columns from <= to")
+        covered = set(range(first, end + 1))
+        if covered & used:
+            raise ValueError("bits spans cannot overlap")
+        used |= covered
+        result["spans"].append({"from": first, "to": end, "label": _flow_label(raw["label"], length=120),
+                                "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                                    raw["tone"], tuple(_BOARD_SOLID), "bits tone")})
+    return result
+
+
+def _bits_html(spec):
+    """Equal-width cell rows plus span bars; the cells shrink with the figure width."""
+    data = _validate_bits(spec)
+    esc = html.escape
+    parts = ['<figure class="aa-bits"><style>' + _BITS_CSS + '</style><figcaption>' + esc(data["title"])
+             + '</figcaption><div class="aa-bits-wrap"><div class="aa-bits-grid" role="group" aria-label="'
+             + esc(data["title"], quote=True) + f'" style="grid-template-columns:repeat({data["columns"]},minmax(0,1fr))">']
+    for row in data["rows"]:
+        if row["label"]:
+            parts.append('<div class="aa-bits-label">' + esc(row["label"]) + '</div>')
+        parts.extend(f'<div class="aa-bits-cell" style="--aa-c:{_BOARD_SOLID[cell["tone"]]}">{esc(cell["text"])}</div>'
+                     for cell in row["cells"])
+    for span in data["spans"]:
+        parts.append(f'<div class="aa-bits-span" style="--aa-c:{_BOARD_SOLID[span["tone"]]};'
+                     f'grid-column:{span["from"]}/{span["to"] + 1}">{esc(span["label"])}</div>')
+    parts.append('</div></div>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# An icon array: one glyph repeated total times, the first lit ones at full
+# strength and the rest faint. It is one image to assistive technology.
+_ICONS_CSS = """
+.aa-icons{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-icons *{box-sizing:border-box}
+.aa-icons>figcaption{font-weight:700}
+.aa-icons>p{margin:.4rem 0 0}
+.aa-icons-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(1.35rem,1fr));gap:.1rem;min-width:0;margin-top:.5rem;font-size:1.05rem;line-height:1.3;text-align:center}
+.aa-icons-grid span[data-icons-off]{opacity:.18}
+.aa-icons>.aa-icons-count{font-weight:800;font-size:1.2em}
+"""
+
+
+def _validate_icon_array(spec):
+    _figure_fields(spec, ("title", "icon", "total"), ("lit", "label", "caption"))
+    result = {"title": _flow_label(spec["title"], length=120),
+              "icon": _flow_label(spec["icon"], length=16)}
+    if len(_clusters(result["icon"])) > 2:
+        raise ValueError("icon-array icon must be 1 or 2 characters")
+    total = spec["total"]
+    if type(total) is not int or not 1 <= total <= 200:
+        raise ValueError("icon-array total must be an integer in 1..200")
+    lit = total if _strip_unset(spec, "lit") else spec["lit"]
+    if type(lit) is not int or not 0 <= lit <= total:
+        raise ValueError("icon-array lit must be an integer in 0..total")
+    result.update(total=total, lit=lit,
+                  label=_flow_label(spec.get("label", ""), required=False, length=120))
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _icon_array_html(spec):
+    """Repeated glyphs in an auto-filling grid; unlit ones are faint, never animated."""
+    data = _validate_icon_array(spec)
+    esc = html.escape
+    icon = esc(data["icon"])
+    name = data["title"] + "：" + (data["label"] + "（" if data["label"] else "") + f'{data["lit"]}/{data["total"]}' + (
+        "）" if data["label"] else "")
+    cells = "".join(f'<span aria-hidden="true"{" data-icons-off" if index >= data["lit"] else ""}>{icon}</span>'
+                    for index in range(data["total"]))
+    parts = ['<figure class="aa-icons"><style>' + _ICONS_CSS + '</style><figcaption>' + esc(data["title"])
+             + '</figcaption><div class="aa-icons-grid" role="img" aria-label="' + esc(name, quote=True) + '">'
+             + cells + '</div>']
+    if data["label"]:
+        parts.append('<p class="aa-icons-count">' + esc(data["label"]) + '</p>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# A two-sided comparison: each side has a label, an optional body (one existing
+# figure or a short text) and an optional verdict pill. Side by side when wide.
+_COMPARE_BODIES = ("diagram", "grid", "checklist", "sequence", "icon-array", "bits")
+
+_COMPARE_CSS = """
+.aa-compare{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-compare *{box-sizing:border-box}
+.aa-compare>figcaption{font-weight:700}
+.aa-compare>p{margin:.5rem 0 0}
+.aa-compare-grid{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));min-width:0;margin-top:.5rem}
+.aa-compare-side{display:flex;flex-direction:column;align-items:flex-start;gap:.3rem;min-width:0;padding:.5rem;border:2px solid var(--aa-c);border-radius:.7rem}
+.aa-compare-side>*{max-width:100%}
+.aa-compare-label{color:var(--aa-c);font-size:.9em}
+.aa-compare-side>.aa-compare-body,.aa-compare-side>.aa-strip-box{align-self:stretch;min-width:0}
+.aa-compare-body>figure{margin:0!important}
+.aa-compare-body[data-compare-same-title]>figure>figcaption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.aa-compare-text{margin:0}
+.aa-compare-verdict{padding:0 .6em;border-radius:999px;background:var(--aa-c);color:#fff;font-size:.78em;font-weight:700}
+"""
+
+
+def _validate_compare(spec):
+    _figure_fields(spec, ("title", "sides"), ("caption",))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    sides = spec["sides"]
+    if type(sides) is not list or len(sides) != 2:
+        raise ValueError("compare needs exactly 2 sides")
+    result["sides"] = []
+    for raw in sides:
+        _figure_fields(raw, ("label",), ("tone", "verdict", "body"))
+        side = {"label": _flow_label(raw["label"], length=120),
+                "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                    raw["tone"], tuple(_BOARD_SOLID), "compare tone"),
+                "verdict": _flow_label(raw.get("verdict", ""), required=False, length=120)}
+        if "body" in raw:
+            body = raw["body"]
+            if type(body) is not dict or len(body) != 1:
+                raise ValueError("compare body needs exactly one of text, " + ", ".join(_COMPARE_BODIES))
+            (kind, value), = body.items()
+            if kind == "text":
+                side["body"] = {"text": _flow_label(value, length=400)}
+            elif kind in _COMPARE_BODIES and type(value) is dict:
+                figure = validate_figure({"schema": FIGURE_SCHEMA, "kind": kind,
+                                          "data": {"title": side["label"], **value}})
+                side["body"] = {kind: figure["data"]}
+            else:
+                raise ValueError("compare body needs exactly one of text, " + ", ".join(_COMPARE_BODIES))
+        result["sides"].append(side)
+    return result
+
+
+def _compare_html(spec):
+    """Two bordered sides that stack below two 11rem tracks; CSS stays in the figure."""
+    data = _validate_compare(spec)
+    esc = html.escape
+    strips = [s["body"]["diagram"] for s in data["sides"]
+              if "diagram" in s.get("body", {}) and s["body"]["diagram"]["layout"] == "strip"]
+    parts = ['<figure class="aa-compare"><style>' + _COMPARE_CSS + (_strip_css(strips) if strips else "")
+             + '</style><figcaption>' + esc(data["title"]) + '</figcaption><div class="aa-compare-grid">']
+    for side in data["sides"]:
+        parts.append(f'<div class="aa-compare-side" style="--aa-c:{_BOARD_SOLID[side["tone"]]}">'
+                     f'<strong class="aa-compare-label">{esc(side["label"])}</strong>')
+        body = side.get("body")
+        if body and "text" in body:
+            parts.append('<p class="aa-compare-text">' + esc(body["text"]) + '</p>')
+        elif body:
+            (kind, value), = body.items()
+            if kind == "diagram" and value["layout"] == "strip":
+                parts.append(_strip_body_html(value))
+            else:
+                # A body titled like its side keeps the title for screen readers only.
+                same = " data-compare-same-title" if value["title"] == side["label"] else ""
+                parts.append(f'<div class="aa-compare-body"{same}>'
+                             + figure_html({"schema": FIGURE_SCHEMA, "kind": kind, "data": value}) + '</div>')
+        if side["verdict"]:
+            parts.append('<span class="aa-compare-verdict">' + esc(side["verdict"]) + '</span>')
+        parts.append('</div>')
+    parts.append('</div>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# A tree: nested nodes with an optional tag pill, tone, note and icon. Branches
+# are CSS borders, so the text still reads as a nested list without styles.
+_TREE_CSS = """
+.aa-tree{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-tree *{box-sizing:border-box}
+.aa-tree>figcaption{font-weight:700}
+.aa-tree>p{margin:.5rem 0 0}
+.aa-tree ul{margin:0;padding:0;list-style:none}
+.aa-tree>ul{margin-top:.5rem}
+.aa-tree li{position:relative;min-width:0}
+.aa-tree li li{padding-left:1.1rem}
+.aa-tree li li::before{content:"";position:absolute;left:.35rem;top:0;width:.6rem;height:.95em;border-left:2px solid var(--ui-border,#c9ced6);border-bottom:2px solid var(--ui-border,#c9ced6);border-bottom-left-radius:.3rem}
+.aa-tree li li:not(:last-child)::after{content:"";position:absolute;left:.35rem;top:0;bottom:0;border-left:2px solid var(--ui-border,#c9ced6)}
+.aa-tree-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .4rem;min-width:0;padding:.12rem 0;line-height:1.45}
+.aa-tree-row>*{min-width:0}
+.aa-tree-tag{padding:0 .5em;border:1px solid var(--aa-c);border-radius:999px;color:var(--aa-c);background:color-mix(in srgb,var(--aa-c) 12%,transparent);font-size:.78em;font-weight:700}
+.aa-tree-label{font-weight:600}
+.aa-tree-note{color:var(--ui-muted,currentColor);font-size:.8em}
+"""
+
+
+_TREE_LAYOUTS = ("list", "branches")
+
+# branches: the title is the hub, each top node a coloured category on one trunk, its children icon chips in a row.
+_TREE_BRANCHES_CSS = """
+.aa-tree-branches>ul{display:grid;gap:.6rem;margin-top:.75rem;padding-left:1.1rem;border-left:3px solid var(--ui-border,#c9ced6)}
+.aa-tree-branches>ul>li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}
+.aa-tree-branches>ul>li::before{content:"";position:absolute;left:-1.1rem;top:1.05em;width:.9rem;border-top:3px solid var(--ui-border,#c9ced6)}
+.aa-tree-branches>ul>li>.aa-tree-row{flex:none;padding:.15rem .75rem;border:2px solid var(--aa-c,#617083);border-radius:999px;background:color-mix(in srgb,var(--aa-c,#617083) 16%,transparent)}
+.aa-tree-branches>ul>li>ul{display:flex;flex:1 1 14rem;flex-wrap:wrap;gap:.4rem}
+.aa-tree-branches>ul>li>ul>li{padding-left:0;min-width:4.5rem;max-width:9rem;text-align:center}
+.aa-tree-branches>ul>li>ul>li::before,.aa-tree-branches>ul>li>ul>li::after{content:none}
+.aa-tree-branches>ul>li>ul>li>.aa-tree-row{display:grid;justify-items:center;gap:.1rem;padding:.3rem .45rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem}
+.aa-tree-branches>ul>li>ul>li>.aa-tree-row>.aa-tree-icon{font-size:1.6em;line-height:1.2}
+.aa-tree-branches>ul>li>ul>li>.aa-tree-row>.aa-tree-label{font-weight:500;font-size:.85em}
+.aa-tree-branches>ul>li>ul>li>ul{text-align:start;font-size:.8em}
+"""
+
+
+def _tree_nodes(raw_nodes, depth, count, loose_top_tone=False):
+    if depth > 6:
+        raise ValueError("tree allows at most 6 levels")
+    if type(raw_nodes) is not list or not raw_nodes:
+        raise ValueError("tree nodes must be a non-empty list")
+    nodes = []
+    for raw in raw_nodes:
+        _figure_fields(raw, ("label",), ("tag", "tone", "note", "icon", "children"))
+        count[0] += 1
+        if count[0] > 128:
+            raise ValueError("tree allows at most 128 nodes")
+        node = {"label": _flow_label(raw["label"], length=120)}
+        if not _strip_unset(raw, "tag"):
+            node["tag"] = _flow_label(raw["tag"], length=40)
+        if not _strip_unset(raw, "tone"):
+            if "tag" not in node and not (loose_top_tone and depth == 1):
+                raise ValueError("tree tone needs a tag")
+            node["tone"] = _axis_choice(raw["tone"], tuple(_BOARD_SOLID), "tree tone")
+        if not _strip_unset(raw, "note"):
+            node["note"] = _flow_label(raw["note"])
+        if not _strip_unset(raw, "icon"):
+            node["icon"] = _flow_label(raw["icon"], length=16)
+            if len(_clusters(node["icon"])) > 2:
+                raise ValueError("tree icon must be 1 or 2 characters")
+        if raw.get("children", "") not in ("", []):
+            node["children"] = _tree_nodes(raw["children"], depth + 1, count)
+        nodes.append(node)
+    return nodes
+
+
+def _validate_tree(spec):
+    _figure_fields(spec, ("title", "nodes"), ("caption", "layout"))
+    layout = "list" if _strip_unset(spec, "layout") else _axis_choice(spec["layout"], _TREE_LAYOUTS, "tree layout")
+    result = {"title": _flow_label(spec["title"], length=120),
+              "nodes": _tree_nodes(spec["nodes"], 1, [0], loose_top_tone=layout == "branches")}
+    if layout != "list":
+        result["layout"] = layout
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _tree_items_html(nodes, top=False):
+    esc = html.escape
+    out = []
+    for node in nodes:
+        toned = top and "tone" in node and "tag" not in node     # a branches category coloured without a pill
+        row = []
+        if "icon" in node:
+            row.append('<span class="aa-tree-icon" aria-hidden="true">' + esc(node["icon"]) + '</span>')
+        if "tag" in node:
+            row.append(f'<span class="aa-tree-tag" style="--aa-c:{_BOARD_SOLID[node.get("tone", "neutral")]}">'
+                       + esc(node["tag"]) + '</span>')
+        row.append('<span class="aa-tree-label">' + esc(node["label"]) + '</span>')
+        if "note" in node:
+            row.append('<small class="aa-tree-note">' + esc(node["note"]) + '</small>')
+        kids = node.get("children")
+        out.append(('<li style="--aa-c:' + _BOARD_SOLID[node["tone"]] + '">' if toned else '<li>')
+                   + '<span class="aa-tree-row">' + " ".join(row) + '</span>'
+                   + ('<ul role="list">' + _tree_items_html(kids) + '</ul>' if kids else '') + '</li>')
+    return "".join(out)
+
+
+def _tree_html(spec):
+    """Nested lists with CSS branch lines; every node is shown, nothing folds or moves."""
+    data = _validate_tree(spec)
+    esc = html.escape
+    branches = data.get("layout") == "branches"
+    parts = ['<figure class="aa-tree' + (' aa-tree-branches' if branches else '') + '"><style>' + _TREE_CSS
+             + (_TREE_BRANCHES_CSS if branches else '') + '</style><figcaption>' + esc(data["title"])
+             + '</figcaption><ul role="list" aria-label="' + esc(data["title"], quote=True) + '">'
+             + _tree_items_html(data["nodes"], top=branches) + '</ul>']
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# A prompt block: numbered instructions to paste into an agent, shown as text.
+# No copy button and no script; user-select:all selects the block in one tap.
+_PROMPT_CSS = """
+.aa-prompt{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-prompt *{box-sizing:border-box}
+.aa-prompt>figcaption{font-weight:700}
+.aa-prompt>p{margin:.5rem 0 0}
+.aa-prompt-body{margin-top:.5rem;padding:.6rem .75rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem;background:var(--ui-panel,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;line-height:1.55;white-space:pre-wrap;-webkit-user-select:all;user-select:all}
+.aa-prompt-body ol{margin:0;padding-left:1.6em}
+.aa-prompt-body li+li{margin-top:.2rem}
+.aa-prompt-guard{margin:.5rem 0 0;padding-left:.5rem;border-left:3px solid #b87c2d;font-weight:700}
+"""
+
+
+def _validate_prompt(spec):
+    _figure_fields(spec, ("title", "steps"), ("target", "guard", "caption"))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    if not _strip_unset(spec, "target"):
+        result["target"] = _flow_label(spec["target"], length=120)
+    steps = spec["steps"]
+    if type(steps) is not list or not 1 <= len(steps) <= 12:
+        raise ValueError("prompt needs 1..12 steps")
+    result["steps"] = [_flow_label(step, length=400) for step in steps]
+    if not _strip_unset(spec, "guard"):
+        result["guard"] = _flow_label(spec["guard"], length=400)
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _prompt_html(spec):
+    """The instructions as literal text in one selectable block; the figure never runs them."""
+    data = _validate_prompt(spec)
+    esc = html.escape
+    target = "（対象: " + esc(data["target"]) + "）" if "target" in data else ""
+    parts = ['<figure class="aa-prompt"><style>' + _PROMPT_CSS + '</style><figcaption>' + esc(data["title"])
+             + target + '</figcaption><div class="aa-prompt-body"><ol>'
+             + "".join('<li>' + esc(step) + '</li>' for step in data["steps"]) + '</ol>']
+    if "guard" in data:
+        parts.append('<p class="aa-prompt-guard">' + esc(data["guard"]) + '</p>')
+    parts.append('</div>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# A terminal frame: a fixed dark window (title bar, command, one figure, a log,
+# a status line and a legend). Times are data; nothing ticks, types or blinks.
+_TERM_BODIES = ("diagram", "tree", "sequence", "checklist")
+_TERM_TONES = {"neutral": "#9aa4b5", "accent": "#c3a6f0", "info": "#6cc4e0",
+               "success": "#5fd19b", "warning": "#e6b45c", "danger": "#f07a7a"}
+_TERM_FG, _TERM_BG = "#d6dbe6", "#0f1420"
+# The shared tones are tuned for light pages; inside the dark window each one is
+# swapped for its light twin so the figure keeps its contrast.
+_TERM_REMAP = (("#617083", "neutral"), ("#318ca8", "info"), ("#27865e", "success"), ("#b87c2d", "warning"),
+               ("#c44747", "danger"), ("#228466", "success"), ("#b17b2b", "warning"), ("#777", "neutral"),
+               ("#607ea7", "info"))
+
+_TERM_CSS = """
+.aa-term{--ui-bg:#0f1420;--ui-fg:#d6dbe6;--ui-muted:#9aa4b5;--ui-border:#3a4456;--ui-panel:#161c2b;--ui-accent:#c3a6f0;min-width:0;max-width:100%;margin:1rem 0;overflow:hidden;overflow-wrap:anywhere;border:1px solid #3a4456;border-radius:.7rem;background:#0f1420;color:#d6dbe6;color-scheme:dark}
+.aa-term *{box-sizing:border-box}
+.aa-term-bar{display:flex;align-items:center;gap:.6rem;min-width:0;padding:.35rem .7rem;background:#1b2232;color:#9aa4b5;font-size:.8em;font-weight:700}
+.aa-term-dots{display:flex;flex:none;gap:.3rem}
+.aa-term-dots i{width:.65rem;height:.65rem;border-radius:50%;background:#f07a7a}
+.aa-term-dots i+i{background:#e6b45c}
+.aa-term-dots i+i+i{background:#5fd19b}
+.aa-term-screen{container-type:inline-size;display:grid;gap:.6rem;min-width:0;padding:.7rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em;line-height:1.5}
+.aa-term-screen>*{min-width:0;margin:0}
+.aa-term-cmd::before{content:"$ "/"";color:#5fd19b;font-weight:700}
+.aa-term-figure>figure{margin:0!important}
+.aa-term-figure>figure>figcaption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.aa-term-screen a{color:#6cc4e0}
+.aa-term-log{display:grid;grid-template-columns:max-content max-content minmax(0,1fr);gap:.1rem .6rem;padding:0;list-style:none}
+.aa-term-log li{display:grid;grid-column:1/-1;grid-template-columns:subgrid}
+.aa-term-log time{color:#9aa4b5}
+.aa-term-log b{color:var(--aa-c)}
+.aa-term-screen .aa-seq-msg b{color:#0f1420}
+.aa-term-status,.aa-term-legend{display:flex;flex-wrap:wrap;gap:.2rem .9rem;padding:.35rem 0 0;border-top:1px solid #3a4456;list-style:none;font-size:.9em}
+.aa-term-status b,.aa-term-legend span{color:var(--aa-c)}
+.aa-term-legend span{margin-right:.3em}
+.aa-term-note{color:#9aa4b5;font-size:.9em}
+@container (max-width:24rem){.aa-term-log{grid-template-columns:max-content minmax(0,1fr)}.aa-term-log span{grid-column:2}}
+""" + "".join(f'.aa-term-screen [style*="--aa-c:{old}"]{{--aa-c:{_TERM_TONES[new]}!important}}\n'
+              f'.aa-term-screen [style*="color:{old}"]{{color:{_TERM_TONES[new]}!important}}\n'
+              for old, new in _TERM_REMAP)
+
+
+# Only a window whose body is a checklist carries this rule, so other windows keep their bytes:
+# the checklist marks bring a white chip, which is cleared here so the remapped tone shows.
+_TERM_CHECKLIST_CSS = '.aa-term-screen .ascii-artist-checklist [data-state]>span[aria-label]{background:transparent!important}'
+# Only a window with frames carries these rules, so a window without them keeps its bytes.
+_TERM_FRAMES_CSS = """
+.aa-term-frames{position:relative;display:flex;flex-wrap:wrap;gap:.25rem;min-width:0;margin:0}
+.aa-term-frames>label{position:relative;padding:0 .5em;border:1px solid #3a4456;border-radius:.3rem;color:#9aa4b5;cursor:pointer;font-size:.9em}
+.aa-term-frames>label>input{position:absolute;inset:0;inline-size:100%;block-size:100%;margin:0;opacity:0;cursor:pointer}
+.aa-term-frames>pre{order:1;display:none;flex-basis:100%;min-width:0;margin:.25rem 0 0;overflow-x:auto;font:inherit;white-space:pre}
+.aa-term-frames>label:has(>input:checked){background:#d6dbe6;color:#0f1420}
+.aa-term-frames>label:has(>input:focus-visible){outline:2px solid #6cc4e0;outline-offset:1px}
+.aa-term-frames>label:has(>input:checked)+pre{display:block}
+"""
+
+
+def _term_tone(raw, name):
+    return "neutral" if _strip_unset(raw, "tone") else _axis_choice(raw["tone"], tuple(_TERM_TONES), name)
+
+
+def _terminal_frames(raw_frames):
+    """Screens stepped by hand: 1..64 of {label, lines}, labels distinct."""
+    if type(raw_frames) is not list or not 1 <= len(raw_frames) <= 64:
+        raise ValueError("terminal frames need 1..64 screens")
+    frames, labels = [], set()
+    for raw in raw_frames:
+        _figure_fields(raw, ("label", "lines"))
+        label, lines = _flow_label(raw["label"], length=40), raw["lines"]
+        if label in labels:
+            raise ValueError("duplicate terminal frame label")
+        labels.add(label)
+        if type(lines) is not list or len(lines) > 200:
+            raise ValueError("a terminal frame allows at most 200 lines")
+        frames.append({"label": label, "lines": [_terminal_frame_line(line) for line in lines]})
+    return frames
+
+
+def _terminal_frame_line(raw):
+    """A screen line: plain text, or {text, tone?, strong?} to colour and emphasise it. A tab becomes spaces (8
+    columns), so the HTML screen and the terminal text show the same line."""
+    if isinstance(raw, str):
+        return _flow_label(raw.expandtabs(8), required=False, length=400)
+    _figure_fields(raw, ("text",), ("tone", "strong"))
+    line = {"text": _flow_label(raw["text"].expandtabs(8) if isinstance(raw["text"], str) else raw["text"],
+                                required=False, length=400)}
+    if not _strip_unset(raw, "tone"):
+        line["tone"] = _term_tone(raw, "terminal line tone")
+    if not _strip_unset(raw, "strong"):
+        if type(raw["strong"]) is not bool:
+            raise ValueError("terminal line strong must be a boolean")
+        if raw["strong"]:
+            line["strong"] = True
+    return line
+
+
+def _terminal_line_html(line):
+    if isinstance(line, str):
+        return html.escape(line)
+    text = html.escape(line["text"])
+    text = f"<strong>{text}</strong>" if line.get("strong") else text
+    return f'<span style="color:{_TERM_TONES[line["tone"]]}">{text}</span>' if "tone" in line else text
+
+
+def _validate_terminal(spec):
+    _figure_fields(spec, ("title",), ("command", "body", "frames", "log", "status", "legend", "caption", "tabs"))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    if "tabs" in spec:
+        result["tabs"] = _validate_tabs(spec["tabs"], "terminal")
+    if not _strip_unset(spec, "command"):
+        result["command"] = _flow_label(spec["command"])
+    if "frames" in spec:
+        if "body" in spec:
+            raise ValueError("terminal takes a body or frames, not both")
+        result["frames"] = _terminal_frames(spec["frames"])
+    if "body" in spec:
+        body = spec["body"]
+        if type(body) is not dict or len(body) != 1 or next(iter(body)) not in _TERM_BODIES \
+                or type(next(iter(body.values()))) is not dict:
+            raise ValueError("terminal body needs exactly one of " + ", ".join(_TERM_BODIES))
+        (kind, value), = body.items()
+        if kind == "diagram" and value.get("layout") != "strip":
+            raise ValueError("terminal diagram body must be a strip")
+        figure = validate_figure({"schema": FIGURE_SCHEMA, "kind": kind,
+                                  "data": {"title": result["title"], **value}})
+        result["body"] = {kind: figure["data"]}
+    log = spec.get("log", [])
+    if type(log) is not list or len(log) > 40:
+        raise ValueError("terminal log allows at most 40 lines")
+    result["log"] = []
+    for raw in log:
+        _figure_fields(raw, ("time", "actor", "text"), ("tone",))
+        result["log"].append({"time": _flow_label(raw["time"], length=16),
+                              "actor": _flow_label(raw["actor"], length=24),
+                              "text": _flow_label(raw["text"]),
+                              "tone": _term_tone(raw, "terminal log tone")})
+    status = spec.get("status", [])
+    if type(status) is not list or len(status) > 8:
+        raise ValueError("terminal status allows at most 8 entries")
+    result["status"] = []
+    for raw in status:
+        _figure_fields(raw, ("key", "value"), ("tone",))
+        result["status"].append({"key": _flow_label(raw["key"], length=40),
+                                 "value": _flow_label(raw["value"], length=40),
+                                 "tone": _term_tone(raw, "terminal status tone")})
+    legend, keys = spec.get("legend", []), set()
+    if type(legend) is not list or len(legend) > 8:
+        raise ValueError("terminal legend allows at most 8 entries")
+    result["legend"] = []
+    for raw in legend:
+        _figure_fields(raw, ("key", "label", "tone", "mark"))
+        entry = {"key": _flow_label(raw["key"], length=40),
+                 "label": _flow_label(raw["label"], length=120),
+                 "tone": _axis_choice(raw["tone"], tuple(_TERM_TONES), "terminal legend tone"),
+                 "mark": _flow_label(raw["mark"], length=16)}
+        if len(_clusters(entry["mark"])) > 2:
+            raise ValueError("terminal legend mark must be 1 or 2 characters")
+        if entry["key"] in keys:
+            raise ValueError("duplicate terminal legend key")
+        keys.add(entry["key"])
+        result["legend"].append(entry)
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _terminal_html(spec):
+    """A dark window with fixed colours, whatever the page theme; CSS stays in the figure."""
+    data = _validate_terminal(spec)
+    esc = html.escape
+    tone = lambda name: f' style="--aa-c:{_TERM_TONES[name]}"'
+    body = data.get("body", {})
+    strip = body.get("diagram")
+    tabs = data.get("tabs")
+    parts = ['<figure class="aa-term"><style>' + _TERM_CSS + (_TERM_FRAMES_CSS if "frames" in data else "")
+             + (_TERM_CHECKLIST_CSS if "checklist" in body else "")
+             + (_strip_css([strip]) if strip else "")
+             + (_TABS_CSS if tabs else "")
+             + '</style><figcaption class="aa-term-bar"><span class="aa-term-dots" aria-hidden="true">'
+             '<i></i><i></i><i></i></span>' + esc(data["title"]) + (_tabs_html(tabs) if tabs else "")
+             + '</figcaption><div class="aa-term-screen">']
+    if "command" in data:
+        parts.append('<p class="aa-term-cmd"><code>' + esc(data["command"]) + '</code></p>')
+    if "frames" in data:
+        # Native radios step the screens with no script. Each window is its own <form>, so the browser keeps its radio
+        # group apart from every other window, including an identical one; labels wrap their radio, so no id is needed.
+        # The name is only a fallback for a host that puts the window inside its own <form> (the parser drops a nested
+        # form): it comes from the figure's data, so a preview and a build draw the same HTML. It is not an instance id.
+        group = "aa-term-" + hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+        parts.append('<form class="aa-term-frames">')
+        for number, frame in enumerate(data["frames"], 1):
+            parts.append(f'<label><input type="radio" name="{group}"' + (" checked" if number == 1 else "")
+                         + f'>{esc(frame["label"])}</label><pre tabindex="0" aria-label="{esc(frame["label"], quote=True)}">'
+                         + "\n".join(map(_terminal_line_html, frame["lines"])) + '</pre>')
+        parts.append('</form>')
+    if strip:
+        parts.append(_strip_body_html(strip))
+    elif body:
+        (kind, value), = body.items()
+        parts.append('<div class="aa-term-figure">'
+                     + figure_html({"schema": FIGURE_SCHEMA, "kind": kind, "data": value}) + '</div>')
+    if data["log"]:
+        parts.append('<ol class="aa-term-log" aria-label="ログ">' + "".join(
+            f'<li><time>{esc(x["time"])}</time><b{tone(x["tone"])}>{esc(x["actor"])}</b>'
+            f'<span>{esc(x["text"])}</span></li>' for x in data["log"]) + '</ol>')
+    if data["status"]:
+        parts.append('<ul class="aa-term-status" aria-label="状態">' + "".join(
+            f'<li>{esc(x["key"])} <b{tone(x["tone"])}>{esc(x["value"])}</b></li>' for x in data["status"]) + '</ul>')
+    if data["legend"]:
+        parts.append('<ul class="aa-term-legend" aria-label="凡例">' + "".join(
+            f'<li><span aria-hidden="true"{tone(x["tone"])}>{esc(x["mark"])}</span>{esc(x["label"])}</li>'
+            for x in data["legend"]) + '</ul>')
+    if data.get("caption"):
+        parts.append('<p class="aa-term-note">' + esc(data["caption"]) + '</p>')
+    parts.append('</div></figure>')
+    return "".join(parts)
+
+
+# An algorithm frame: numbered pseudocode lines with an indent of 0..4 levels, an
+# optional input and output line and statically highlighted lines (mark hot).
+_ALGO_MARKS = ("", "hot")
+
+_ALGO_CSS = """
+.aa-algo{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-algo *{box-sizing:border-box}
+.aa-algo>figcaption{font-weight:700}
+.aa-algo>p{margin:.5rem 0 0}
+.aa-algo-box{margin-top:.5rem;padding:.4rem .6rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem;background:var(--ui-panel,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;line-height:1.55}
+.aa-algo-io{margin:0;padding:.1rem 0;color:var(--ui-muted,currentColor)}
+.aa-algo-io b{margin-right:.4em;color:inherit}
+.aa-algo-lines{margin:.2rem 0 0;padding:.25rem 0 0;border-top:1px solid var(--ui-border,#c9ced6);list-style:none;counter-reset:aa-algo}
+.aa-algo-lines li{display:grid;grid-template-columns:2.2em minmax(0,1fr);counter-increment:aa-algo;padding:.05rem 0;border-left:3px solid transparent}
+.aa-algo-lines li::before{content:counter(aa-algo)/"";color:var(--ui-muted,currentColor);text-align:right;padding-right:.6em}
+.aa-algo-lines li>span{min-width:0;padding-left:calc(var(--i)*1.4em);white-space:pre-wrap}
+.aa-algo-lines li[data-algo-hot]{border-left-color:#b87c2d;background:color-mix(in srgb,#b87c2d 18%,transparent);font-weight:700}
+.aa-algo-lines mark{background:none;color:inherit}
+"""
+
+
+def _validate_algorithm(spec):
+    _figure_fields(spec, ("title", "lines"), ("input", "output", "caption"))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    for key in ("input", "output"):
+        if not _strip_unset(spec, key):
+            result[key] = _flow_label(spec[key])
+    lines = spec["lines"]
+    if type(lines) is not list or not 1 <= len(lines) <= 40:
+        raise ValueError("algorithm needs 1..40 lines")
+    result["lines"] = []
+    for raw in lines:
+        _figure_fields(raw, ("text",), ("indent", "mark"))
+        indent = 0 if _strip_unset(raw, "indent") else raw["indent"]
+        if type(indent) is not int or not 0 <= indent <= 4:
+            raise ValueError("algorithm indent must be an integer in 0..4")
+        mark = "" if _strip_unset(raw, "mark") else _axis_choice(raw["mark"], _ALGO_MARKS, "algorithm mark")
+        result["lines"].append({"indent": indent, "text": _flow_label(raw["text"]), "mark": mark})
+    if "caption" in spec:
+        result["caption"] = _flow_label(spec["caption"], required=False)
+    return result
+
+
+def _algorithm_html(spec):
+    """Numbered monospace lines in one box; a hot line is bold, barred and tinted, never animated."""
+    data = _validate_algorithm(spec)
+    esc = html.escape
+    parts = ['<figure class="aa-algo"><style>' + _ALGO_CSS + '</style><figcaption>' + esc(data["title"])
+             + '</figcaption><div class="aa-algo-box">']
+    for key, label in (("input", "入力"), ("output", "出力")):
+        if key in data:
+            parts.append(f'<p class="aa-algo-io"><b>{label}:</b>{esc(data[key])}</p>')
+    parts.append('<ol class="aa-algo-lines" role="list">')
+    for line in data["lines"]:
+        text = esc(line["text"])
+        parts.append(f'<li style="--i:{line["indent"]}"' + (' data-algo-hot' if line["mark"] else '') + '><span>'
+                     + ('<mark>' + text + '</mark>' if line["mark"] else text) + '</span></li>')
+    parts.append('</ol></div>')
+    if data.get("caption"):
+        parts.append('<p>' + esc(data["caption"]) + '</p>')
+    parts.append('</figure>')
+    return "".join(parts)
+
+
+# A small screen mock: a window, a sticky note or a bare frame holding up to ten
+# drawn parts. Nothing is a real control: buttons and fields are spans, the whole
+# mock is one image whose label reads the visible text in order. Nothing blinks.
+_MOCK_CHROMES = ("window", "note", "plain")
+_MOCK_PART_FIELDS = {
+    "text": (("text",), ()),
+    "bubble": (("text",), ("side",)),
+    "input": ((), ("text", "icon")),
+    "buttons": (("items",), ()),
+    "menu": (("items",), ("selected",)),
+    "checklist": (("items",), ()),
+    "lines": (("count",), ()),
+    "image": ((), ("text", "broken")),
+    "chip": (("text",), ()),
+}
+_MOCK_NOTE_FG, _MOCK_NOTE_BG = "#3b3000", "#fff3b0"
+
+_MOCK_CSS = """
+.aa-mock{min-width:0;max-width:min(100%,30rem);margin:1rem 0;overflow:hidden;overflow-wrap:anywhere;border:1px solid var(--ui-border,#c9ced6);border-radius:.6rem;background:var(--ui-bg,transparent);font-size:.85em;line-height:1.45}
+.aa-mock *{box-sizing:border-box}
+.aa-mock-plain{border-style:dashed}
+.aa-mock-note{--ui-fg:#3b3000;--ui-border:#c9b458;--ui-panel:#fff8cc;--ui-bg:#fff3b0;border-color:#c9b458;border-radius:.2rem;background:#fff3b0;color:#3b3000;box-shadow:2px 3px 0 #c9b458}
+.aa-mock-bar{display:flex;align-items:center;gap:.5rem;min-width:0;padding:.25rem .55rem;border-bottom:1px solid var(--ui-border,#c9ced6);background:var(--ui-panel,transparent);font-weight:700;font-size:.9em}
+.aa-mock-dots{display:flex;flex:none;gap:.25rem}
+.aa-mock-dots i{width:.55rem;height:.55rem;border-radius:50%;background:#c44747}
+.aa-mock-dots i+i{background:#b87c2d}
+.aa-mock-dots i+i+i{background:#27865e}
+.aa-mock-body{display:flex;flex-direction:column;gap:.45rem;min-width:0;padding:.55rem}
+.aa-mock-body>*{min-width:0;max-width:100%;margin:0}
+.aa-mock-bubble{align-self:flex-start;max-width:85%!important;padding:.25rem .6rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.8rem .8rem .8rem .2rem;background:var(--ui-panel,transparent)}
+.aa-mock-bubble[data-mock-right]{align-self:flex-end;border-radius:.8rem .8rem .2rem .8rem}
+.aa-mock-input{display:flex;align-items:center;gap:.4rem;padding:.25rem .3rem .25rem .6rem;border:1px solid var(--ui-border,#c9ced6);border-radius:999px}
+.aa-mock-input>span{flex:1;min-width:0}
+.aa-mock-input>i{flex:none;width:1.1rem;height:1.1rem;border-radius:50%;background:var(--ui-fg,currentColor);opacity:.55}
+.aa-mock-buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem}
+.aa-mock-btn{min-width:0;padding:.15rem .7rem;border:2px solid var(--aa-c);border-radius:.45rem;font-weight:600}
+.aa-mock-btn[data-mock-tone]{font-weight:800}
+.aa-mock-btn[data-mock-cursor]{outline:2px dashed currentColor;outline-offset:2px}
+.aa-mock-btn b{margin-right:.25em}
+.aa-mock-menu{border:1px solid var(--ui-border,#c9ced6);border-radius:.45rem}
+.aa-mock-menu-head{display:flex;justify-content:space-between;gap:.4rem;padding:.2rem .5rem;border-bottom:1px solid var(--ui-border,#c9ced6);font-weight:700}
+.aa-mock-menu ul,.aa-mock-check{margin:0;padding:0;list-style:none}
+.aa-mock-menu li{padding:.1rem .5rem .1rem 1.6rem;border-left:3px solid transparent}
+.aa-mock-menu li[data-mock-selected]{padding-left:.5rem;border-left-color:currentColor;font-weight:800}
+.aa-mock-check li{display:flex;gap:.35rem}
+.aa-mock-lines{display:flex;flex-direction:column;gap:.35rem;padding:.15rem 0}
+.aa-mock-lines i{height:.45rem;border-radius:999px;background:currentColor;opacity:.22}
+.aa-mock-lines i:nth-child(3n+2){width:85%}
+.aa-mock-lines i:nth-child(3n){width:60%}
+.aa-mock-image{display:grid;place-items:center;aspect-ratio:16/9;max-height:7rem;border:1px solid var(--ui-border,#c9ced6);border-radius:.35rem;background:var(--ui-panel,transparent);font-size:1.4em}
+.aa-mock-image[data-mock-broken]{border-style:dashed;font-weight:800}
+.aa-mock-image+p{font-size:.85em}
+.aa-mock-chip{align-self:flex-start;padding:0 .6em;border:1px solid currentColor;border-radius:999px;font-weight:700}
+"""
+
+
+def _validate_ui_mock(spec):
+    _figure_fields(spec, ("title", "parts"), ("chrome", "window_title"))
+    result = {"title": _flow_label(spec["title"], length=120),
+              "chrome": "window" if _strip_unset(spec, "chrome") else _axis_choice(
+                  spec["chrome"], _MOCK_CHROMES, "ui-mock chrome")}
+    if not _strip_unset(spec, "window_title"):
+        if result["chrome"] != "window":
+            raise ValueError("ui-mock window_title needs chrome window")
+        result["window_title"] = _flow_label(spec["window_title"], length=120)
+    parts = spec["parts"]
+    if type(parts) is not list or not 1 <= len(parts) <= 10:
+        raise ValueError("ui-mock needs 1..10 parts")
+    result["parts"] = [_validate_mock_part(raw) for raw in parts]
+    return result
+
+
+def _mock_flag(raw, key):
+    value = False if _strip_unset(raw, key) else raw[key]
+    if type(value) is not bool:
+        raise ValueError(f"ui-mock {key} must be a boolean")
+    return value
+
+
+def _mock_items(raw, limit):
+    items = raw["items"]
+    if type(items) is not list or not 1 <= len(items) <= limit:
+        raise ValueError(f"ui-mock {raw['kind']} needs 1..{limit} items")
+    return items
+
+
+def _validate_mock_part(raw):
+    kind = _axis_choice(raw.get("kind") if type(raw) is dict else None, tuple(_MOCK_PART_FIELDS), "ui-mock part kind")
+    required, optional = _MOCK_PART_FIELDS[kind]
+    _figure_fields(raw, ("kind",) + required, optional)
+    part = {"kind": kind}
+    for key in ("text", "icon"):
+        if not _strip_unset(raw, key):
+            part[key] = _flow_label(raw[key], length=120)
+    if "icon" in part and len(_clusters(part["icon"])) > 2:
+        raise ValueError("ui-mock icon must be 1 or 2 characters")
+    if kind == "bubble":
+        part["side"] = "left" if _strip_unset(raw, "side") else _axis_choice(
+            raw["side"], ("left", "right"), "ui-mock bubble side")
+    elif kind == "buttons":
+        part["items"] = []
+        for item in _mock_items(raw, 3):
+            _figure_fields(item, ("label",), ("tone", "mark"))
+            part["items"].append({
+                "label": _flow_label(item["label"], length=120),
+                "tone": "neutral" if _strip_unset(item, "tone") else _axis_choice(
+                    item["tone"], tuple(_BOARD_SOLID), "ui-mock button tone"),
+                "mark": "" if _strip_unset(item, "mark") else _axis_choice(
+                    item["mark"], ("cursor",), "ui-mock button mark")})
+    elif kind == "menu":
+        part["items"] = [_flow_label(item, length=120) for item in _mock_items(raw, 6)]
+        if not _strip_unset(raw, "selected"):
+            selected = raw["selected"]
+            if type(selected) is not int or not 1 <= selected <= len(part["items"]):
+                raise ValueError("ui-mock menu selected must be an item number in 1..len(items)")
+            part["selected"] = selected
+    elif kind == "checklist":
+        part["items"] = []
+        for item in _mock_items(raw, 6):
+            _figure_fields(item, ("text",), ("checked",))
+            part["items"].append({"text": _flow_label(item["text"], length=120),
+                                  "checked": _mock_flag(item, "checked")})
+    elif kind == "lines":
+        if type(raw["count"]) is not int or not 1 <= raw["count"] <= 6:
+            raise ValueError("ui-mock lines count must be an integer in 1..6")
+        part["count"] = raw["count"]
+    elif kind == "image":
+        part["broken"] = _mock_flag(raw, "broken")
+    return part
+
+
+def _mock_label(data):
+    """The image label: the title, then every visible text of the mock in reading order."""
+    words = [data["title"]] + ([data["window_title"]] if "window_title" in data else [])
+    for part in data["parts"]:
+        kind = part["kind"]
+        if kind in ("text", "bubble", "chip"):
+            words.append(part["text"])
+        elif kind == "input":
+            words.append("入力欄" + ("：" + part["text"] if "text" in part else ""))
+        elif kind == "buttons":
+            words.append("ボタン：" + "、".join(item["label"] + ("（ここを押す）" if item["mark"] else "")
+                                             for item in part["items"]))
+        elif kind == "menu":
+            words.append("メニュー：" + "、".join(item + ("（選択中）" if number == part.get("selected") else "")
+                                              for number, item in enumerate(part["items"], 1)))
+        elif kind == "checklist":
+            words.append("、".join(("済：" if item["checked"] else "未：") + item["text"] for item in part["items"]))
+        elif kind == "image":
+            words.append("画像" + ("（表示が壊れている）" if part["broken"] else "")
+                         + ("：" + part["text"] if "text" in part else ""))
+    return "／".join(words)
+
+
+def _ui_mock_markup(data):
+    """The mock without its style element, so a board or frames can share one copy of _MOCK_CSS."""
+    esc = html.escape
+    parts = [f'<figure class="aa-mock aa-mock-{data["chrome"]}" role="img" aria-label="'
+             + esc(_mock_label(data), quote=True) + '">']
+    if data["chrome"] == "window":
+        parts.append('<div class="aa-mock-bar"><span class="aa-mock-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
+                     + esc(data.get("window_title", "")) + '</div>')
+    parts.append('<div class="aa-mock-body">')
+    for part in data["parts"]:
+        kind = part["kind"]
+        if kind == "text":
+            parts.append('<p>' + esc(part["text"]) + '</p>')
+        elif kind == "bubble":
+            right = " data-mock-right" if part["side"] == "right" else ""
+            parts.append(f'<p class="aa-mock-bubble"{right}>' + esc(part["text"]) + '</p>')
+        elif kind == "input":
+            parts.append('<div class="aa-mock-input">' + (esc(part["icon"]) if "icon" in part else "")
+                         + '<span>' + esc(part.get("text", "")) + '</span><i></i></div>')
+        elif kind == "buttons":
+            parts.append('<div class="aa-mock-buttons">' + "".join(
+                f'<span class="aa-mock-btn" style="--aa-c:{_BOARD_SOLID[item["tone"]]}"'
+                + (' data-mock-tone' if item["tone"] != "neutral" else '')
+                + (' data-mock-cursor><b>▶</b>' if item["mark"] else '>') + esc(item["label"]) + '</span>'
+                for item in part["items"]) + '</div>')
+        elif kind == "menu":
+            head = part["items"][part.get("selected", 1) - 1]
+            parts.append('<div class="aa-mock-menu"><span class="aa-mock-menu-head">' + esc(head)
+                         + '<b>▾</b></span><ul>' + "".join(
+                             ('<li data-mock-selected>✓ ' if number == part.get("selected") else '<li>') + esc(item)
+                             + '</li>' for number, item in enumerate(part["items"], 1)) + '</ul></div>')
+        elif kind == "checklist":
+            parts.append('<ul class="aa-mock-check">' + "".join(
+                '<li>' + ("☑" if item["checked"] else "☐") + '<span>' + esc(item["text"]) + '</span></li>'
+                for item in part["items"]) + '</ul>')
+        elif kind == "lines":
+            parts.append('<div class="aa-mock-lines">' + "<i></i>" * part["count"] + '</div>')
+        elif kind == "image":
+            parts.append('<div class="aa-mock-image"' + (' data-mock-broken>✕' if part["broken"] else '>🖼')
+                         + '</div>' + ('<p>' + esc(part["text"]) + '</p>' if "text" in part else ""))
+        else:
+            parts.append('<span class="aa-mock-chip">' + esc(part["text"]) + '</span>')
+    parts.append('</div></figure>')
+    return "".join(parts)
+
+
+def _ui_mock_html(spec):
+    """One static mock image; the title is its label, not a visible caption."""
+    data = _validate_ui_mock(spec)
+    markup = _ui_mock_markup(data)
+    return markup.replace('">', '"><style>' + _MOCK_CSS + '</style>', 1)
+
+
+# A bento grid: cards of different sizes placed by CSS Grid's automatic row flow
+# from their col_span and row_span alone (no grid-template-areas string reaches the
+# CSS). A container query switches to the narrow column count. Sizes carry no meaning.
+_BENTO_BODIES = ("diagram", "checklist", "ui-mock", "bits")
+
+_BENTO_CSS = """
+.aa-bento{container-type:inline-size;min-width:0;max-width:100%;width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-bento *{box-sizing:border-box}
+.aa-bento>figcaption{font-weight:700}
+.aa-bento-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-auto-flow:row;grid-auto-rows:minmax(4.5rem,auto);gap:.6rem;margin:.5rem 0 0;padding:0;list-style:none}
+.aa-bento-card{grid-column:span var(--cs);grid-row:span var(--rs);display:flex;flex-direction:column;gap:.4rem;min-width:0;padding:.55rem .65rem;border:1px solid var(--ui-border,#c9ced6);border-top:4px solid var(--aa-c);border-radius:.7rem;background:var(--ui-panel,transparent)}
+.aa-bento-card>h5{margin:0;font-size:.95em;line-height:1.4}
+.aa-bento-body{min-width:0}
+.aa-bento-body>figure{margin:0!important}
+.aa-bento-body[data-bento-same-title]>figure>figcaption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@container (max-width:40rem){.aa-bento-grid{grid-template-columns:repeat(var(--ncols),minmax(0,1fr))}.aa-bento-card{grid-column:span var(--ns);grid-row:span var(--nrs)}}
+"""
+
+# inline-size containment drops the intrinsic width, so a shrink-to-fit parent (a
+# flex child, a table cell) would collapse to 0. Give that parent, and a table
+# around it, a definite width instead.
+_BENTO_HOST_CSS = """
+:where(div,td,th,li,section,article,aside,header,footer,nav,dd,span,p,main,figure):has(> :is(.aa-bento,.aa-hub)){width:100%;min-width:0;box-sizing:border-box}
+:where(table):has(:is(.aa-bento,.aa-hub)){width:100%}
+"""
+
+# Checklist marks carry inline colours chosen for the page background. Inside a
+# bento card they sit on the panel colour, where several fall below 4.5:1, so
+# override them per colour scheme. Standalone checklists keep their inline colours.
+_BENTO_CHECKLIST_CSS = """
+.aa-bento-card .ascii-artist-checklist [data-state="done"]>span[aria-label]{color:#1f785d!important}
+.aa-bento-card .ascii-artist-checklist [data-state="doing"]>span[aria-label]{color:#8e6222!important}
+.aa-bento-card .ascii-artist-checklist [data-state="todo"]>span[aria-label]{color:#6b6b6b!important}
+.aa-bento-card .ascii-artist-checklist [data-state="blocked"]>span[aria-label]{color:#be3d3d!important}
+.aa-bento-card .ascii-artist-checklist [data-state="info"]>span[aria-label]{color:#516c92!important}
+"""
+
+
+def _bento_int(raw, key, low, high, default):
+    value = default if _strip_unset(raw, key) else raw[key]
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"bento {key} must be an integer in {low}..{high}")
+    return value
+
+
+def _validate_bento(spec):
+    _figure_fields(spec, ("title", "cards"), ("columns", "narrow", "layout", "center"))
+    result = {"title": _flow_label(spec["title"], length=120)}
+    if not _strip_unset(spec, "layout") and _axis_choice(spec["layout"], ("grid", "hub"), "bento layout") == "hub":
+        return _validate_hub(spec, result)
+    if "center" in spec:
+        raise ValueError("bento center needs layout hub")
+    result |= {"columns": _bento_int(spec, "columns", 1, 6, 4), "narrow": {"columns": 1}}
+    if "narrow" in spec:
+        _figure_fields(spec["narrow"], ("columns",))
+        result["narrow"] = {"columns": _bento_int(spec["narrow"], "columns", 1, min(2, result["columns"]), 1)}
+    cards, ids = spec["cards"], set()
+    if type(cards) is not list or not 1 <= len(cards) <= 16:
+        raise ValueError("bento needs 1..16 cards")
+    result["cards"] = []
+    for raw in cards:
+        _figure_fields(raw, ("id", "label"), ("tone", "col_span", "row_span", "body"))
+        card = {"id": _flow_label(raw["id"], length=120), "label": _flow_label(raw["label"], length=120),
+                "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                    raw["tone"], tuple(_BOARD_SOLID), "bento tone"),
+                "col_span": _bento_int(raw, "col_span", 1, result["columns"], 1),
+                "row_span": _bento_int(raw, "row_span", 1, 3, 1)}
+        if card["id"] in ids:
+            raise ValueError("duplicate bento card id")
+        ids.add(card["id"])
+        if not _strip_unset(raw, "body"):
+            body = raw["body"]
+            if type(body) is not dict or len(body) != 1 or next(iter(body)) not in _BENTO_BODIES \
+                    or type(next(iter(body.values()))) is not dict:
+                raise ValueError("bento body needs exactly one of " + ", ".join(_BENTO_BODIES))
+            (kind, value), = body.items()
+            if kind == "diagram" and value.get("layout") != "strip":
+                raise ValueError("bento diagram body must be a strip")
+            figure = validate_figure({"schema": FIGURE_SCHEMA, "kind": kind,
+                                      "data": {"title": card["label"], **value}})
+            card["body"] = {kind: figure["data"]}
+        result["cards"].append(card)
+    return result
+
+
+# The hub layout of a bento: one centre figure with numbered cards around it. When
+# wide, three columns: the cards fill the top row, then the left column, the right
+# column and the bottom row, in their given order; the centre spans the side rows.
+# When narrow, the centre comes first and the cards follow in two columns, then one.
+_HUB_CENTERS = ("terminal", "diagram", "tree", "ui-mock")
+
+_HUB_CSS = """
+.aa-hub{container-type:inline-size;min-width:0;max-width:100%;width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-hub *{box-sizing:border-box}
+.aa-hub>figcaption{font-weight:700}
+.aa-hub-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);gap:.6rem;margin-top:.5rem;align-items:start}
+.aa-hub-cards{display:contents}
+.aa-hub-center{grid-column:2;grid-row:var(--r)/span var(--rs);align-self:center;min-width:0}
+.aa-hub-center figure{margin:0!important}
+.aa-hub-center[data-hub-same-title]>figure>figcaption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.aa-hub-card{grid-column:var(--c);grid-row:var(--r);display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .45rem;min-width:0;padding:.4rem .55rem;border:1px solid var(--ui-border,#c9ced6);border-left:4px solid var(--aa-c);border-radius:.6rem;background:var(--ui-panel,transparent);font-size:.9em;line-height:1.4}
+.aa-hub-num{display:inline-grid;place-items:center;flex:none;min-width:2em;height:2em;padding:0 .2em;border:2px solid var(--aa-c);border-radius:999px;font-size:.8em;font-weight:800;font-variant-numeric:tabular-nums}
+.aa-hub-card strong{flex:1;min-width:0}
+.aa-hub-card a{color:inherit}
+.aa-hub-tag{flex-basis:100%;min-width:0;color:var(--ui-muted,currentColor);font-size:.75em;font-weight:700;letter-spacing:.04em}
+.aa-hub-done{flex:none;font-weight:800}
+.aa-hub-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@container (max-width:40rem){.aa-hub-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.aa-hub-center{grid-column:1/-1;grid-row:auto}.aa-hub-card{grid-column:auto;grid-row:auto}}
+@container (max-width:20rem){.aa-hub-grid{grid-template-columns:minmax(0,1fr)}}
+"""
+
+
+def _validate_hub(spec, result):
+    _figure_fields(spec, ("title", "cards", "layout", "center"))
+    result["layout"] = "hub"
+    center = spec["center"]
+    if type(center) is not dict or len(center) != 1 or next(iter(center)) not in _HUB_CENTERS \
+            or type(next(iter(center.values()))) is not dict:
+        raise ValueError("bento hub center needs exactly one of " + ", ".join(_HUB_CENTERS))
+    (kind, value), = center.items()
+    if kind == "diagram" and value.get("layout") != "strip":
+        raise ValueError("bento hub diagram center must be a strip")
+    figure = validate_figure({"schema": FIGURE_SCHEMA, "kind": kind, "data": {"title": result["title"], **value}})
+    result["center"] = {kind: figure["data"]}
+    cards, ids = spec["cards"], set()
+    if type(cards) is not list or not 2 <= len(cards) <= 24:
+        raise ValueError("bento hub needs 2..24 cards")
+    result["cards"] = []
+    for raw in cards:
+        _figure_fields(raw, ("id", "label"), ("number", "tag", "tone", "done", "href"))
+        card = {"id": _flow_label(raw["id"], length=120), "label": _flow_label(raw["label"], length=120),
+                "number": _flow_label(raw.get("number", ""), required=False, length=16),
+                "tag": _flow_label(raw.get("tag", ""), required=False, length=40),
+                "tone": "neutral" if _strip_unset(raw, "tone") else _axis_choice(
+                    raw["tone"], tuple(_BOARD_SOLID), "bento tone"),
+                "done": False if _strip_unset(raw, "done") else raw["done"]}
+        if len(_clusters(card["number"])) > 3:
+            raise ValueError("bento hub number must be at most 3 characters")
+        if type(card["done"]) is not bool:
+            raise ValueError("bento hub done must be a boolean")
+        if not _strip_unset(raw, "href"):
+            card["href"] = _figure_url(raw["href"])
+        if card["id"] in ids:
+            raise ValueError("duplicate bento card id")
+        ids.add(card["id"])
+        result["cards"].append(card)
+    return result
+
+
+def _hub_places(count):
+    """(row, column) of each card and the centre's first row and row span, on a 3-column grid."""
+    edge = min(3, count // 4)
+    left = (count - 2 * edge + 1) // 2
+    right = count - 2 * edge - left
+    columns = {0: (), 1: (2,), 2: (1, 3), 3: (1, 2, 3)}[edge]
+    start = 2 if edge else 1
+    places = [(1, c) for c in columns] + [(start + i, 1) for i in range(left)] \
+        + [(start + i, 3) for i in range(right)] + [(start + left, c) for c in columns]
+    return places, start, left
+
+
+def _hub_html(data):
+    esc = html.escape
+    (kind, value), = data["center"].items()
+    places, start, span = _hub_places(len(data["cards"]))
+    css = _HUB_CSS + _BENTO_HOST_CSS + (_strip_css([value]) if kind == "diagram" else "") + (_MOCK_CSS if kind == "ui-mock" else "")
+    if kind == "diagram":
+        center = _strip_body_html(value)
+    elif kind == "ui-mock":
+        center = _ui_mock_markup(value)
+    else:
+        center = figure_html({"schema": FIGURE_SCHEMA, "kind": kind, "data": value})
+    same = " data-hub-same-title" if value["title"] == data["title"] else ""
+    parts = ['<figure class="aa-hub"><style>' + css + '</style><figcaption>' + esc(data["title"])
+             + f'</figcaption><div class="aa-hub-grid"><div class="aa-hub-center"{same} style="--r:{start};--rs:{span}">'
+             + center + '</div><ul class="aa-hub-cards" role="list">']
+    for card, (row, column) in zip(data["cards"], places):
+        label = esc(card["label"])
+        if "href" in card:
+            label = f'<a href="{esc(card["href"], quote=True)}">{label}</a>'
+        parts.append(f'<li class="aa-hub-card" data-bento-card="{esc(card["id"], quote=True)}" style="--aa-c:'
+                     f'{_BOARD_SOLID[card["tone"]]};--r:{row};--c:{column}">'
+                     + (f'<span class="aa-hub-num">{esc(card["number"])}</span>' if card["number"] else "")
+                     + f'<strong>{label}</strong>'
+                     + ('<span class="aa-hub-done"><span aria-hidden="true">✓</span><span class="aa-hub-sr">完了</span></span>'
+                        if card["done"] else "")
+                     + (f'<small class="aa-hub-tag">{esc(card["tag"])}</small>' if card["tag"] else "") + '</li>')
+    parts.append('</ul></div></figure>')
+    return "".join(parts)
+
+
+def _bento_body_html(card):
+    (kind, value), = card["body"].items()
+    if kind == "diagram":
+        return _strip_body_html(value)
+    if kind == "ui-mock":
+        return _ui_mock_markup(value)
+    same = " data-bento-same-title" if value["title"] == card["label"] else ""
+    return (f'<div class="aa-bento-body"{same}>'
+            + figure_html({"schema": FIGURE_SCHEMA, "kind": kind, "data": value}) + '</div>')
+
+
+def _bento_html(spec):
+    """Cards in DOM (reading) order; sizes come from span custom properties only."""
+    data = _validate_bento(spec)
+    if "layout" in data:
+        return _hub_html(data)
+    esc = html.escape
+    bodies = [c["body"] for c in data["cards"] if "body" in c]
+    strips = [b["diagram"] for b in bodies if "diagram" in b]
+    css = (_BENTO_CSS + _BENTO_HOST_CSS + (_BENTO_CHECKLIST_CSS if any("checklist" in b for b in bodies) else "")
+           + (_strip_css(strips) if strips else "")
+           + (_MOCK_CSS if any("ui-mock" in b for b in bodies) else ""))
+    narrow = data["narrow"]["columns"]
+    parts = ['<figure class="aa-bento"><style>' + css + '</style><figcaption>' + esc(data["title"])
+             + f'</figcaption><ul class="aa-bento-grid" style="--cols:{data["columns"]};--ncols:{narrow}">']
+    for card in data["cards"]:
+        span, rows = card["col_span"], card["row_span"]
+        parts.append(f'<li class="aa-bento-card" data-bento-card="{esc(card["id"], quote=True)}" style="--aa-c:'
+                     f'{_BOARD_SOLID[card["tone"]]};--cs:{span};--rs:{rows};--ns:{min(span, narrow)};'
+                     f'--nrs:{rows if narrow > 1 else 1}"><h5>{esc(card["label"])}</h5>'
+                     + (_bento_body_html(card) if "body" in card else "") + '</li>')
+    parts.append('</ul></figure>')
+    return "".join(parts)
 
 
 # Geometry is illustrative, not proportional to cardinality. The first two
@@ -2821,7 +4958,19 @@ def validate_figure(spec):
     validators = {"flow": validate_flow, "axis": validate_axis,
                   "checklist": validate_checklist, "diagram": _validate_diagram_figure,
                   "grid": validate_grid, "panel": _validate_panel,
-                  "set-relation": _validate_set_relation}
+                  "set-relation": _validate_set_relation, "card-board": _validate_card_board,
+                  "frames": _validate_frames,
+                  "chat-scene": _validate_chat_scene,
+                  "sequence": _validate_sequence,
+                  "bits": _validate_bits,
+                  "icon-array": _validate_icon_array,
+                  "compare": _validate_compare,
+                  "tree": _validate_tree,
+                  "prompt": _validate_prompt,
+                  "terminal": _validate_terminal,
+                  "algorithm": _validate_algorithm,
+                  "ui-mock": _validate_ui_mock,
+                  "bento": _validate_bento}
     return {"schema": FIGURE_SCHEMA, "kind": kind,
             "data": validators[kind](spec["data"])}
 
@@ -2848,9 +4997,48 @@ def figure_template(kind):
         return make_figure("grid", title="Untitled grid", matrix=[[0, 1], [1, 0]],
                            items=[{"value": 0, "char": " ", "color": "#eeeeee"},
                                   {"value": 1, "char": "#", "color": "#27865e"}])
+    if kind == "sequence":
+        return make_figure("sequence", title="Untitled sequence",
+                           actors=[{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                           messages=[{"from": "a", "to": "b", "label": "Request"},
+                                     {"from": "b", "to": "a", "label": "Reply", "reply": True}])
+    if kind == "bits":
+        return make_figure("bits", title="Untitled bits", rows=[
+            {"label": "Bits", "cells": [{"text": "1"}, {"text": "0"}]}])
+    if kind == "icon-array":
+        return make_figure("icon-array", title="Untitled icons", icon="●", total=10, lit=3)
+    if kind == "compare":
+        return make_figure("compare", title="Untitled comparison", sides=[
+            {"label": "Before", "body": {"text": "Text"}}, {"label": "After", "body": {"text": "Text"}}])
+    if kind == "tree":
+        return make_figure("tree", title="Untitled tree",
+                           nodes=[{"label": "Root", "children": [{"label": "Child"}]}])
+    if kind == "prompt":
+        return make_figure("prompt", title="Untitled prompt", steps=["Step"])
+    if kind == "terminal":
+        return make_figure("terminal", title="Untitled terminal", command="echo ok",
+                           log=[{"time": "00:00:00", "actor": "shell", "text": "ok"}])
+    if kind == "algorithm":
+        return make_figure("algorithm", title="Untitled algorithm", lines=[{"text": "Step"}])
+    if kind == "ui-mock":
+        return make_figure("ui-mock", title="Untitled mock", parts=[{"kind": "text", "text": "Text"}])
+    if kind == "bento":
+        return make_figure("bento", title="Untitled bento", cards=[{"id": "card", "label": "Card"}])
     if kind == "set-relation":
         return make_figure("set-relation", title="Untitled relation",
                            a="Set A", b="Set B", relation="intersects")
+    if kind == "card-board":
+        return make_figure("card-board", title="Untitled board",
+                           cards=[{"id": "card", "title": "Card", "lines": [{"text": "Line"}]}])
+    if kind == "chat-scene":
+        return make_figure("chat-scene", title="Untitled scene", cast=[{"id": "a", "name": "A"}],
+                           messages=[{"who": "a", "text": "Hello"}, {"who": "you", "text": "Hi"}])
+    if kind == "frames":
+        return make_figure("frames", title="Untitled frames", frames=[
+            {"label": "Before", "checklist": {"sections": [
+                {"heading": "Section", "items": [{"label": "Item", "state": "todo"}]}]}},
+            {"label": "After", "checklist": {"sections": [
+                {"heading": "Section", "items": [{"label": "Item", "state": "done"}]}]}}])
     if kind == "panel":
         return make_figure("panel", title="Untitled panel", columns=2,
                            figures=[figure_template("grid"), figure_template("axis")])
@@ -2863,13 +5051,857 @@ def parse_figure_json(source):
     return validate_figure(_strict_json(source, name="figure"))
 
 
+# Kind -> canonical HTML renderer. Each takes validate_figure's data; figure_html owns validation.
+_FIGURE_HTML = {"flow": flow_html, "axis": axis_html, "checklist": checklist_html,
+                "diagram": _diagram_figure_html, "grid": grid_html, "panel": _panel_html,
+                "set-relation": _set_relation_html, "card-board": _card_board_html,
+                "frames": _frames_html,
+                "chat-scene": _chat_scene_html,
+                "sequence": _sequence_html,
+                "bits": _bits_html,
+                "icon-array": _icon_array_html,
+                "compare": _compare_html,
+                "tree": _tree_html,
+                "prompt": _prompt_html,
+                "terminal": _terminal_html,
+                "algorithm": _algorithm_html,
+                "ui-mock": _ui_mock_html,
+                "bento": _bento_html}
+
+
 def figure_html(spec):
     """Render the validated figure using its canonical renderer only."""
     normalized = validate_figure(spec)
-    renderers = {"flow": flow_html, "axis": axis_html, "checklist": checklist_html,
-                 "diagram": _diagram_figure_html, "grid": grid_html, "panel": _panel_html,
-                 "set-relation": _set_relation_html}
-    return renderers[normalized["kind"]](normalized["data"])
+    return _FIGURE_HTML[normalized["kind"]](normalized["data"])
+
+
+def _tree_text(data, literal, styled, prefix=""):
+    lines = [] if prefix else [literal(data["title"])]
+    nodes = data["nodes"] if not prefix else data
+    for number, node in enumerate(nodes):
+        last = number == len(nodes) - 1
+        words = [literal(node.get("icon", "")),
+                 styled("[" + literal(node["tag"]) + "]", node.get("tone", "neutral")) if "tag" in node else "",
+                 styled(literal(node["label"]), node["tone"]) if "tone" in node and "tag" not in node else literal(node["label"]),
+                 "— " + literal(node["note"]) if "note" in node else ""]
+        lines.append(prefix + ("└─ " if last else "├─ ") + " ".join(word for word in words if word))
+        if node.get("children"):
+            lines += _tree_text(node["children"], literal, styled, prefix + ("   " if last else "│  "))
+    if not prefix and data.get("caption"):
+        lines.append(literal(data["caption"]))
+    return lines
+
+
+def _prompt_text(data, literal, styled):
+    lines = [literal(data["title"])] + (["→ " + literal(data["target"])] if "target" in data else [])
+    lines += [f"{number}. {literal(step)}" for number, step in enumerate(data["steps"], 1)]
+    lines += [styled("! " + literal(data["guard"]), "warning")] if "guard" in data else []
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _algorithm_text(data, literal, styled):
+    lines = [literal(data["title"])] + [f'{key}: {literal(data[key])}' for key in ("input", "output") if key in data]
+    width = len(str(len(data["lines"])))
+    lines += [f'{number:>{width}} ' + (styled("▶", "accent") if line["mark"] else " ") + " "
+              + "    " * line["indent"] + literal(line["text"]) for number, line in enumerate(data["lines"], 1)]
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _terminal_text(data, literal, styled, strong=lambda value: value, inner=None):
+    lines = ["┌─ " + literal(data["title"])]
+    if data.get("tabs"):
+        # The active tab keeps a text marker ([*label*]) that does not depend on colour; ANSI also bolds it.
+        # Labels escape the row's own markers (\ [ ] *) before literal() runs, so a label cannot
+        # imitate a marker and a backslash already in a label differs from literal()'s \uXXXX.
+        labels = [literal("".join("\\" + ch if ch in "\\[]*" else ch for ch in tab["label"]))
+                  for tab in data["tabs"]]
+        lines.append(" ".join("[*" + strong(label) + "*]" if tab["active"] else "[" + label + "]"
+                              for tab, label in zip(data["tabs"], labels)))
+    lines += ["$ " + literal(data["command"])] if "command" in data else []
+    for kind, value in data.get("body", {}).items():
+        if kind != "tree":
+            if inner is None:
+                raise ValueError(f"terminal text supports a tree body; {kind} has no text rendering yet")
+            lines += _indent(inner(kind, value, untitled=value.get("title") == data["title"]), " ")
+            continue
+        lines += _tree_text(value["nodes"], literal, styled, prefix=" ")   # the window title stands for the body's
+    for frame in data.get("frames", ()):
+        lines.append("── " + literal(frame["label"]) + " ──")
+        for line in frame["lines"]:
+            if isinstance(line, str):
+                lines.append(literal(line))
+            else:
+                text = strong(literal(line["text"])) if line.get("strong") else literal(line["text"])
+                lines.append(styled(text, line["tone"]) if "tone" in line else text)
+    lines += [f'{literal(entry["time"])}  {styled(literal(entry["actor"]), entry["tone"])}  {literal(entry["text"])}'
+              for entry in data["log"]]
+    if data["status"]:
+        lines.append("  ".join(styled(literal(entry["key"] + " " + entry["value"]), entry["tone"]) for entry in data["status"]))
+    lines += [styled(literal(entry["mark"] + " " + entry["label"]), entry["tone"]) for entry in data["legend"]]
+    return lines + ([literal(data["caption"])] if data.get("caption") else []) + ["└─"]
+
+
+def _term_literal(value):
+    """Authored text for a terminal: Cc, Cf, Cs, Zl and Zp become JSON-style escapes, so it cannot write escape sequences or
+    reorder a line. The one exception is U+200D (ZWJ) between two graphic characters: it only joins an emoji sequence
+    such as a person with a laptop, never moves the cursor, so the sequence stays one glyph. A ZWJ at an edge or next
+    to a space or another control is still escaped."""
+    def graphic(ch):
+        return unicodedata.category(ch)[0] not in "CZ"
+
+    return "".join(ch if ch == "\u200d" and 0 < i < len(value) - 1 and graphic(value[i - 1]) and graphic(value[i + 1])
+                   else json.dumps(ch, ensure_ascii=True)[1:-1]
+                   if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") else ch
+                   for i, ch in enumerate(value))
+
+
+def _checklist_text(data, literal, styled):
+    parts = [literal(data["title"])]
+    if data.get("progress"):
+        done, total = _checklist_counts(data)
+        filled = 20 * done // total
+        bar = styled("█" * filled, "success") + "░" * (20 - filled)
+        parts.extend((f"{done}/{total}", "[" + bar + "]"))
+    for group in data["sections"]:
+        parts.extend(("", literal(group["heading"])))
+        for item in group["items"]:
+            symbol, _, tone = _CHECKLIST_STYLES[item["state"]]
+            line = styled(symbol, tone) + " " + literal(item["label"])
+            if item["note"]:
+                line += " — " + literal(item["note"])
+            if "url" in item:
+                line += " (" + literal(item["url"]) + ")"
+            parts.append(line)
+    if data["caption"]:
+        parts.extend(("", literal(data["caption"])))
+    return parts
+
+
+def _card_board_text(data, literal, styled, inner):
+    parts = [literal(data["title"])]
+    if data["tags"]:
+        parts.append(" · ".join(map(literal, data["tags"])))
+    if data.get("caption"):
+        parts.append(literal(data["caption"]))
+    parts.extend(styled(literal(f'{row["mark"]} {row["label"]}'), row["tone"]) for row in data["legend"])
+    table = data.get("table")
+    if table and table.get("title"):
+        parts.append(literal(table["title"]))
+    starts = {g["ids"][0]: g["label"] for g in data.get("groups", ())}
+    for index, card in enumerate(data["cards"], 1):
+        if card["id"] in starts:
+            parts.extend(("", literal(starts[card["id"]])))
+        heading = literal(card["title"])
+        if data["numbered"]:
+            heading = f"{index}. {heading}"
+        if card["badge"]:
+            heading = styled("[" + literal(card["badge"]) + "]", card["badge_tone"]) + " " + heading
+        parts.extend(("", heading))
+        parts.extend("  " + literal(row["text"]) for row in card["lines"])
+        for kind in ("diagram", "ui-mock"):
+            if kind in card:
+                # The strip or mock is titled like its card (the validator gives it the card title): drawn untitled.
+                parts.extend(_indent(inner(kind, card[kind], untitled=True), "  "))
+        if "href" in card:
+            parts.append("  " + literal(card["href"]))
+        if table:
+            parts.extend("  " + literal(col["label"] + ": " + card["facts"][col["key"]])
+                         for col in table["columns"])
+    if data.get("footer"):
+        parts.extend(("", literal(data["footer"])))
+    return parts
+
+
+def _icon_array_text(data, literal, styled):
+    """Ten glyphs a row: lit ones are the icon, unlit ones are a middle dot, and the count line always says lit/total,
+    so nothing depends on colour."""
+    icon = literal(data["icon"])
+    cells = [icon] * data["lit"] + ["·"] * (data["total"] - data["lit"])
+    lines = [literal(data["title"])] + ["".join(cells[i:i + 10]) for i in range(0, len(cells), 10)]
+    count = f'{data["lit"]}/{data["total"]}'
+    lines.append(literal(data["label"]) + " — " + count if data["label"] else count)
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _indent(lines, prefix="   "):
+    return [prefix + line if line else "" for line in lines]
+
+
+def _frames_text(data, literal, styled, inner):
+    """Frames one below another (spec §28: stacked when the row does not fit; width is a later option), each under
+    its number and label like the HTML figcaption, its figure indented below."""
+    lines = [literal(data["title"])]
+    for number, frame in enumerate(data["frames"]):
+        kind = next(key for key in _FRAME_BODIES if key in frame)
+        mark = chr(0x2460 + number) + " " if data["numbered"] else ""
+        lines.append(mark + literal(frame["label"]))
+        body = frame[kind]
+        lines += _indent(inner(kind, body, untitled=body.get("title") == frame["label"]))
+        lines += ["   " + literal(frame["note"])] if "note" in frame else []
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _compare_text(data, literal, styled, inner):
+    """The two sides one below the other: the label in its tone between rules, the body (text or a figure) and the
+    verdict indented below it."""
+    lines = [literal(data["title"])]
+    for side in data["sides"]:
+        lines.append("── " + styled(literal(side["label"]), side["tone"]) + " ──")
+        body = side.get("body")
+        if body and "text" in body:
+            lines.append("   " + literal(body["text"]))
+        elif body:
+            (kind, value), = body.items()
+            lines += _indent(inner(kind, value, untitled=value.get("title") == side["label"]))
+        lines += ["   → " + styled(literal(side["verdict"]), side["tone"])] if side["verdict"] else []
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _center(text, shown, width):
+    """text (shown cells wide, SGR excluded) centred in width cells; the odd cell goes to the right."""
+    left = (width - shown) // 2
+    return " " * left + text + " " * (width - shown - left)
+
+
+def _bits_text(data, literal, styled):
+    """Each row as a one-line table of equal cells (its label above), cells in their tone; spans listed below as
+    "from–to label" so the grouping survives without colour or alignment."""
+    texts = [[literal(cell["text"]) for cell in row["cells"]] for row in data["rows"]]
+    width = max(_cell_width(text) for row in texts for text in row)
+    rule = "─" * (width + 2)
+    lines = [literal(data["title"])]
+    for row, cells in zip(data["rows"], texts):
+        lines += [literal(row["label"])] if row["label"] else []
+        lines.append("┌" + "┬".join([rule] * data["columns"]) + "┐")
+        lines.append("│" + "│".join(_center(styled(text, cell["tone"]), _cell_width(text), width + 2)
+                                    for text, cell in zip(cells, row["cells"])) + "│")
+        lines.append("└" + "┴".join([rule] * data["columns"]) + "┘")
+    lines += [(f'{span["from"]}–{span["to"]} ' if span["to"] > span["from"] else f'{span["from"]} ')
+              + styled(literal(span["label"]), span["tone"]) for span in data["spans"]]
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _sequence_text(data, literal, styled):
+    """The ladder's numbered-sentence form (spec §28, for when the actor columns do not fit): the actors in their
+    tone, then each message as "n from ───▶ to  label" (a reply ╌╌▶, a lost one ───✕), phases as rule lines."""
+    names = {actor["id"]: literal(actor["label"]) for actor in data["actors"]}
+    lines = [literal(data["title"]),
+             " · ".join(styled((literal(actor["icon"]) + " " if actor["icon"] else "") + names[actor["id"]], actor["tone"])
+                       for actor in data["actors"])]
+    starts = {phase["from"]: phase for phase in data["phases"]}
+    for number, message in enumerate(data["messages"], 1):
+        if number in starts:
+            phase = starts[number]
+            lines.append(f'── {literal(phase["label"])}（{phase["from"]}〜{phase["to"]}）──')
+        arrow = ("╌╌▶" if message["reply"] else "──▶") if not message["lost"] else "──✕"
+        lines.append(f'{number}. {names[message["from"]]} {arrow} {names[message["to"]]}  '
+                     + styled(literal(message["label"]), message["tone"]))
+        lines += ["   " + literal(message["note"])] if message["note"] else []
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _chat_scene_text(data, literal, styled, dim):
+    """The cast on one line (with a stage, the speaker marked ▶ and the others faint, as HTML dims them), then each
+    message: the speaker's name and text on the left, a right-hand message indented; "you" has no name, as in HTML."""
+    people = {person["id"]: person for person in data["cast"]}
+    speaker = data.get("speaker")
+
+    def face(person):
+        return (literal(person["icon"]) + " " if person["icon"] else "") + literal(person["name"])
+
+    cast = [("▶ " + face(person) if person["id"] == speaker else dim(face(person)) if speaker else face(person))
+            for person in data["cast"]]
+    lines = [literal(data["title"]), " · ".join(cast)]
+    for message in data["messages"]:
+        name = "" if message["who"] == "you" else face(people[message["who"]]) + ": "
+        lines.append(("        " if message["side"] == "right" else "") + name + literal(message["text"]))
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+def _flow_text(data, literal, styled):
+    """The source cards under their label, then the numbered steps, one below another with flow()'s arrow
+    (↕ for connector both); a card's note sits indented under its title."""
+    arrow = " ↕" if data.get("connector") == "both" else " ↓"
+    lines = [literal(data["title"]), literal(data["sources_label"])]
+    for card in data["sources"]:
+        lines.append(" • " + literal(card["title"]))
+        lines += ["   " + literal(card["note"])] if card["note"] else []
+    for number, card in enumerate(data["steps"], 1):
+        lines += [arrow, f"{number}. " + literal(card["title"])]
+        lines += ["   " + literal(card["note"])] if card["note"] else []
+    return lines
+
+
+_AXIS_TRACK = 41
+_AXIS_SYMBOLS = {"dot": "▲", "ring": "△", "cross": "✕", "diamond": "◇"}
+
+
+def _axis_text(data, literal, styled):
+    """The number line quantised to a fixed 41-cell track (width is a later option): regions as ┄ brackets above,
+    each row's segments as ═ (dashed ┅) with ●/○ ends or ◀/▶ arrows and its markers as ▲ (△ ✕ ◇ for the other
+    symbols), then the ticked axis and its labels. Labelled markers are listed under their row with the exact value."""
+    low, span, last = data["min"], data["max"] - data["min"], _AXIS_TRACK - 1
+
+    def at(value):
+        cell = round((value - low) / span * last)
+        return last - cell if data["direction"] == "rtl" else cell
+
+    def num(value):
+        return format(value, ".6g")
+
+    labels = [literal(row["label"]) for row in data["rows"]]
+    gutter = max(_cell_width(label) for label in labels)
+    pad = " " * (gutter + 2)
+    lines = [literal(data["title"])]
+    for region in data.get("regions", ()):
+        start, end = sorted((at(region["from"]), at(region["to"])))
+        bracket = "[" + "┄" * max(end - start - 1, 0) + "]"
+        lines.append((pad + " " * start + styled(bracket, region["tone"]) + "  " + literal(region["label"])).rstrip())
+    for label, row in zip(labels, data["rows"]):
+        track = [("─", "neutral")] * _AXIS_TRACK
+        for seg in row["segments"]:
+            start, end, tone = at(seg["from"]), at(seg["to"]), seg.get("tone", "info")
+            for cell in range(min(start, end), max(start, end) + 1):
+                track[cell] = ("═" if seg["style"] == "solid" else "┅", tone)
+            for cell, closed, side in ((start, seg["closed_start"], "start"), (end, seg["closed_end"], "end")):
+                if seg["arrow"] in (side, "both"):
+                    points_left = (side == "start") == (data["direction"] == "ltr")
+                    track[cell] = ("◀" if points_left else "▶", tone)
+                elif seg.get("endpoints", True):
+                    track[cell] = ("●" if closed else "○", tone)
+        for mark in row["markers"]:
+            track[at(mark["value"])] = (_AXIS_SYMBOLS[mark["symbol"]], mark["tone"])
+        lines.append(label + " " * (gutter - _cell_width(label) + 2) + "".join(
+            styled("".join(char for char, _ in run), tone) for tone, run in itertools.groupby(track, lambda cell: cell[1])))
+        lines += [pad + _AXIS_SYMBOLS[mark["symbol"]] + " " + num(mark["value"]) + " " + literal(mark["label"])
+                  for mark in row["markers"] if mark["label"]]
+    ticks = sorted((at(low + span * t / data["ticks"]),
+                    literal(data["tick_labels"][t]) if "tick_labels" in data else num(low + span * t / data["ticks"]))
+                   for t in range(data["ticks"] + 1))
+    rule = ["─"] * _AXIS_TRACK
+    for cell, _ in ticks:
+        rule[cell] = "┼"
+    rule[0], rule[last] = "├", "┤"
+    text = ""
+    for cell, tick in ticks:
+        start = max(cell - _cell_width(tick) // 2, _cell_width(text) + (1 if text else 0))
+        text += " " * (start - _cell_width(text)) + tick
+    lines += [pad + "".join(rule), (pad + text).rstrip()]
+    if data.get("legend"):
+        lines.append("   ".join(styled("■", item["tone"]) + " " + literal(item["label"]) for item in data["legend"]))
+    return lines + ([literal(data["caption"])] if data["caption"] else [])
+
+
+def _panel_text(data, literal, styled, inner):
+    """The panel's figures one below another (columns side by side need width, a later option), each drawn by its
+    own renderer and indented under the title, then the formula and caption."""
+    lines = [literal(data["title"])]
+    for child in data["figures"]:
+        lines += [""] + _indent(inner(child["kind"], child["data"]))
+    tail = [literal(data[key]) for key in ("formula", "caption") if data.get(key)]
+    return lines + ([""] + tail if tail else [])
+
+
+def _grid_term(data, literal, styled, paint):
+    """grid_text's characters, each painted in its own #RRGGBB (items' color or the colors matrix): the background
+    for cell_style blocks, the foreground otherwise. Without colour paint returns the text, so this is grid_text."""
+    background = data.get("cell_style") == "blocks"
+    if "items" in data:
+        items = {item["value"]: item for item in data["items"]}
+        lines = []
+        for row in data["matrix"]:
+            cells = []
+            for v in row:
+                item = items[v]
+                text = item.get("glyph", item["char"])
+                shown = paint(text, item["color"], background)
+                # Only the coloured path escapes: without colour paint returns the text, and this stays grid_text
+                # (a nested grid's plain text too). With colour, glyph and char go through literal() like other text.
+                cells.append(shown if shown == text else paint(literal(text), item["color"], background))
+            lines.append("".join(cells))
+        return lines
+    rows = [[str(v) for v in row] for row in data["matrix"]]
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    colors = data.get("colors")
+    return [" ".join(paint(v.rjust(widths[i]), colors[r][i], background) if colors else v.rjust(widths[i])
+                     for i, v in enumerate(row)) for r, row in enumerate(rows)]
+
+
+def _diagram_text(data, literal, styled):
+    """layered and adjacency: render_diagram's own text under the title. cards and strip have their own forms."""
+    if data["layout"] == "cards":
+        return _card_diagram_text(data, literal, styled)
+    if data["layout"] == "strip":
+        return _strip_text(data, literal, styled)
+    value = from_dict({"nodes": data["nodes"], "edges": data["edges"]})
+    text = render_diagram(value, charset=data["charset"], layout=data["layout"])
+    return [literal(data["title"])] + [literal(line) for line in text.split("\n")]
+
+
+def _diagram_names(data):
+    """name(id): the node's label, with [id] after it when two nodes share the label (as the HTML names them)."""
+    nodes = {n["id"]: n for n in data["nodes"]}
+    counts = {}
+    for n in nodes.values():
+        counts[n["label"]] = counts.get(n["label"], 0) + 1
+    return nodes, lambda identity: nodes[identity]["label"] + (f" [{identity}]" if counts[nodes[identity]["label"]] > 1 else "")
+
+
+def _card_diagram_text(data, literal, styled):
+    """The card grid as a list (spec §28: a large diagram becomes a nested list). Rows are separated by a blank line
+    and a group's rows are indented under it. Above each card, as in HTML, every incoming edge is written as
+    "source · label ↓" (⇣ when dashed) in its tone; the card is "step. icon label" in its tone, its note below."""
+    nodes, name = _diagram_names(data)
+    incoming = {identity: [] for identity in nodes}
+    for edge in data["edges"]:
+        incoming[edge["target"]].append(edge)
+
+    def rows(raw_rows, prefix):
+        lines = []
+        for number, row in enumerate(raw_rows):
+            lines += [""] if number else []
+            for identity in row:
+                node = nodes[identity]
+                for edge in incoming[identity]:
+                    text = name(edge["source"]) + (" · " + edge["label"] if edge["label"] else "")
+                    arrow = " ⇣" if edge.get("style") == "dashed" else " ↓"
+                    lines.append(prefix + styled(literal(text) + arrow, edge.get("tone", "neutral")))
+                lines.append(prefix + (f'{node["step"]}. ' if "step" in node else "")
+                             + (literal(node["icon"]) + " " if node["icon"] else "")
+                             + styled(literal(name(identity)), node["tone"]))
+                lines += [prefix + "   " + literal(node["note"])] if node["note"] else []
+                lines += rows(node["rows"], prefix + "   ") if "rows" in node else []
+        return lines
+
+    return [literal(data["title"])] + rows(data["rows"], "") + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+_STRIP_TEXT_SHAPES = {"decision": "◇ ", "barrier": "▧ "}
+
+
+def _strip_text(data, literal, styled):
+    """Each stage's nodes one per line with an arrow line between stages (↓, ⇣ when dashed, with the label HTML
+    shows); a box is a ┌ label … └ bracket around its members. Marks as in HTML: ▶ active, ✓ chosen, ◇ decision,
+    ▧ barrier, (chip); a meter adds its shown value and a 20-cell bar (┃ at the threshold). Returns and skips
+    follow as ↺ / ↷ lines."""
+    nodes, name = _diagram_names(data)
+
+    def node_lines(node, prefix):
+        mark = "▶ " if node.get("active") else "✓ " if node.get("chosen") else ""
+        text = mark + _STRIP_TEXT_SHAPES.get(node.get("shape"), "") \
+            + (literal(node["icon"]) + " " if node["icon"] else "") + literal(node["label"])
+        line = styled("(" + text + ")" if node.get("shape") == "chip" else text, node["tone"])
+        if node.get("shape") == "meter":
+            filled = node["value"] // 5
+            cells = ["█"] * filled + ["░"] * (20 - filled)
+            if "threshold" in node:
+                cells[min(node["threshold"] // 5, 19)] = "┃"
+            bar = "".join(cells[:filled])
+            line += (" " + literal(node.get("display") or f'{node["value"]}%') + " ["
+                     + (styled(bar, node["tone"]) if bar else "") + "".join(cells[filled:]) + "]"
+                     + (f'（しきい値 {node["threshold"]}%）' if "threshold" in node else ""))
+        lines = [prefix + line] + ([prefix + "   " + literal(node["note"])] if node["note"] else [])
+        return lines + [prefix + "   ◇ " + literal(item) for item in node.get("items", ())]
+
+    box_of = {identity: box for box in data.get("boxes", ()) for identity in box["members"]}
+    stage = {identity: index for index, row in enumerate(data["rows"]) for identity in row}
+    forward = [e for e in data["edges"] if not e.get("return") and not e.get("skip")]
+    lines = [literal(data["title"])]
+    for index, row in enumerate(data["rows"]):
+        if index:
+            between = [e for e in forward if stage[e["source"]] == index - 1]
+            shown = next((e for e in between if e["label"]), between[0] if between else None)
+            arrow = ("⇣" if shown and shown.get("style") == "dashed" else "↓") \
+                + (" " + literal(shown["label"]) if shown and shown["label"] else "")
+            lines.append(" " + styled(arrow, shown.get("tone", "neutral") if shown else "neutral"))
+        drawn = set()
+        for identity in row:
+            box = box_of.get(identity)
+            if box is None:
+                lines += node_lines(nodes[identity], "")
+            elif id(box) not in drawn:
+                drawn.add(id(box))
+                lines.append(styled("┌ " + literal(box["label"]), box["tone"]))
+                for member in row:
+                    lines += node_lines(nodes[member], "│ ") if box_of.get(member) is box else []
+                lines.append(styled("└", box["tone"]))
+    for edge in data["edges"]:
+        if edge.get("return") or edge.get("skip"):
+            text = edge["label"] or name(edge["source"]) + " → " + name(edge["target"])
+            lines.append(styled(("↺ " if edge.get("return") else "↷ ") + literal(text)
+                                + (f' · 上限 {edge["limit"]}回' if "limit" in edge else ""), edge.get("tone", "neutral")))
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+# Two outlines in box-drawing characters for each relation (spec §28: the formula and a few lines of picture).
+# As in the SVG, intersects and overlap share a picture, and so do contains_all and proper_superset.
+_SET_TEXT_ART = {
+    "intersects": ("╭─────╮", "│ A ╭─┼───╮", "╰───┼─╯ B │", "    ╰─────╯"),
+    "contains_all": ("╭───────────╮", "│ A ╭─────╮ │", "│   │  B  │ │", "│   ╰─────╯ │", "╰───────────╯"),
+    "equal": ("╭───────╮", "│ A = B │", "╰───────╯"),
+    "proper_subset": ("╭───────────╮", "│ B ╭─────╮ │", "│   │  A  │ │", "│   ╰─────╯ │", "╰───────────╯"),
+    "disjoint": ("╭─────╮   ╭─────╮", "│  A  │   │  B  │", "╰─────╯   ╰─────╯"),
+}
+_SET_TEXT_ART["overlap"] = _SET_TEXT_ART["intersects"]
+_SET_TEXT_ART["proper_superset"] = _SET_TEXT_ART["contains_all"]
+
+
+def _set_relation_text(data, literal, styled):
+    """The picture (A in the info tone, B in success, as the SVG fills them), the formula, then A and B named."""
+    def letters(text):
+        return "".join(styled(ch, "info") if ch == "A" else styled(ch, "success") if ch == "B" else ch for ch in text)
+
+    lines = [literal(data["title"])] + [letters(row) for row in _SET_TEXT_ART[data["relation"]]]
+    lines += [_SET_RELATIONS[data["relation"]][1], letters("A: ") + literal(data["a"]) + " / " + letters("B: ")
+              + literal(data["b"])]
+    return lines + ([literal(data["caption"])] if data.get("caption") else [])
+
+
+# Box corners and sides per chrome: window is rounded with its title bar, note square, plain dashed (as the HTML).
+_MOCK_TEXT_BOX = {"window": "╭╮╰╯─│", "note": "┌┐└┘─│", "plain": "┌┐└┘╌╎"}
+
+
+def _ui_mock_text(data, literal, styled, dim):
+    """The mock as a box sized to its widest part (no terminal width is needed): a window has its title bar above a
+    rule, then each part on its own lines. A right bubble is right-aligned; buttons are [label] in their tone (▶ marks
+    the cursor); a menu is its head with ▾ and its items (✓ selected); lines are faint rules; an image is [▨]
+    ([✕] broken)."""
+    rows = []                                          # (text, display width without SGR, right-aligned)
+
+    def add(text, shown=None, right=False):
+        rows.append((text, _cell_width(text) if shown is None else shown, right))
+
+    for part in data["parts"]:
+        kind = part["kind"]
+        if kind == "text":
+            add(literal(part["text"]))
+        elif kind == "bubble":
+            add("「" + literal(part["text"]) + "」", right=part["side"] == "right")
+        elif kind == "input":
+            add("[ " + (literal(part["icon"]) + " " if "icon" in part else "") + literal(part.get("text", "")) + " ]")
+        elif kind == "buttons":
+            labels = [("[▶ " if item["mark"] else "[") + literal(item["label"]) + "]" for item in part["items"]]
+            add(" ".join(styled(label, item["tone"]) for label, item in zip(labels, part["items"])),
+                _cell_width(" ".join(labels)))
+        elif kind == "menu":
+            add(literal(part["items"][part.get("selected", 1) - 1]) + " ▾")
+            for number, item in enumerate(part["items"], 1):
+                add(("  ✓ " if number == part.get("selected") else "    ") + literal(item))
+        elif kind == "checklist":
+            for item in part["items"]:
+                add(("☑ " if item["checked"] else "☐ ") + literal(item["text"]))
+        elif kind == "lines":
+            for _ in range(part["count"]):
+                add(dim("─" * 12), 12)
+        elif kind == "image":
+            add(("[✕]" if part["broken"] else "[▨]") + (" " + literal(part["text"]) if "text" in part else ""))
+        else:
+            add("(" + literal(part["text"]) + ")")
+    tl, tr, bl, br, h, v = _MOCK_TEXT_BOX[data["chrome"]]
+    bar = literal(data.get("window_title", ""))
+    inner = max([shown for _, shown, _ in rows] + ([_cell_width(bar)] if data["chrome"] == "window" else []))
+
+    def line(text, shown, right=False):
+        gap = " " * (inner - shown)
+        return v + " " + (gap + text if right else text + gap) + " " + v
+
+    lines = [literal(data["title"]), tl + h * (inner + 2) + tr]
+    if data["chrome"] == "window":
+        lines += [line(bar, _cell_width(bar)), "├" + h * (inner + 2) + "┤"]
+    lines += [line(text, shown, right) for text, shown, right in rows]
+    return lines + [bl + h * (inner + 2) + br]
+
+
+def _bento_text(data, literal, styled, inner):
+    """grid: the cards in reading order, each its label in its tone with its body indented below. The spans only size
+    the HTML grid and carry no meaning, so they are left out. hub (spec §28): the centre figure first, then the cards
+    one per line as "[number] label ✓ — tag (href)", the number in the card's tone (the label when it has none)."""
+    lines = [literal(data["title"])]
+    if data.get("layout") == "hub":
+        (kind, value), = data["center"].items()
+        lines += [""] + _indent(inner(kind, value, untitled=value["title"] == data["title"])) + [""]
+        for card in data["cards"]:
+            label = literal(card["label"])
+            lines.append((styled("[" + literal(card["number"]) + "]", card["tone"]) + " " + label if card["number"]
+                          else styled(label, card["tone"])) + (" ✓" if card["done"] else "")
+                         + (" — " + literal(card["tag"]) if card["tag"] else "")
+                         + (" (" + literal(card["href"]) + ")" if "href" in card else ""))
+        return lines
+    for card in data["cards"]:
+        lines += ["", styled(literal(card["label"]), card["tone"])]
+        for kind, value in card.get("body", {}).items():
+            lines += _indent(inner(kind, value, untitled=value["title"] == card["label"]))
+    return lines
+
+
+# Kind -> terminal renderer: the text twin of _FIGURE_HTML. Each takes validate_figure's data with literal() and
+# styled(text, tone) and returns lines; plain Unicode, opt-in SGR colour, no markup. A kind named in _TERM_EXTRAS
+# also gets those keyword helpers (strong(text) for bold, paint(text, hex, background) for a direct colour).
+_FIGURE_ANSI = {"card-board": _card_board_text, "checklist": _checklist_text, "tree": _tree_text,
+                "prompt": _prompt_text, "algorithm": _algorithm_text, "terminal": _terminal_text,
+                "icon-array": _icon_array_text, "grid": _grid_term, "frames": _frames_text,
+                "compare": _compare_text, "bits": _bits_text, "sequence": _sequence_text,
+                "chat-scene": _chat_scene_text, "flow": _flow_text,
+                "axis": _axis_text, "panel": _panel_text, "diagram": _diagram_text,
+                "set-relation": _set_relation_text, "ui-mock": _ui_mock_text, "bento": _bento_text}
+# inner(kind, data) draws a nested, already validated figure with the same helpers (lines, not joined).
+_TERM_EXTRAS = {"terminal": ("strong", "inner"), "grid": ("paint",), "frames": ("inner",), "compare": ("inner",),
+                "chat-scene": ("dim",), "panel": ("inner",), "card-board": ("inner",), "ui-mock": ("dim",), "bento": ("inner",)}
+_TEXT_KINDS = tuple(_FIGURE_ANSI)
+_TEXT_TONE_CODES = {"neutral": 0, "accent": 35, "info": 36, "success": 32, "warning": 33, "danger": 31}
+# Terminal colour levels (spec §24.3): none writes no SGR; attrs only bold; 16 is figure_text's colour (the codes
+# above, neutral uncoloured); 256 and truecolor draw every tone from the theme's hex.
+COLOR_LEVELS = ("none", "attrs", "16", "256", "truecolor")
+_TONE_HEX = {"dark": _TERM_TONES,
+             "light": {tone: re.findall(r"#[0-9a-f]{6}", value)[-1] for tone, value in _BOARD_SOLID.items()}}
+
+
+def _xterm_256(hex_color):
+    """Nearest xterm-256 index (the 6x6x6 cube or the 24 greys) by squared RGB distance."""
+    rgb = tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    steps = (0, 95, 135, 175, 215, 255)
+    candidates = [(16 + 36 * r + 6 * g + b, (steps[r], steps[g], steps[b]))
+                  for r in range(6) for g in range(6) for b in range(6)]
+    candidates += [(232 + i, (8 + 10 * i,) * 3) for i in range(24)]
+    return min(candidates, key=lambda item: (sum((a - b) ** 2 for a, b in zip(rgb, item[1])), item[0]))[0]
+
+
+def _hex_16(rgb):
+    """The 16-colour code for an RGB colour by hue, not by distance to xterm's palette: a muted green such as
+    #27865e is still green (32), not grey. Colours with little saturation become a grey by lightness."""
+    import colorsys
+    hue, lightness, saturation = colorsys.rgb_to_hls(*(channel / 255 for channel in rgb))
+    if saturation < .2 or lightness < .08 or lightness > .95:
+        return 97 if lightness > .85 else 37 if lightness > .5 else 90
+    degrees = hue * 360
+    for limit, code in ((20, 31), (70, 33), (165, 32), (195, 36), (260, 34), (330, 35)):
+        if degrees < limit:
+            return code
+    return 31
+
+
+def _hex_sgr(hex_color, level, background=False):
+    """SGR parameters for a direct #RRGGBB colour at a colour level (16, 256 or truecolor)."""
+    rgb = tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    if level == "16":
+        code = _hex_16(rgb)
+        return str(code + 10 if background else code)
+    lead = "48" if background else "38"
+    if level == "256":
+        return f"{lead};5;{_xterm_256(hex_color)}"
+    return f"{lead};2;" + ";".join(map(str, rgb))
+
+
+def _tone_sgr(tone, level, theme):
+    if level == "16":
+        return str(_TEXT_TONE_CODES[tone]) if _TEXT_TONE_CODES[tone] else ""
+    hex_color = _TONE_HEX[theme][tone]
+    if level == "256":
+        return f"38;5;{_xterm_256(hex_color)}"
+    return "38;2;" + ";".join(str(int(hex_color[i:i + 2], 16)) for i in (1, 3, 5))
+
+
+def _figure_term(kind, data, level, theme="dark"):
+    """Lines of an already validated figure through its _FIGURE_ANSI renderer at one colour level, joined."""
+    def styled(value, tone):
+        code = _tone_sgr(tone, level, theme) if level not in ("none", "attrs") else ""
+        return f"\x1b[{code}m{value}\x1b[0m" if code else value
+
+    def paint(value, hex_color, background=False):
+        return f"\x1b[{_hex_sgr(hex_color, level, background)}m{value}\x1b[0m" if level not in ("none", "attrs") else value
+
+    def lines(kind, data, untitled=False):
+        """untitled: a nested figure titled like the label above it (as HTML hides that repeat) drops the title."""
+        if kind not in _FIGURE_ANSI:
+            raise _figure_text_error()
+        drawn = _FIGURE_ANSI[kind]({**data, "title": ""} if untitled else data, _term_literal, styled,
+                                   **{name: helpers[name] for name in _TERM_EXTRAS.get(kind, ())})
+        while untitled and drawn and drawn[0] == "":
+            drawn = drawn[1:]
+        return drawn
+
+    bold = level != "none"
+    helpers = {"strong": lambda value: f"\x1b[1m{value}\x1b[22m" if bold else value, "paint": paint, "inner": lines,
+               "dim": lambda value: f"\x1b[2m{value}\x1b[22m" if bold else value}
+    return "\n".join(lines(kind, data))
+
+
+def _figure_text_error():
+    return ValueError("figure text requires a grid or one of " + ", ".join(kind for kind in _TEXT_KINDS if kind != "grid")
+                      + "; ANSI requires one of those")
+
+
+def figure_text(spec, *, color=False):
+    """Render a grid as text, or a checklist, card board, tree, prompt, algorithm, terminal or icon array as text or
+    opt-in ANSI SGR: the terminal twin of figure_html for the same figure."""
+    if type(color) is not bool:
+        raise TypeError("color must be a boolean")
+    figure = validate_figure(spec)
+    kind, data = figure["kind"], figure["data"]
+    if kind == "grid" and not color:
+        return grid_text(data)
+    if kind not in _FIGURE_ANSI:
+        raise _figure_text_error()
+    return _figure_term(kind, data, "16" if color else "none")
+
+
+# Every target figure_render writes. html is figure_html; text and ansi are figure_text's renderers (_FIGURE_ANSI).
+FIGURE_TARGETS = ("html", "ansi", "text")
+_RENDER_COLORS = ("auto", "always", "never")
+_RENDER_COLOR_DEPTHS = ("auto", "16", "256", "truecolor")
+_RENDER_THEMES = ("dark", "light")
+# Options that later phases fill in (terminal width, charset, wide ambiguous characters, embedded source). Until
+# then each accepts only its default.
+_RENDER_PENDING = {"width": None, "charset": "auto", "ambiguous": "narrow", "embed_source": False}
+# C1 controls (U+009B is a one-byte CSI), bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069) and
+# the Unicode line and paragraph separators can move the cursor or reorder a line in a terminal; so can the
+# bidi marks U+200E, U+200F and U+061C and the byte-order mark U+FEFF (all Cf, as literal() already escapes).
+_TERM_UNSAFE = dict.fromkeys([*range(0x80, 0xA0), *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x2028, 0x2029,
+                              0x200E, 0x200F, 0x061C, 0xFEFF],
+                             "\ufffd")
+
+
+def _term_clean(text):
+    """Last line of defence for terminal output: unsafe controls become U+FFFD; ESC (for SGR) and text stay."""
+    return text.translate(_TERM_UNSAFE)
+
+
+def _term_env(color, color_depth, env=None, stream=None):
+    """Colour level for terminal output (spec §24.3). The only reader of os.environ and the stream's isatty."""
+    if color == "never":
+        return "none"
+    env = os.environ if env is None else env
+    stream = sys.stdout if stream is None else stream
+    try:
+        tty = bool(stream.isatty())
+    except (AttributeError, ValueError):            # no isatty, or a closed stream
+        tty = False
+    if color == "auto":
+        if env.get("NO_COLOR", ""):
+            return "attrs" if tty else "none"
+        if env.get("TERM", "") == "dumb" or (not tty and env.get("FORCE_COLOR", "") in ("", "0")):
+            return "none"
+    if color_depth != "auto":
+        return color_depth
+    if color != "auto":
+        return "16"          # always: main's 16 colours; the environment's depth is read for auto only
+    if env.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
+        return "truecolor"
+    return "256" if "256color" in env.get("TERM", "") else "16"
+
+
+def _check_render_options(target, width, color, color_depth, charset, theme, ambiguous, embed_source, env, stream):
+    """Validate figure_render's target and options without rendering; returns the checked (target, color)."""
+    target = _axis_choice(target, FIGURE_TARGETS, "figure target")
+    if color is not None:
+        color = _axis_choice(color, _RENDER_COLORS, "color")
+    color_depth = _axis_choice(color_depth, _RENDER_COLOR_DEPTHS, "color depth")
+    theme = _axis_choice(theme, _RENDER_THEMES, "theme")
+    given = {"width": width, "charset": charset, "ambiguous": ambiguous, "embed_source": embed_source}
+    for name, value in given.items():
+        default = _RENDER_PENDING[name]
+        if type(value) is not type(default) or value != default:
+            raise ValueError(f"figure_render option {name}={value!r} is not supported yet")
+    if env is not None and not isinstance(env, Mapping):
+        raise TypeError("env must be a mapping")
+    if target != "ansi" and (color_depth, theme, env, stream) != ("auto", "dark", None, None):
+        raise ValueError("color_depth, theme, env and stream apply to the ansi target only")
+    if target == "html" and color not in (None, "auto"):
+        raise ValueError("color applies to the ansi target only")
+    if target == "text" and color == "always":
+        raise ValueError("the text target has no colour; use the ansi target")
+    return target, color
+
+
+def figure_render(spec, target="html", *, width=None, color=None, color_depth="auto", charset="auto",
+                  theme="dark", ambiguous="narrow", embed_source=False, env=None, stream=None):
+    """Render a figure to one of FIGURE_TARGETS: html is figure_html; text is figure_text; ansi draws the same
+    _FIGURE_ANSI renderers. Without color, ansi is what figure_render always gave: 16-colour SGR (color_depth picks
+    another level), whatever the environment, and a kind with no ansi renderer raises figure_text's error. Only an
+    explicit color="auto" reads NO_COLOR, FORCE_COLOR, TERM and the stream's TTY through _term_env. color="always" skips the
+    environment checks and is 16 colours unless color_depth names another level; color="never" is the plain text. Terminal output passes through _term_clean."""
+    target, color = _check_render_options(target, width, color, color_depth, charset, theme, ambiguous,
+                                          embed_source, env, stream)
+    if target == "html":
+        return figure_html(spec)
+    if target == "text" or color == "never":
+        return _term_clean(figure_text(spec))
+    figure = validate_figure(spec)
+    if figure["kind"] not in _FIGURE_ANSI:
+        raise _figure_text_error()   # the same error whatever the environment, as figure_text(color=True)
+    if color is None:
+        level = "16" if color_depth == "auto" else color_depth
+    else:
+        level = _term_env(color, color_depth, env, stream)
+    return _term_clean(_figure_term(figure["kind"], figure["data"], level, theme))
+
+
+def figure_ansi(spec, **options):
+    """figure_render(spec, "ansi", **options)."""
+    return figure_render(spec, "ansi", **options)
+
+
+def render_figure(kind, data, target="html", **options):
+    """make_figure(kind, **data) rendered by figure_render to target."""
+    return figure_render(make_figure(kind, **data), target, **options)
+
+
+FIGURE_INPUT_FORMATS = ("json", "toon")
+# The pinned pure-Python TOON codec (vendor.lock.json). It is read only for TOON input, under a private module name,
+# so a toon_format the caller installed elsewhere is neither used nor replaced.
+_TOON_HERE = os.path.dirname(os.path.abspath(__file__))
+# Beside ascii_artist.py in a checkout or a copied vendor/ folder; installed as _ascii_artist_toon by the wheel,
+# so an unrelated top-level toon_format is never used or shadowed.
+_TOON_PROVIDERS = (os.path.join(_TOON_HERE, "vendor", "toon_format", "__init__.py"),
+                   os.path.join(_TOON_HERE, "_ascii_artist_toon", "__init__.py"))
+_TOON_INSTALLED_NAME = "_ascii_artist_toon"
+_TOON_MODULE = "_ascii_artist_toon_format"
+
+
+def _toon_codec():
+    module = sys.modules.get(_TOON_MODULE)
+    if module is not None:
+        return module
+    provider = next((path for path in _TOON_PROVIDERS if os.path.isfile(path)), None)
+    import importlib.util
+    if provider is None:
+        found = importlib.util.find_spec(_TOON_INSTALLED_NAME)
+        locations = list(found.submodule_search_locations or ()) if found is not None else []
+        if locations and os.path.isfile(os.path.join(locations[0], "__init__.py")):
+            provider = os.path.join(locations[0], "__init__.py")
+    if provider is None:
+        raise RuntimeError("TOON input needs vendor/toon_format (or the installed _ascii_artist_toon) beside "
+                           "ascii_artist.py, or pass toon=")
+    spec = importlib.util.spec_from_file_location(
+        _TOON_MODULE, provider, submodule_search_locations=[os.path.dirname(provider)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_TOON_MODULE] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(_TOON_MODULE, None)
+        raise
+    return module
+
+
+def parse_figure(source, *, input_format="json", toon=None):
+    """Read one figure from JSON (exactly parse_figure_json) or TOON, then validate it. A TOON document is the
+    envelope itself or the fence form: one key naming the kind, its data below. toon is a codec with toon_format's
+    loads (the default is the vendored vendor/toon_format)."""
+    input_format = _axis_choice(input_format, FIGURE_INPUT_FORMATS, "figure input format")
+    if input_format == "json":
+        if toon is not None:
+            raise ValueError("toon applies to TOON input only")
+        return parse_figure_json(source)
+    if type(source) not in (str, bytes):
+        raise ValueError("figure input must be UTF-8 TOON")
+    if len(source if type(source) is bytes else source.encode("utf-8")) > AXIS_MAX_INPUT:
+        raise ValueError("figure input exceeds 256KiB")
+    document = (toon if toon is not None else _toon_codec()).loads(source, strict=True)
+    if type(document) is dict and len(document) == 1 and next(iter(document)) in FIGURE_KINDS:
+        (kind, data), = document.items()
+        document = {"schema": FIGURE_SCHEMA, "kind": kind, "data": data}
+    return validate_figure(document)
 
 
 def figure_markdown(spec):
@@ -2885,6 +5917,23 @@ def figure_markdown(spec):
 def figure_fence_html(source):
     """Optional callback supplied to markdown's generic fence_renderers."""
     return figure_html(parse_figure_json(source))
+
+
+def figure_fence_renderer(target="html", **options):
+    """A fence_renderers callback (fence body -> str) that renders the ascii-figure JSON fence with figure_render at
+    target, for example figure_fence_renderer("ansi", color="always") for a terminal. The target and options are
+    checked once here, and every call re-checks the body; figure_fence_html stays the HTML callback."""
+    # The defaults are figure_render's own signature defaults, so the check here sees exactly what a call would.
+    settings = {name: parameter.default for name, parameter in inspect.signature(figure_render).parameters.items()
+                if parameter.kind is parameter.KEYWORD_ONLY}
+    for name in options:
+        if name not in settings:
+            raise TypeError(f"figure_fence_renderer() got an unexpected option {name!r}")
+    _check_render_options(target, **{**settings, **options})
+
+    def render(source):
+        return figure_render(parse_figure_json(source), target, **options)
+    return render
 
 
 def _comparison_data(spec):
@@ -3036,6 +6085,43 @@ def _cli_figure_bytes(path):
         return handle.read(AXIS_MAX_INPUT + 1)
 
 
+def _cli_figure(args: argparse.Namespace) -> str:
+    terminal = {name: value for name, value in (("color", args.color), ("color_depth", args.color_depth),
+                                                ("theme", args.theme)) if value is not None}
+    if terminal and args.to != "ansi":
+        raise ValueError("--color, --color-depth and --theme apply to --format ansi only")
+    try:
+        spec = parse_figure(_cli_figure_bytes(args.input), input_format=args.input_format)
+    except RuntimeError as exc:  # no TOON codec beside the script: a usage problem, not unreadable input
+        raise ValueError(str(exc)) from exc
+    if args.to == "html":
+        return figure_html(spec)
+    if args.to == "markdown":
+        return figure_markdown(spec)
+    if args.to == "json":
+        return json.dumps(spec, ensure_ascii=False, indent=2, allow_nan=False)
+    if args.to == "text":
+        return figure_render(spec, "text")
+    if terminal.get("color") != "never" and spec["kind"] not in _FIGURE_ANSI:
+        # The CLI names the missing renderer (spec §23) whatever the environment; figure_render keeps main's error.
+        raise ValueError(f"figure kind {spec['kind']!r} has no ansi renderer")
+    if "color" not in terminal:
+        # Without --color the CLI keeps its earlier bytes: SGR always, 16 colours.
+        terminal = {"color": "always", "color_depth": "16", **terminal}
+    return figure_render(spec, "ansi", **terminal)
+
+
+def _enable_windows_vt(text, stream, name=None, system=None):
+    """Turn on the Windows console's escape handling (os.system("")) before SGR reaches a console."""
+    if (os.name if name is None else name) != "nt" or "\x1b[" not in text:
+        return False
+    isatty = getattr(stream, "isatty", None)
+    if not callable(isatty) or not isatty():
+        return False
+    (os.system if system is None else system)("")
+    return True
+
+
 def _cli_axis(path: str) -> str:
     return axis_html(parse_axis_json(_cli_figure_bytes(path)))
 
@@ -3162,7 +6248,17 @@ def _cli_parser() -> argparse.ArgumentParser:
     figure = commands.add_parser("figure", help="render a typed JSON figure", allow_abbrev=False)
     figure.add_argument("input", nargs="?", default="-", metavar="FILE",
                         help="JSON source, - reads stdin; cache files are paths")
-    figure.add_argument("--to", choices=("html", "json", "markdown", "text"), default="html")
+    target = figure.add_mutually_exclusive_group()
+    target.add_argument("--format", dest="to", choices=("html", "ansi", "text", "json", "markdown"), default="html",
+                        help="output format (default: %(default)s); --to is an alias")
+    target.add_argument("--to", dest="to", choices=("html", "ansi", "text", "json", "markdown"), default="html",
+                        help=argparse.SUPPRESS)
+    figure.add_argument("--input-format", choices=FIGURE_INPUT_FORMATS, default="json",
+                        help="source format (default: %(default)s); toon needs the vendored codec")
+    figure.add_argument("--color", choices=("auto", "always", "never"),
+                        help="ansi only; auto reads NO_COLOR, FORCE_COLOR, TERM and the TTY (default: always, 16 colours)")
+    figure.add_argument("--color-depth", choices=_RENDER_COLOR_DEPTHS, help="ansi only (default: auto)")
+    figure.add_argument("--theme", choices=_RENDER_THEMES, help="ansi only (default: dark)")
     comparison = commands.add_parser("figure-diff", help="compare two card figure snapshots", allow_abbrev=False)
     comparison.add_argument("before", metavar="BEFORE")
     comparison.add_argument("after", metavar="AFTER")
@@ -3201,17 +6297,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         elif args.command == "figure-template":
             text = json.dumps(figure_template(args.kind), ensure_ascii=False, indent=2)
         elif args.command == "figure":
-            spec = parse_figure_json(_cli_figure_bytes(args.input))
-            if args.to == "html":
-                text = figure_html(spec)
-            elif args.to == "markdown":
-                text = figure_markdown(spec)
-            elif args.to == "text":
-                if spec["kind"] != "grid":
-                    raise ValueError("figure --to text requires a grid")
-                text = grid_text(spec["data"])
-            else:
-                text = json.dumps(spec, ensure_ascii=False, indent=2, allow_nan=False)
+            text = _cli_figure(args)
+            _enable_windows_vt(text, sys.stdout)
         elif args.command == "figure-diff":
             if args.before == args.after == "-":
                 raise ValueError("only one comparison input can be stdin")

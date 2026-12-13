@@ -5049,11 +5049,17 @@ def _remote_file(repository, path, commit, transport="auto", timeout=30, max_byt
         raise Error("not_a_file")
     if not isinstance(meta.get("size"), int) or meta["size"] > max_bytes:
         raise Error("file_too_large")
-    blob = request("GET", f"repos/{r}/git/blobs/{meta['sha']}", transport=transport, timeout=timeout)
+    # The Contents API already returns small files inline. Fetch the blob
+    # separately only when those bytes are absent (e.g. encoding="none").
+    blob = meta
+    if meta.get("encoding") != "base64" or not isinstance(meta.get("content"), str):
+        blob = request("GET", f"repos/{r}/git/blobs/{meta['sha']}", transport=transport, timeout=timeout)
     if not isinstance(blob, dict) or blob.get("encoding") != "base64":
         raise Error("invalid_blob")
     data = base64.b64decode(blob.get("content", ""))
-    if git_blob_sha(data) != meta["sha"]:
+    if len(data) > max_bytes:
+        raise Error("file_too_large")
+    if len(data) != meta["size"] or git_blob_sha(data) != meta["sha"]:
         raise Error("blob_identity_mismatch")
     return data
 

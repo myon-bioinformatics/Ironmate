@@ -234,7 +234,8 @@ def _delete_python_statements(source, definitions=None, imports=None):
     """Remove explicit unique top-level definitions and single-binding imports.
 
     Preserve physical line endings for diagnostic locations. Reject any edit
-    that changes the remaining Python AST, including detached decorators.
+    that changes the remaining Python AST, including detached decorators,
+    or promotes a remaining string to the module docstring.
     Both source and candidate must compile before observations, even if the
     caller's observer would not import the edited file.
     Source encodings must round-trip the original bytes without normalization.
@@ -290,8 +291,13 @@ def _delete_python_statements(source, definitions=None, imports=None):
         candidate = "".join(lines).encode(encoding)
         expected = ast.Module(body=[node for node in tree.body if node not in removed],
                               type_ignores=tree.type_ignores)
-        if ast.dump(ast.parse(candidate)) != ast.dump(expected):
+        candidate_tree = ast.parse(candidate)
+        if ast.dump(candidate_tree) != ast.dump(expected):
             raise ValueError("deletion changes unrelated Python statements")
+        # Removing the first statement can promote an unrelated string to
+        # the module docstring without changing the remaining AST nodes.
+        if ast.get_docstring(tree, clean=False) != ast.get_docstring(candidate_tree, clean=False):
+            raise ValueError("deletion changes module docstring")
         compile(candidate, "<xprobe-deletion-candidate>", "exec", dont_inherit=True)
         return candidate
     except SyntaxError as exc:

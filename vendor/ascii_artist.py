@@ -2,7 +2,7 @@
 # metadata: __all__=48 | base_sha=7c21bacfac7b60327b77f9b31a87869ef7838a7e | updated_at=2026-09-23T05:39:43Z
 """ASCII art generation, conversion, layout and text-based diagrams in one standard-library file."""
 
-import argparse, csv, hashlib, html, inspect, itertools, json, math, os, re, sys, unicodedata
+import argparse, contextvars, csv, html, inspect, itertools, json, math, os, re, sys, unicodedata
 from graphlib import CycleError, TopologicalSorter
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
@@ -76,6 +76,9 @@ __all__ = [
     "parse_figure",
     "parse_figure_json",
     "figure_html",
+    "figure_css",
+    "FIGURE_CSS_MODES",
+    "FIGURE_VARIANTS",
     "figure_text",
     "FIGURE_TARGETS",
     "COLOR_LEVELS",
@@ -103,6 +106,9 @@ SUPPORTED = {
         "plain-text tables with display_width-based (CJK-aware) padding",
         "figure text and ANSI measured in terminal cells: CJK wide characters and emoji (pictographs, VS16, ZWJ"
         " sequences, flags) are 2 cells",
+        "opt-in terminal width for figure text and ANSI (flow cards in boxes, the axis track stretched to it)",
+        "figure HTML without embedded <style> (css=\"none\") plus figure_css() once for the host page",
+        "semantic HTML variant for bits / sequence / compare / icon-array (table, ol, figure, meter)",
         "bounded numeric grid with explicit text and cell-color projections",
         "Diagram IR with deterministic flow / branch / tree rendering",
         "lossless Diagram <-> dict / JSON serialization",
@@ -950,6 +956,60 @@ def _cell_width(text):
                      or 0x1F1E6 <= code <= 0x1F1FF) else 1
         width += last
     return width
+
+
+def _cell_clusters(text):
+    """Split text into the glyphs _cell_width counts: a mark, VS16, a ZWJ-joined emoji, a skin-tone modifier or the
+    second regional indicator of a flag stays with the glyph before it."""
+    clusters = []
+    for ch in text:
+        if clusters and (unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf")
+                         or _cell_width(clusters[-1] + ch) == _cell_width(clusters[-1])):
+            clusters[-1] += ch
+        else:
+            clusters.append(ch)
+    return clusters
+
+
+def _wrap_cells(text, width):
+    """Wrap one line to width terminal cells (figure_render's width): at the last space that fits, otherwise between
+    glyphs (CJK text, a word longer than the line), so nothing is cut or dropped (spec §24.3)."""
+    lines, current = [], ""
+    for cluster in _cell_clusters(text):
+        if not current or _cell_width(current + cluster) <= width:
+            current += cluster
+            continue
+        head, space, tail = current.rpartition(" ")
+        if cluster == " ":
+            lines.append(current)
+            current = ""
+        elif space and head:
+            lines.append(head)
+            current = tail + cluster
+        else:
+            lines.append(current)
+            current = cluster
+    return lines + [current]
+
+
+def _pack(entries, width, sep):
+    """Entries (each a list of (text, cells) lines) on as few lines as width allows: one-line entries share a line,
+    sep between them; an entry of several lines takes lines of its own."""
+    lines, row, shown = [], "", 0
+    for parts in entries:
+        if len(parts) == 1 and row and shown + len(sep) + parts[0][1] <= width:
+            row, shown = row + sep + parts[0][0], shown + len(sep) + parts[0][1]
+            continue
+        lines += ([row] if row else []) + [text for text, _ in parts[:-1]]
+        row, shown = parts[-1]
+    return lines + [row]
+
+
+def _hang(prefix, text, width):
+    """prefix then text wrapped to width cells, the following lines indented under the text (a hanging indent)."""
+    lead = _cell_width(prefix)
+    wrapped = _wrap_cells(text, max(width - lead, 1))
+    return [prefix + wrapped[0]] + [" " * lead + line for line in wrapped[1:]]
 
 def _box_padding(padding: int | tuple[int, int]) -> tuple[int, int]:
     """Return (horizontal, vertical) padding. A single int is horizontal only."""
@@ -3137,12 +3197,17 @@ def _validate_frames(spec):
         raise ValueError("frames needs 2..8 frames")
     result["frames"] = []
     for raw in frames:
-        _figure_fields(raw, ("label",), ("note",) + _FRAME_BODIES)
+        _figure_fields(raw, ("label",), ("note", "duration_ms") + _FRAME_BODIES)
         bodies = [key for key in _FRAME_BODIES if key in raw]
         if len(bodies) != 1:
             raise ValueError("each frame needs exactly one of " + ", ".join(_FRAME_BODIES))
         kind = bodies[0]
         frame = {"label": _flow_label(raw["label"], length=120)}
+        if "duration_ms" in raw:
+            duration = raw["duration_ms"]
+            if type(duration) is not int or not 1 <= duration <= 2**53 - 1:
+                raise ValueError("frame duration_ms must be a positive safe integer")
+            frame["duration_ms"] = duration
         if not _strip_unset(raw, "note"):
             frame["note"] = _flow_label(raw["note"])
         body = raw[kind]
@@ -3152,6 +3217,9 @@ def _validate_frames(spec):
                                   "data": {"title": frame["label"], **body}})
         frame[kind] = figure["data"]
         result["frames"].append(frame)
+    durations = [frame["duration_ms"] for frame in result["frames"] if "duration_ms" in frame]
+    if durations and (len(durations) != len(frames) or sum(durations) > 2**53 - 1):
+        raise ValueError("timed frames require every duration_ms and a safe total")
     return result
 
 
@@ -3179,7 +3247,8 @@ def _frames_html(spec):
         label = esc(frame["label"])
         if tabs:
             label = _tabs_html([{"label": f["label"], "active": f is frame} for f in data["frames"]])
-        parts.append('<li class="aa-frames-item"><figure><figcaption>' + mark + label
+        duration = f' ({frame["duration_ms"]} ms)' if "duration_ms" in frame else ""
+        parts.append('<li class="aa-frames-item"><figure><figcaption>' + mark + label + duration
                      + '</figcaption>' + inner + note + '</figure></li>')
     parts.append('</ol>')
     if data.get("caption"):
@@ -4192,13 +4261,11 @@ _TERM_CSS = """
 _TERM_CHECKLIST_CSS = '.aa-term-screen .ascii-artist-checklist [data-state]>span[aria-label]{background:transparent!important}'
 # Only a window with frames carries these rules, so a window without them keeps its bytes.
 _TERM_FRAMES_CSS = """
-.aa-term-frames{position:relative;display:flex;flex-wrap:wrap;gap:.25rem;min-width:0;margin:0}
-.aa-term-frames>label{position:relative;padding:0 .5em;border:1px solid #3a4456;border-radius:.3rem;color:#9aa4b5;cursor:pointer;font-size:.9em}
-.aa-term-frames>label>input{position:absolute;inset:0;inline-size:100%;block-size:100%;margin:0;opacity:0;cursor:pointer}
-.aa-term-frames>pre{order:1;display:none;flex-basis:100%;min-width:0;margin:.25rem 0 0;overflow-x:auto;font:inherit;white-space:pre}
-.aa-term-frames>label:has(>input:checked){background:#d6dbe6;color:#0f1420}
-.aa-term-frames>label:has(>input:focus-visible){outline:2px solid #6cc4e0;outline-offset:1px}
-.aa-term-frames>label:has(>input:checked)+pre{display:block}
+.aa-term-frames{display:flex;min-width:0;margin:0;padding:0;list-style:none;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain}
+.aa-term-frames:focus-visible{outline:2px solid #6cc4e0;outline-offset:1px}
+.aa-term-frames>li{flex:0 0 100%;min-width:0;scroll-snap-align:start}
+.aa-term-frames>li>b{display:inline-block;padding:0 .5em;border-radius:.3rem;background:#d6dbe6;color:#0f1420;font-weight:400;font-size:.9em}
+.aa-term-frames>li>pre{margin:.25rem 0 0;overflow-x:auto;font:inherit;white-space:pre}
 """
 
 
@@ -4329,17 +4396,14 @@ def _terminal_html(spec):
     if "command" in data:
         parts.append('<p class="aa-term-cmd"><code>' + esc(data["command"]) + '</code></p>')
     if "frames" in data:
-        # Native radios step the screens with no script. Each window is its own <form>, so the browser keeps its radio
-        # group apart from every other window, including an identical one; labels wrap their radio, so no id is needed.
-        # The name is only a fallback for a host that puts the window inside its own <form> (the parser drops a nested
-        # form): it comes from the figure's data, so a preview and a build draw the same HTML. It is not an instance id.
-        group = "aa-term-" + hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
-        parts.append('<form class="aa-term-frames">')
+        # 🎚️ One scroll strip steps the screens: each screen is a full-width card that scroll-snap stops on,
+        # so a swipe, a trackpad or the arrow keys move through them with no buttons and no script.
+        parts.append(f'<ol class="aa-term-frames" tabindex="0" aria-label="{esc(data["title"], quote=True)}">')
         for number, frame in enumerate(data["frames"], 1):
-            parts.append(f'<label><input type="radio" name="{group}"' + (" checked" if number == 1 else "")
-                         + f'>{esc(frame["label"])}</label><pre tabindex="0" aria-label="{esc(frame["label"], quote=True)}">'
-                         + "\n".join(map(_terminal_line_html, frame["lines"])) + '</pre>')
-        parts.append('</form>')
+            parts.append(f'<li><b>{esc(frame["label"])} {number}/{len(data["frames"])}</b>'
+                         f'<pre aria-label="{esc(frame["label"], quote=True)}">'
+                         + "\n".join(map(_terminal_line_html, frame["lines"])) + '</pre></li>')
+        parts.append('</ol>')
     if strip:
         parts.append(_strip_body_html(strip))
     elif body:
@@ -5069,10 +5133,197 @@ _FIGURE_HTML = {"flow": flow_html, "axis": axis_html, "checklist": checklist_htm
                 "bento": _bento_html}
 
 
-def figure_html(spec):
-    """Render the validated figure using its canonical renderer only."""
+# variant="semantic" (spec §24.1): the four kinds that classic draws as div grids, as standard elements instead. The
+# CSS is borders, spacing and the tone colour only; every class starts aa-sem so classic CSS on the same page never
+# applies to it.
+_SEM_CSS = """
+.aa-sem{min-width:0;max-width:100%;margin:1rem 0;overflow-wrap:anywhere}
+.aa-sem *{box-sizing:border-box}
+.aa-sem>figcaption,.aa-sem caption{font-weight:700;text-align:start}
+.aa-sem>p{margin:.4rem 0 0}
+.aa-sem table{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:.4rem}
+.aa-sem caption{margin-bottom:.3rem}
+.aa-sem th,.aa-sem td{padding:.3rem .1rem;border:1px solid var(--aa-c,var(--ui-border,#c9ced6));text-align:center;font-variant-numeric:tabular-nums;font-size:clamp(.6rem,2.8vw,1rem)}
+.aa-sem th[scope=row]{text-align:start;font-weight:600}
+.aa-sem td[style]{border-width:2px}
+.aa-sem ol,.aa-sem ul{margin:.4rem 0;padding-inline-start:1.8rem}
+.aa-sem li{margin:.25rem 0}
+.aa-sem li[style]{border-inline-start:3px solid var(--aa-c);padding-inline-start:.4rem}
+.aa-sem small{display:block;opacity:.8}
+.aa-sem-phase{display:block;font-weight:700;margin-top:.3rem}
+.aa-sem-sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.6rem;margin-top:.5rem}
+.aa-sem-sides>figure{min-width:0;margin:0;padding:.5rem .6rem;border:2px solid var(--aa-c);border-radius:.5rem}
+.aa-sem-sides>figure>figcaption{font-weight:700}
+.aa-sem [data-sem-same-title]>figure>figcaption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.aa-sem meter{width:min(100%,12rem);vertical-align:middle}
+.aa-sem-icons{font-size:1.05rem;line-height:1.3;letter-spacing:.1rem}
+.aa-sem-icons .aa-sem-off{opacity:.18}
+"""
+
+
+def _sem_open(kind, title, tag="figcaption"):
+    head = f'<figure class="aa-sem aa-sem-{kind}" data-aa-variant="semantic"><style>' + _SEM_CSS + '</style>'
+    return head + (f'<figcaption>{html.escape(title)}</figcaption>' if tag == "figcaption" else "")
+
+
+def _sem_close(data):
+    return ('<p>' + html.escape(data["caption"]) + '</p>' if data.get("caption") else "") + '</figure>'
+
+
+def _bits_semantic_html(data):
+    """bits as a <table>: the title is its caption, each row starts with a row header (its label), the spans are one
+    footer row whose cells span their columns."""
+    esc = html.escape
+    tone = lambda name: f' style="--aa-c:{_BOARD_SOLID[name]}"'
+    parts = [_sem_open("bits", data["title"], tag=None), '<table><caption>' + esc(data["title"]) + '</caption><tbody>']
+    for row in data["rows"]:
+        parts.append('<tr><th scope="row">' + esc(row["label"]) + '</th>'
+                     + "".join(f'<td{tone(cell["tone"])}>{esc(cell["text"])}</td>' for cell in row["cells"]) + '</tr>')
+    parts.append('</tbody>')
+    if data["spans"]:
+        cells, column = [], 1
+        for span in data["spans"]:
+            cells += ['<td></td>'] * (span["from"] - column)
+            width = span["to"] - span["from"] + 1
+            cells.append(f'<td{tone(span["tone"])}' + (f' colspan="{width}"' if width > 1 else '') + f'>{esc(span["label"])}</td>')
+            column = span["to"] + 1
+        cells += ['<td></td>'] * (data["columns"] + 1 - column)
+        parts.append('<tfoot><tr><th scope="row">範囲</th>' + "".join(cells) + '</tr></tfoot>')
+    return "".join(parts) + '</table>' + _sem_close(data)
+
+
+def _sequence_semantic_html(data):
+    """sequence as the actors' list and an <ol> of the messages in order, each a sentence "from → to: label"."""
+    esc = html.escape
+    names = {actor["id"]: actor["label"] for actor in data["actors"]}
+    parts = [_sem_open("sequence", data["title"]), '<ul aria-label="登場する主体">']
+    parts += [f'<li style="--aa-c:{_BOARD_SOLID[actor["tone"]]}">'
+              + (f'<span aria-hidden="true">{esc(actor["icon"])}</span> ' if actor["icon"] else "") + esc(actor["label"])
+              + '</li>' for actor in data["actors"]]
+    parts.append('</ul><ol>')
+    starts = {phase["from"]: phase for phase in data["phases"]}
+    for number, message in enumerate(data["messages"], 1):
+        phase = starts.get(number)
+        head = f'<span class="aa-sem-phase">{esc(phase["label"])}（{phase["from"]}〜{phase["to"]}）</span>' if phase else ""
+        route = (names[message["from"]] + " → " + names[message["to"]] + ("（返信）" if message["reply"] else "")
+                 + ("（届かない）" if message["lost"] else "") + "：")
+        note = f'<small>{esc(message["note"])}</small>' if message["note"] else ""
+        parts.append(f'<li data-seq-message="{number}" style="--aa-c:{_BOARD_SOLID[message["tone"]]}">'
+                     + head + esc(route) + esc(message["label"]) + note + '</li>')
+    return "".join(parts) + '</ol>' + _sem_close(data)
+
+
+def _compare_semantic_html(data):
+    """compare as two <figure>s, each side's label its figcaption, in a role=group; they stack when narrow."""
+    esc = html.escape
+    parts = [_sem_open("compare", data["title"]),
+             '<div class="aa-sem-sides" role="group" aria-label="' + esc(data["title"], quote=True) + '">']
+    for side in data["sides"]:
+        parts.append(f'<figure style="--aa-c:{_BOARD_SOLID[side["tone"]]}"><figcaption>{esc(side["label"])}</figcaption>')
+        body = side.get("body")
+        if body and "text" in body:
+            parts.append('<p>' + esc(body["text"]) + '</p>')
+        elif body:
+            (kind, value), = body.items()
+            # A body titled like its side keeps the title for screen readers only, as in classic.
+            same = " data-sem-same-title" if value["title"] == side["label"] else ""
+            parts.append(f'<div{same}>' + figure_html({"schema": FIGURE_SCHEMA, "kind": kind, "data": value}) + '</div>')
+        parts.append(('<p><strong>' + esc(side["verdict"]) + '</strong></p>' if side["verdict"] else '') + '</figure>')
+    return "".join(parts) + '</div>' + _sem_close(data)
+
+
+def _icon_array_semantic_html(data):
+    """icon-array as a <meter> (lit of total) with its count in words, then the glyphs, hidden from screen readers."""
+    esc = html.escape
+    icon = esc(data["icon"])
+    count = f'{data["lit"]}/{data["total"]}'
+    words = esc(data["label"]) + f"（{count}）" if data["label"] else count
+    return (_sem_open("icon-array", data["title"])
+            + f'<p><meter min="0" max="{data["total"]}" value="{data["lit"]}">{count}</meter> {words}</p>'
+            + '<p class="aa-sem-icons" aria-hidden="true">' + icon * data["lit"]
+            + (f'<span class="aa-sem-off">{icon * (data["total"] - data["lit"])}</span>' if data["lit"] < data["total"] else "")
+            + '</p>' + _sem_close(data))
+
+
+_FIGURE_HTML_SEMANTIC = {"bits": _bits_semantic_html, "sequence": _sequence_semantic_html,
+                         "compare": _compare_semantic_html, "icon-array": _icon_array_semantic_html}
+FIGURE_VARIANTS = ("classic", "semantic")
+# The variant of the outermost figure_html call while it renders, so a figure nested in it follows it.
+_HTML_VARIANT = contextvars.ContextVar("ascii_artist_html_variant", default=None)
+
+
+# Every <style> block a kind's HTML can carry (spec §24.1). figure_html(spec, css="none") leaves them out and the host
+# page writes figure_css(...) once instead. A nested figure brings its own kind's block, so the kinds a host lists
+# include the nested ones (figure_css finds them when it is given the figures). flow and the other kinds missing
+# here carry no <style>: a flow fragment uses flow_fragment_css, as before.
+_STRIP_CSS_ALL = (_STRIP_CSS, _STRIP_EXTRA_CSS)
+_FIGURE_CSS = {"diagram": (_CARD_DIAGRAM_LINE_CSS, *_STRIP_CSS_ALL),
+               "card-board": (_BOARD_CSS, *_STRIP_CSS_ALL, _BOARD_GROUP_CSS, _MOCK_CSS),
+               "frames": (_FRAMES_CSS, *_STRIP_CSS_ALL, _MOCK_CSS, _TABS_CSS),
+               "chat-scene": (_CHAT_CSS,), "sequence": (_SEQ_CSS, _SEM_CSS), "bits": (_BITS_CSS, _SEM_CSS),
+               "icon-array": (_ICONS_CSS, _SEM_CSS),
+               "compare": (_COMPARE_CSS, *_STRIP_CSS_ALL, _SEM_CSS), "tree": (_TREE_CSS, _TREE_BRANCHES_CSS),
+               "prompt": (_PROMPT_CSS,),
+               "terminal": (_TERM_CSS, _TERM_FRAMES_CSS, _TERM_CHECKLIST_CSS, *_STRIP_CSS_ALL, _TABS_CSS),
+               "algorithm": (_ALGO_CSS,), "ui-mock": (_MOCK_CSS,),
+               "bento": (_BENTO_CSS, _HUB_CSS, _BENTO_HOST_CSS, _BENTO_CHECKLIST_CSS, *_STRIP_CSS_ALL, _MOCK_CSS)}
+FIGURE_CSS_MODES = ("embedded", "none")
+_STYLE_BLOCK = re.compile(r"<style>.*?</style>", re.S)
+
+
+def _figure_kinds(value, found):
+    """Add the kind of every figure nested in validated figure data: a {"kind", "data"} pair (panel) or a body keyed
+    by its kind (frames, compare, terminal, card-board, bento, hub). An unrelated key only adds CSS, never removes."""
+    if isinstance(value, dict):
+        if value.get("kind") in FIGURE_KINDS and isinstance(value.get("data"), dict):
+            found.add(value["kind"])
+        for key, item in value.items():
+            if key in FIGURE_KINDS and isinstance(item, dict):
+                found.add(key)
+            _figure_kinds(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _figure_kinds(item, found)
+    return found
+
+
+def figure_css(kinds=None):
+    """The CSS that figure_html(spec, css="none") leaves out, each block once, for a host page to write once in a
+    <style> (spec §24.1). kinds: None for every kind, or kind names and figures (a figure adds its own kind and the
+    kinds nested in it), or one of them. The blocks are the ones the figures embed by default, unchanged."""
+    if kinds is None:
+        wanted = set(FIGURE_KINDS)
+    else:
+        wanted = set()
+        for item in [kinds] if isinstance(kinds, (str, Mapping)) else kinds:
+            if isinstance(item, str):
+                wanted.add(_axis_choice(item, FIGURE_KINDS, "figure kind"))
+            else:
+                figure = validate_figure(item)
+                wanted |= _figure_kinds(figure, {figure["kind"]})
+    blocks = []
+    for kind in FIGURE_KINDS:
+        blocks += [block for block in _FIGURE_CSS.get(kind, ()) if kind in wanted and block not in blocks]
+    return "".join(blocks)
+
+
+def figure_html(spec, *, css="embedded", variant="classic"):
+    """Render the validated figure using its canonical renderer only. css="none" leaves out every <style> block
+    (the nested figures' too) for a host page that writes figure_css(...) once; the markup is otherwise the same.
+    variant="semantic" draws bits, sequence, compare and icon-array with standard elements (table, ol, figure,
+    meter); the other kinds stay classic, and a figure nested in another follows the outer call's variant."""
+    css = _axis_choice(css, FIGURE_CSS_MODES, "figure css")
+    variant = _axis_choice(variant, FIGURE_VARIANTS, "figure variant")
     normalized = validate_figure(spec)
-    return _FIGURE_HTML[normalized["kind"]](normalized["data"])
+    outer = _HTML_VARIANT.get()
+    active = variant if outer is None else outer
+    token = _HTML_VARIANT.set(active)
+    try:
+        renderer = _FIGURE_HTML_SEMANTIC.get(normalized["kind"]) if active == "semantic" else None
+        markup = (renderer or _FIGURE_HTML[normalized["kind"]])(normalized["data"])
+    finally:
+        _HTML_VARIANT.reset(token)
+    return markup if css == "embedded" else _STYLE_BLOCK.sub("", markup)
 
 
 def _tree_text(data, literal, styled, prefix=""):
@@ -5122,7 +5373,7 @@ def _terminal_text(data, literal, styled, strong=lambda value: value, inner=None
         if kind != "tree":
             if inner is None:
                 raise ValueError(f"terminal text supports a tree body; {kind} has no text rendering yet")
-            lines += _indent(inner(kind, value, untitled=value.get("title") == data["title"]), " ")
+            lines += _indent(inner(kind, value, untitled=value.get("title") == data["title"], inset=1), " ")
             continue
         lines += _tree_text(value["nodes"], literal, styled, prefix=" ")   # the window title stands for the body's
     for frame in data.get("frames", ()):
@@ -5201,7 +5452,7 @@ def _card_board_text(data, literal, styled, inner):
         for kind in ("diagram", "ui-mock"):
             if kind in card:
                 # The strip or mock is titled like its card (the validator gives it the card title): drawn untitled.
-                parts.extend(_indent(inner(kind, card[kind], untitled=True), "  "))
+                parts.extend(_indent(inner(kind, card[kind], untitled=True, inset=2), "  "))
         if "href" in card:
             parts.append("  " + literal(card["href"]))
         if table:
@@ -5234,9 +5485,10 @@ def _frames_text(data, literal, styled, inner):
     for number, frame in enumerate(data["frames"]):
         kind = next(key for key in _FRAME_BODIES if key in frame)
         mark = chr(0x2460 + number) + " " if data["numbered"] else ""
-        lines.append(mark + literal(frame["label"]))
+        duration = f' ({frame["duration_ms"]} ms)' if "duration_ms" in frame else ""
+        lines.append(mark + literal(frame["label"]) + duration)
         body = frame[kind]
-        lines += _indent(inner(kind, body, untitled=body.get("title") == frame["label"]))
+        lines += _indent(inner(kind, body, untitled=body.get("title") == frame["label"], inset=3))
         lines += ["   " + literal(frame["note"])] if "note" in frame else []
     return lines + ([literal(data["caption"])] if data.get("caption") else [])
 
@@ -5252,7 +5504,7 @@ def _compare_text(data, literal, styled, inner):
             lines.append("   " + literal(body["text"]))
         elif body:
             (kind, value), = body.items()
-            lines += _indent(inner(kind, value, untitled=value.get("title") == side["label"]))
+            lines += _indent(inner(kind, value, untitled=value.get("title") == side["label"], inset=3))
         lines += ["   → " + styled(literal(side["verdict"]), side["tone"])] if side["verdict"] else []
     return lines + ([literal(data["caption"])] if data.get("caption") else [])
 
@@ -5318,10 +5570,12 @@ def _chat_scene_text(data, literal, styled, dim):
     return lines + ([literal(data["caption"])] if data.get("caption") else [])
 
 
-def _flow_text(data, literal, styled):
+def _flow_text(data, literal, styled, width=None):
     """The source cards under their label, then the numbered steps, one below another with flow()'s arrow
-    (↕ for connector both); a card's note sits indented under its title."""
+    (↕ for connector both); a card's note sits indented under its title. With a width every card is boxed."""
     arrow = " ↕" if data.get("connector") == "both" else " ↓"
+    if width is not None:
+        return _flow_boxes(data, literal, arrow, width)
     lines = [literal(data["title"]), literal(data["sources_label"])]
     for card in data["sources"]:
         lines.append(" • " + literal(card["title"]))
@@ -5332,15 +5586,40 @@ def _flow_text(data, literal, styled):
     return lines
 
 
+def _flow_boxes(data, literal, arrow, width):
+    """flow with a width (Ren's decision 6): each card in a rounded box, every box one width: as wide as the widest
+    card needs and at most width cells. A title or note that does not fit wraps inside its box."""
+    cards = [("• ", card) for card in data["sources"]] + [(f"{n}. ", card) for n, card in enumerate(data["steps"], 1)]
+    needed = max(max(_cell_width(prefix + literal(card["title"])), _cell_width(prefix) + _cell_width(literal(card["note"])))
+                 for prefix, card in cards)
+    inner = max(min(width - 4, needed), 1)
+
+    def box(prefix, card):
+        rows = _hang(prefix, literal(card["title"]), inner)
+        rows += _hang(" " * _cell_width(prefix), literal(card["note"]), inner) if card["note"] else []
+        return (["╭" + "─" * (inner + 2) + "╮"] + ["│ " + row + " " * (inner - _cell_width(row)) + " │" for row in rows]
+                + ["╰" + "─" * (inner + 2) + "╯"])
+
+    lines = _wrap_cells(literal(data["title"]), width) + _wrap_cells(literal(data["sources_label"]), width)
+    for prefix, card in cards[:len(data["sources"])]:
+        lines += box(prefix, card)
+    for prefix, card in cards[len(data["sources"]):]:
+        lines += [arrow] + box(prefix, card)
+    return lines
+
+
 _AXIS_TRACK = 41
+_AXIS_MIN_TRACK = 11
 _AXIS_SYMBOLS = {"dot": "▲", "ring": "△", "cross": "✕", "diamond": "◇"}
 
 
-def _axis_text(data, literal, styled):
-    """The number line quantised to a fixed 41-cell track (width is a later option): regions as ┄ brackets above,
-    each row's segments as ═ (dashed ┅) with ●/○ ends or ◀/▶ arrows and its markers as ▲ (△ ✕ ◇ for the other
-    symbols), then the ticked axis and its labels. Labelled markers are listed under their row with the exact value."""
-    low, span, last = data["min"], data["max"] - data["min"], _AXIS_TRACK - 1
+def _axis_text(data, literal, styled, width=None):
+    """The number line quantised to a 41-cell track: regions as ┄ brackets above, each row's segments as ═ (dashed ┅)
+    with ●/○ ends or ◀/▶ arrows and its markers as ▲ (△ ✕ ◇ for the other symbols), then the ticked axis and its
+    labels. Labelled markers are listed under their row with the exact value; unlabelled ones are not, as in HTML.
+    With a width (Ren's decision 7) the track fills what the row labels leave, the labels go above their track when
+    that would be shorter than 11 cells, and the other lines wrap to the width."""
+    low, span = data["min"], data["max"] - data["min"]
 
     def at(value):
         cell = round((value - low) / span * last)
@@ -5349,16 +5628,26 @@ def _axis_text(data, literal, styled):
     def num(value):
         return format(value, ".6g")
 
+    def wrap(text, prefix=""):
+        return [prefix + text] if width is None else _hang(prefix, text, width)
+
     labels = [literal(row["label"]) for row in data["rows"]]
     gutter = max(_cell_width(label) for label in labels)
-    pad = " " * (gutter + 2)
-    lines = [literal(data["title"])]
+    stacked = width is not None and width - gutter - 2 < _AXIS_MIN_TRACK
+    pad = "" if stacked else " " * (gutter + 2)
+    cells = _AXIS_TRACK if width is None else max(width - len(pad), _AXIS_MIN_TRACK)
+    last = cells - 1
+    lines = wrap(literal(data["title"]))
     for region in data.get("regions", ()):
         start, end = sorted((at(region["from"]), at(region["to"])))
         bracket = "[" + "┄" * max(end - start - 1, 0) + "]"
-        lines.append((pad + " " * start + styled(bracket, region["tone"]) + "  " + literal(region["label"])).rstrip())
+        line = pad + " " * start + styled(bracket, region["tone"]) + "  " + literal(region["label"])
+        if width is not None and len(pad) + start + len(bracket) + 2 + _cell_width(literal(region["label"])) > width:
+            start = min(start, cells - len(bracket))
+            line = [pad + " " * start + styled(bracket, region["tone"])] + wrap(literal(region["label"]), pad)
+        lines += [line.rstrip()] if type(line) is str else line
     for label, row in zip(labels, data["rows"]):
-        track = [("─", "neutral")] * _AXIS_TRACK
+        track = [("─", "neutral")] * cells
         for seg in row["segments"]:
             start, end, tone = at(seg["from"]), at(seg["to"]), seg.get("tone", "info")
             for cell in range(min(start, end), max(start, end) + 1):
@@ -5371,25 +5660,39 @@ def _axis_text(data, literal, styled):
                     track[cell] = ("●" if closed else "○", tone)
         for mark in row["markers"]:
             track[at(mark["value"])] = (_AXIS_SYMBOLS[mark["symbol"]], mark["tone"])
-        lines.append(label + " " * (gutter - _cell_width(label) + 2) + "".join(
-            styled("".join(char for char, _ in run), tone) for tone, run in itertools.groupby(track, lambda cell: cell[1])))
-        lines += [pad + _AXIS_SYMBOLS[mark["symbol"]] + " " + num(mark["value"]) + " " + literal(mark["label"])
-                  for mark in row["markers"] if mark["label"]]
+        drawn = "".join(styled("".join(char for char, _ in run), tone)
+                        for tone, run in itertools.groupby(track, lambda cell: cell[1]))
+        lines += wrap(label) + [drawn] if stacked else [label + " " * (gutter - _cell_width(label) + 2) + drawn]
+        lines += [line for mark in row["markers"] if mark["label"]
+                  for line in wrap(literal(mark["label"]), pad + _AXIS_SYMBOLS[mark["symbol"]] + " " + num(mark["value"]) + " ")]
     ticks = sorted((at(low + span * t / data["ticks"]),
                     literal(data["tick_labels"][t]) if "tick_labels" in data else num(low + span * t / data["ticks"]))
                    for t in range(data["ticks"] + 1))
-    rule = ["─"] * _AXIS_TRACK
+    rule = ["─"] * cells
     for cell, _ in ticks:
         rule[cell] = "┼"
     rule[0], rule[last] = "├", "┤"
     text = ""
     for cell, tick in ticks:
-        start = max(cell - _cell_width(tick) // 2, _cell_width(text) + (1 if text else 0))
+        start = cell - _cell_width(tick) // 2 if width is None else min(cell - _cell_width(tick) // 2, cells - _cell_width(tick))
+        start = max(start, _cell_width(text) + (1 if text else 0))
         text += " " * (start - _cell_width(text)) + tick
-    lines += [pad + "".join(rule), (pad + text).rstrip()]
-    if data.get("legend"):
+    if width is not None and len(pad) + _cell_width(text) > width:
+        packed = _pack([[(line, _cell_width(line)) for line in _hang("", tick, width - len(pad))] for _, tick in ticks],
+                       width - len(pad), "  ")
+        lines += [pad + "".join(rule)] + [pad + line for line in packed]
+    else:
+        lines += [pad + "".join(rule), (pad + text).rstrip()]
+    if data.get("legend") and width is None:
         lines.append("   ".join(styled("■", item["tone"]) + " " + literal(item["label"]) for item in data["legend"]))
-    return lines + ([literal(data["caption"])] if data["caption"] else [])
+    elif data.get("legend"):
+        entries = []
+        for item in data["legend"]:
+            parts = _hang("■ ", literal(item["label"]), width)
+            entries.append([(styled("■", item["tone"]) + parts[0][1:], _cell_width(parts[0]))]
+                           + [(line, _cell_width(line)) for line in parts[1:]])
+        lines += _pack(entries, width, "   ")
+    return lines + (wrap(literal(data["caption"])) if data["caption"] else [])
 
 
 def _panel_text(data, literal, styled, inner):
@@ -5397,7 +5700,7 @@ def _panel_text(data, literal, styled, inner):
     own renderer and indented under the title, then the formula and caption."""
     lines = [literal(data["title"])]
     for child in data["figures"]:
-        lines += [""] + _indent(inner(child["kind"], child["data"]))
+        lines += [""] + _indent(inner(child["kind"], child["data"], inset=3))
     tail = [literal(data[key]) for key in ("formula", "caption") if data.get(key)]
     return lines + ([""] + tail if tail else [])
 
@@ -5619,7 +5922,7 @@ def _bento_text(data, literal, styled, inner):
     lines = [literal(data["title"])]
     if data.get("layout") == "hub":
         (kind, value), = data["center"].items()
-        lines += [""] + _indent(inner(kind, value, untitled=value["title"] == data["title"])) + [""]
+        lines += [""] + _indent(inner(kind, value, untitled=value["title"] == data["title"], inset=3)) + [""]
         for card in data["cards"]:
             label = literal(card["label"])
             lines.append((styled("[" + literal(card["number"]) + "]", card["tone"]) + " " + label if card["number"]
@@ -5630,7 +5933,7 @@ def _bento_text(data, literal, styled, inner):
     for card in data["cards"]:
         lines += ["", styled(literal(card["label"]), card["tone"])]
         for kind, value in card.get("body", {}).items():
-            lines += _indent(inner(kind, value, untitled=value["title"] == card["label"]))
+            lines += _indent(inner(kind, value, untitled=value["title"] == card["label"], inset=3))
     return lines
 
 
@@ -5646,7 +5949,8 @@ _FIGURE_ANSI = {"card-board": _card_board_text, "checklist": _checklist_text, "t
                 "set-relation": _set_relation_text, "ui-mock": _ui_mock_text, "bento": _bento_text}
 # inner(kind, data) draws a nested, already validated figure with the same helpers (lines, not joined).
 _TERM_EXTRAS = {"terminal": ("strong", "inner"), "grid": ("paint",), "frames": ("inner",), "compare": ("inner",),
-                "chat-scene": ("dim",), "panel": ("inner",), "card-board": ("inner",), "ui-mock": ("dim",), "bento": ("inner",)}
+                "chat-scene": ("dim",), "panel": ("inner",), "card-board": ("inner",), "ui-mock": ("dim",), "bento": ("inner",),
+                "flow": ("width",), "axis": ("width",)}
 _TEXT_KINDS = tuple(_FIGURE_ANSI)
 _TEXT_TONE_CODES = {"neutral": 0, "accent": 35, "info": 36, "success": 32, "warning": 33, "danger": 31}
 # Terminal colour levels (spec §24.3): none writes no SGR; attrs only bold; 16 is figure_text's colour (the codes
@@ -5701,8 +6005,9 @@ def _tone_sgr(tone, level, theme):
     return "38;2;" + ";".join(str(int(hex_color[i:i + 2], 16)) for i in (1, 3, 5))
 
 
-def _figure_term(kind, data, level, theme="dark"):
-    """Lines of an already validated figure through its _FIGURE_ANSI renderer at one colour level, joined."""
+def _figure_term(kind, data, level, theme="dark", width=None):
+    """Lines of an already validated figure through its _FIGURE_ANSI renderer at one colour level, joined. width (or
+    None) reaches the renderers that take it (_TERM_EXTRAS), less the indent of every figure it is nested in."""
     def styled(value, tone):
         code = _tone_sgr(tone, level, theme) if level not in ("none", "attrs") else ""
         return f"\x1b[{code}m{value}\x1b[0m" if code else value
@@ -5710,16 +6015,24 @@ def _figure_term(kind, data, level, theme="dark"):
     def paint(value, hex_color, background=False):
         return f"\x1b[{_hex_sgr(hex_color, level, background)}m{value}\x1b[0m" if level not in ("none", "attrs") else value
 
-    def lines(kind, data, untitled=False):
-        """untitled: a nested figure titled like the label above it (as HTML hides that repeat) drops the title."""
+    def lines(kind, data, untitled=False, inset=0):
+        """untitled: a nested figure titled like the label above it (as HTML hides that repeat) drops the title.
+        inset: the cells its caller indents it by, taken off the width it may use."""
+        nonlocal room
         if kind not in _FIGURE_ANSI:
             raise _figure_text_error()
-        drawn = _FIGURE_ANSI[kind]({**data, "title": ""} if untitled else data, _term_literal, styled,
-                                   **{name: helpers[name] for name in _TERM_EXTRAS.get(kind, ())})
+        outer, room = room, None if room is None else max(room - inset, 1)
+        try:
+            drawn = _FIGURE_ANSI[kind]({**data, "title": ""} if untitled else data, _term_literal, styled,
+                                       **{name: room if name == "width" else helpers[name]
+                                          for name in _TERM_EXTRAS.get(kind, ())})
+        finally:
+            room = outer
         while untitled and drawn and drawn[0] == "":
             drawn = drawn[1:]
         return drawn
 
+    room = width
     bold = level != "none"
     helpers = {"strong": lambda value: f"\x1b[1m{value}\x1b[22m" if bold else value, "paint": paint, "inner": lines,
                "dim": lambda value: f"\x1b[2m{value}\x1b[22m" if bold else value}
@@ -5731,18 +6044,35 @@ def _figure_text_error():
                       + "; ANSI requires one of those")
 
 
-def figure_text(spec, *, color=False):
+def figure_text(spec, *, color=False, width=None):
     """Render a grid as text, or a checklist, card board, tree, prompt, algorithm, terminal or icon array as text or
     opt-in ANSI SGR: the terminal twin of figure_html for the same figure."""
     if type(color) is not bool:
         raise TypeError("color must be a boolean")
+    _check_width(width)
     figure = validate_figure(spec)
     kind, data = figure["kind"], figure["data"]
     if kind == "grid" and not color:
         return grid_text(data)
     if kind not in _FIGURE_ANSI:
         raise _figure_text_error()
-    return _figure_term(kind, data, "16" if color else "none")
+    return _figure_term(kind, data, "16" if color else "none", width=width)
+
+
+# figure_render's width (spec §24.3): None (the default) draws as before; a number of terminal cells in this range;
+# "auto" is COLUMNS, else the TTY's width, else 80, kept in the range.
+_WIDTH_RANGE = (20, 240)
+
+
+def _check_width(width, auto=False):
+    """None, an int in _WIDTH_RANGE or (where auto is allowed) "auto"; anything else raises."""
+    if width is None or (auto and width == "auto"):
+        return width
+    if type(width) is not int:
+        raise TypeError("width must be an integer" + (', "auto"' if auto else "") + " or None")
+    if not _WIDTH_RANGE[0] <= width <= _WIDTH_RANGE[1]:
+        raise ValueError(f"width must be {_WIDTH_RANGE[0]}..{_WIDTH_RANGE[1]} cells")
+    return width
 
 
 # Every target figure_render writes. html is figure_html; text and ansi are figure_text's renderers (_FIGURE_ANSI).
@@ -5750,9 +6080,9 @@ FIGURE_TARGETS = ("html", "ansi", "text")
 _RENDER_COLORS = ("auto", "always", "never")
 _RENDER_COLOR_DEPTHS = ("auto", "16", "256", "truecolor")
 _RENDER_THEMES = ("dark", "light")
-# Options that later phases fill in (terminal width, charset, wide ambiguous characters, embedded source). Until
+# Options that later phases fill in (charset, wide ambiguous characters, embedded source). Until
 # then each accepts only its default.
-_RENDER_PENDING = {"width": None, "charset": "auto", "ambiguous": "narrow", "embed_source": False}
+_RENDER_PENDING = {"charset": "auto", "ambiguous": "narrow", "embed_source": False}
 # C1 controls (U+009B is a one-byte CSI), bidi embeddings, overrides and isolates (U+202A-202E, U+2066-2069) and
 # the Unicode line and paragraph separators can move the cursor or reorder a line in a terminal; so can the
 # bidi marks U+200E, U+200F and U+061C and the byte-order mark U+FEFF (all Cf, as literal() already escapes).
@@ -5766,16 +6096,41 @@ def _term_clean(text):
     return text.translate(_TERM_UNSAFE)
 
 
-def _term_env(color, color_depth, env=None, stream=None):
-    """Colour level for terminal output (spec §24.3). The only reader of os.environ and the stream's isatty."""
-    if color == "never":
-        return "none"
+def _term_inputs(env=None, stream=None):
+    """(environment, stream, whether it is a TTY): the only reader of os.environ and the stream's isatty."""
     env = os.environ if env is None else env
     stream = sys.stdout if stream is None else stream
     try:
         tty = bool(stream.isatty())
     except (AttributeError, ValueError):            # no isatty, or a closed stream
         tty = False
+    return env, stream, tty
+
+
+def _term_width(env=None, stream=None):
+    """width="auto": a positive COLUMNS, else the TTY's columns, else 80; kept in _WIDTH_RANGE (spec §24.3)."""
+    env, stream, tty = _term_inputs(env, stream)
+    columns = env.get("COLUMNS", "")
+    digits = columns.lstrip("0") if columns.isascii() and columns.isdecimal() else ""
+    if digits:
+        limit = _WIDTH_RANGE[1]
+        # Saturate before int() so oversized environment values cannot fail conversion.
+        width = limit if len(digits) > len(str(limit)) else int(digits)
+    else:
+        width = 80
+        if tty:
+            try:
+                width = os.get_terminal_size(stream.fileno()).columns or 80
+            except (AttributeError, ValueError, OSError):
+                pass
+    return min(max(width, _WIDTH_RANGE[0]), _WIDTH_RANGE[1])
+
+
+def _term_env(color, color_depth, env=None, stream=None):
+    """Colour level for terminal output (spec §24.3), from _term_inputs."""
+    if color == "never":
+        return "none"
+    env, stream, tty = _term_inputs(env, stream)
     if color == "auto":
         if env.get("NO_COLOR", ""):
             return "attrs" if tty else "none"
@@ -5797,15 +6152,20 @@ def _check_render_options(target, width, color, color_depth, charset, theme, amb
         color = _axis_choice(color, _RENDER_COLORS, "color")
     color_depth = _axis_choice(color_depth, _RENDER_COLOR_DEPTHS, "color depth")
     theme = _axis_choice(theme, _RENDER_THEMES, "theme")
-    given = {"width": width, "charset": charset, "ambiguous": ambiguous, "embed_source": embed_source}
+    _check_width(width, auto=True)
+    given = {"charset": charset, "ambiguous": ambiguous, "embed_source": embed_source}
     for name, value in given.items():
         default = _RENDER_PENDING[name]
         if type(value) is not type(default) or value != default:
             raise ValueError(f"figure_render option {name}={value!r} is not supported yet")
     if env is not None and not isinstance(env, Mapping):
         raise TypeError("env must be a mapping")
-    if target != "ansi" and (color_depth, theme, env, stream) != ("auto", "dark", None, None):
-        raise ValueError("color_depth, theme, env and stream apply to the ansi target only")
+    if target == "html" and width is not None:
+        raise ValueError("width applies to the text and ansi targets only")
+    if target != "ansi" and (color_depth, theme) != ("auto", "dark"):
+        raise ValueError("color_depth and theme apply to the ansi target only")
+    if target != "ansi" and width != "auto" and (env, stream) != (None, None):
+        raise ValueError("env and stream apply to the ansi target only, or to width='auto'")
     if target == "html" and color not in (None, "auto"):
         raise ValueError("color applies to the ansi target only")
     if target == "text" and color == "always":
@@ -5824,8 +6184,10 @@ def figure_render(spec, target="html", *, width=None, color=None, color_depth="a
                                           embed_source, env, stream)
     if target == "html":
         return figure_html(spec)
+    if width == "auto":
+        width = _term_width(env, stream)
     if target == "text" or color == "never":
-        return _term_clean(figure_text(spec))
+        return _term_clean(figure_text(spec, width=width))
     figure = validate_figure(spec)
     if figure["kind"] not in _FIGURE_ANSI:
         raise _figure_text_error()   # the same error whatever the environment, as figure_text(color=True)
@@ -5833,7 +6195,7 @@ def figure_render(spec, target="html", *, width=None, color=None, color_depth="a
         level = "16" if color_depth == "auto" else color_depth
     else:
         level = _term_env(color, color_depth, env, stream)
-    return _term_clean(_figure_term(figure["kind"], figure["data"], level, theme))
+    return _term_clean(_figure_term(figure["kind"], figure["data"], level, theme, width))
 
 
 def figure_ansi(spec, **options):
@@ -6090,25 +6452,41 @@ def _cli_figure(args: argparse.Namespace) -> str:
                                                 ("theme", args.theme)) if value is not None}
     if terminal and args.to != "ansi":
         raise ValueError("--color, --color-depth and --theme apply to --format ansi only")
+    if args.width is not None and args.to not in ("ansi", "text"):
+        raise ValueError("--width applies to --format ansi or text only")
+    sized = {} if args.width is None else {"width": args.width}
+    if args.css is not None and args.to != "html":
+        raise ValueError("--css applies to --format html only")
+    if args.variant is not None and args.to != "html":
+        raise ValueError("--variant applies to --format html only")
     try:
         spec = parse_figure(_cli_figure_bytes(args.input), input_format=args.input_format)
     except RuntimeError as exc:  # no TOON codec beside the script: a usage problem, not unreadable input
         raise ValueError(str(exc)) from exc
     if args.to == "html":
-        return figure_html(spec)
+        return figure_html(spec, css=args.css or "embedded", variant=args.variant or "classic")
     if args.to == "markdown":
         return figure_markdown(spec)
     if args.to == "json":
         return json.dumps(spec, ensure_ascii=False, indent=2, allow_nan=False)
     if args.to == "text":
-        return figure_render(spec, "text")
+        return figure_render(spec, "text", **sized)
     if terminal.get("color") != "never" and spec["kind"] not in _FIGURE_ANSI:
         # The CLI names the missing renderer (spec §23) whatever the environment; figure_render keeps main's error.
         raise ValueError(f"figure kind {spec['kind']!r} has no ansi renderer")
     if "color" not in terminal:
         # Without --color the CLI keeps its earlier bytes: SGR always, 16 colours.
         terminal = {"color": "always", "color_depth": "16", **terminal}
-    return figure_render(spec, "ansi", **terminal)
+    return figure_render(spec, "ansi", **terminal, **sized)
+
+
+def _cli_width(value):
+    """--width N|auto: auto, or a whole number of cells (figure_render checks the range)."""
+    if value == "auto":
+        return value
+    if not (value.isdecimal() and value.isascii()):
+        raise argparse.ArgumentTypeError("expected a whole number of cells or auto")
+    return int(value)
 
 
 def _enable_windows_vt(text, stream, name=None, system=None):
@@ -6259,6 +6637,15 @@ def _cli_parser() -> argparse.ArgumentParser:
                         help="ansi only; auto reads NO_COLOR, FORCE_COLOR, TERM and the TTY (default: always, 16 colours)")
     figure.add_argument("--color-depth", choices=_RENDER_COLOR_DEPTHS, help="ansi only (default: auto)")
     figure.add_argument("--theme", choices=_RENDER_THEMES, help="ansi only (default: dark)")
+    figure.add_argument("--width", type=_cli_width, metavar="N|auto",
+                        help="ansi and text only: terminal cells (20-240; auto reads COLUMNS or the TTY). "
+                             "Default: no width, as before")
+    figure.add_argument("--css", choices=FIGURE_CSS_MODES,
+                        help="html only: embedded keeps each figure's <style> (default); none leaves it out for a "
+                             "page that writes figure_css() once")
+    figure.add_argument("--variant", choices=FIGURE_VARIANTS,
+                        help="html only: classic (default) or semantic (bits, sequence, compare and icon-array as "
+                             "table, ol, figure and meter)")
     comparison = commands.add_parser("figure-diff", help="compare two card figure snapshots", allow_abbrev=False)
     comparison.add_argument("before", metavar="BEFORE")
     comparison.add_argument("after", metavar="AFTER")

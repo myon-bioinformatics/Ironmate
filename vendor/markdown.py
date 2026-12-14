@@ -90,8 +90,6 @@ __all__ = [
     "markdown_to_email",
     "markdown_to_man",
     "markdown_to_terminal",
-    "figure_frames",
-    "frames_to_html",
     "markdown_to_slack_mrkdwn",
     "slack_mrkdwn_to_markdown",
     "chat_messages_to_markdown",
@@ -235,11 +233,10 @@ SUPPORTED = {
         "(no host/user identity), RFC 5322 email <-> Markdown (multipart/alternative; "
         "never sent, attachments listed not decoded), Markdown -> man(7) troff (request-injection safe), "
         "Markdown -> rich terminal (ANSI SGR + OSC 8 links + box-drawing tables, "
-        "escape-injection safe, color=False for pipes; TOON figures via "
-        "figure_frames frames rendered as box-character コマ, same frames to "
-        "semantic HTML via frames_to_html; footnotes collected at the end, "
-        ":::details as ▸ summary + indented body, inline/display math and "
-        "math/multi-series figures as plain-text approximations)",
+        "escape-injection safe, color=False for pipes; fences drawn by the caller's "
+        "fence_renderers, the same hook as markdown_to_html (e.g. ascii_artist figures as text); "
+        "footnotes collected at the end, :::details as ▸ summary + indented body, "
+        "inline/display math as plain-text approximations)",
         "dialects: Markdown <-> Slack mrkdwn / Org-mode / MediaWiki / Jira wiki on the markdown lite "
         "subset (headings, lines, fences, nested lists, quotes, rules, bold/italic/strike/code/links); "
         "LLM chat messages <-> ## Role sections (string content, known roles, ambiguity rejected)",
@@ -7330,219 +7327,8 @@ def _terminal_table(
     return out
 
 
-def _frame_text(value: Any) -> str:
-    return "" if value is None else str(value)
-
-
-def _frame_number(value: float) -> str:
-    return str(int(value)) if float(value).is_integer() else str(value)
-
-
-def _math_expr_text(value: Any) -> str:
-    """Plain-text line for a decoded TOON ``math`` figure value.
-
-    ``{"frac": [x, 2]}`` -> ``(x)/(2)``; ``sqrt``/``sup``/``sub`` and a
-    few binary operators get their usual text forms, lists join with a
-    space, and unknown single-key nodes keep their name (``op(a, b)``)
-    so nothing is silently dropped. ``title`` is the frame title, not
-    part of the expression.
-    """
-    if isinstance(value, dict):
-        items = [(k, v) for k, v in value.items() if k != "title"]
-        if len(items) == 1:
-            op, arg = items[0]
-            args = arg if isinstance(arg, list) else [arg]
-            rendered = [_math_expr_text(a) for a in args]
-            if op == "frac" and len(rendered) == 2:
-                return f"({rendered[0]})/({rendered[1]})"
-            if op == "sqrt" and len(rendered) == 1:
-                return f"√({rendered[0]})"
-            if op in {"sup", "sub"} and len(rendered) == 2:
-                return rendered[0] + ("^" if op == "sup" else "_") + rendered[1]
-            if op in {"plus", "minus", "times", "div", "eq"} and len(rendered) == 2:
-                symbol = {"plus": "+", "minus": "−", "times": "×", "div": "÷", "eq": "="}[op]
-                return f"{rendered[0]} {symbol} {rendered[1]}"
-            return f"{op}({', '.join(rendered)})"
-        return " ".join(_math_expr_text(v) for _, v in items)
-    if isinstance(value, list):
-        return " ".join(_math_expr_text(v) for v in value)
-    return _frame_text(value)
-
-
-def figure_frames(kind: str, value: Any) -> list[dict[str, Any]]:
-    """Reduce a decoded TOON figure to renderer-agnostic frames (コマ).
-
-    A frame is a JSON-able dict ``{"kind", "title", "label", "lines"}``:
-    the figure kind, its title, this frame's label (e.g. a moment in a
-    ``terminal`` sequence), and plain-text body lines. This is the shared
-    intermediate model: the terminal renderer draws each frame with box
-    characters, :func:`frames_to_html` emits semantic HTML
-    (``<figure>``/``<figcaption>``/``<pre>``, no CSS or JS), and other
-    repositories can render the same frames their own way. Supported
-    kinds: ``terminal`` (one frame per moment), ``checklist`` (☐/◐/☑
-    items), ``diagram`` (rows of cards plus ``source → target`` edges),
-    ``graph`` (node edges), ``grid`` (matrix rows as characters),
-    ``panel`` (its figures' frames in order), ``math`` (a plain-text
-    expression line: ``frac``/``sqrt``/``sup``/``sub`` and friends), and
-    ``multi-series`` (one summary line per series: point count and the
-    x/y ranges, nulls skipped). Unknown kinds and
-    malformed values return ``[]`` so callers can fall back to showing
-    the source. ``value`` is the already-decoded TOON input (see
-    :func:`toon_fence_renderer` for the caller-supplied codec contract).
-    """
-    if not isinstance(value, dict):
-        return []
-    title = _frame_text(value.get("title"))
-    if kind == "terminal":
-        frames = []
-        for frame in value.get("frames") or []:
-            if isinstance(frame, dict):
-                lines = [_frame_text(line) for line in frame.get("lines") or []]
-                frames.append({"kind": kind, "title": title,
-                               "label": _frame_text(frame.get("label")), "lines": lines})
-        return frames
-    if kind == "checklist":
-        marks = {"done": "☑", "doing": "◐", "todo": "☐"}
-        lines: list[str] = []
-        for section in value.get("sections") or []:
-            if not isinstance(section, dict):
-                continue
-            if section.get("heading"):
-                lines.append(_frame_text(section["heading"]))
-            for item in section.get("items") or []:
-                if not isinstance(item, dict):
-                    continue
-                line = f"{marks.get(_frame_text(item.get('state')), '☐')} {_frame_text(item.get('label'))}"
-                if item.get("note"):
-                    line += f" — {_frame_text(item['note'])}"
-                lines.append(line)
-        return [{"kind": kind, "title": title, "label": "", "lines": lines}] if lines else []
-    if kind == "diagram":
-        labels = {}
-        for node in value.get("nodes") or []:
-            if isinstance(node, dict) and node.get("id") is not None:
-                labels[_frame_text(node["id"])] = _frame_text(node.get("label") or node["id"])
-        lines = []
-        for row in value.get("rows") or []:
-            if isinstance(row, list) and row:
-                lines.append("  ".join(f"[{labels.get(_frame_text(cell), _frame_text(cell))}]" for cell in row))
-        for edge in value.get("edges") or []:
-            if isinstance(edge, dict):
-                source = labels.get(_frame_text(edge.get("source")), _frame_text(edge.get("source")))
-                target = labels.get(_frame_text(edge.get("target")), _frame_text(edge.get("target")))
-                line = f"{source} → {target}"
-                if edge.get("label"):
-                    line += f"（{_frame_text(edge['label'])}）"
-                lines.append(line)
-        return [{"kind": kind, "title": title, "label": "", "lines": lines}] if lines else []
-    if kind == "graph":
-        node_labels = value.get("node_labels") or {}
-        edge_labels = value.get("edge_labels") or []
-        lines = []
-        for index, edge in enumerate(value.get("edges") or []):
-            if isinstance(edge, list) and len(edge) >= 2:
-                source = _frame_text(node_labels.get(edge[0], edge[0])) if isinstance(node_labels, dict) else _frame_text(edge[0])
-                target = _frame_text(node_labels.get(edge[1], edge[1])) if isinstance(node_labels, dict) else _frame_text(edge[1])
-                line = f"{source} → {target}"
-                if index < len(edge_labels) and edge_labels[index]:
-                    line += f"（{_frame_text(edge_labels[index])}）"
-                lines.append(line)
-        return [{"kind": kind, "title": title, "label": "", "lines": lines}] if lines else []
-    if kind == "grid":
-        chars = {}
-        for item in value.get("items") or []:
-            if isinstance(item, dict) and "value" in item:
-                chars[item["value"]] = _frame_text(item.get("char") or item["value"])
-        lines = ["".join(chars.get(cell, _frame_text(cell)) for cell in row)
-                 for row in value.get("matrix") or [] if isinstance(row, list)]
-        if value.get("caption"):
-            lines.append(_frame_text(value["caption"]))
-        return [{"kind": kind, "title": title, "label": "", "lines": lines}] if lines else []
-    if kind == "math":
-        expr = _math_expr_text(value)
-        return [{"kind": kind, "title": title, "label": "", "lines": [expr]}] if expr else []
-    if kind == "multi-series":
-        lines = []
-        axes = " / ".join(
-            _frame_text(value[key]) for key in ("x_title", "y_title") if value.get(key)
-        )
-        if axes:
-            lines.append(axes)
-        for series in value.get("series") or []:
-            if not isinstance(series, dict):
-                continue
-            name = _frame_text(series.get("name")) or "series"
-            xs = [v for v in series.get("x") or [] if isinstance(v, (int, float))]
-            ys = [v for v in series.get("y") or [] if isinstance(v, (int, float))]
-            points = max(len(series.get("x") or []), len(series.get("y") or []))
-            summary = f"{name}: {points}点"
-            if xs:
-                summary += f", x {_frame_number(min(xs))}–{_frame_number(max(xs))}"
-            if ys:
-                summary += f", y {_frame_number(min(ys))}–{_frame_number(max(ys))}"
-            lines.append(summary)
-        return [{"kind": kind, "title": title, "label": "", "lines": lines}] if lines else []
-    if kind == "panel":
-        frames = []
-        for figure in value.get("figures") or []:
-            if isinstance(figure, dict) and len(figure) == 1:
-                sub_kind, sub_value = next(iter(figure.items()))
-                frames.extend(figure_frames(_frame_text(sub_kind), sub_value))
-        if frames and (title or value.get("caption")):
-            frames.insert(0, {"kind": kind, "title": title, "label": "",
-                              "lines": [_frame_text(value["caption"])] if value.get("caption") else []})
-        return frames
-    return []
-
-
-def frames_to_html(frames: list[dict[str, Any]]) -> str:
-    """Render :func:`figure_frames` output as semantic HTML, no CSS/JS.
-
-    Each frame becomes ``<figure data-kind="...">`` with a
-    ``<figcaption>`` (title and label) and a ``<pre>`` body, so the same
-    frames the terminal draws with box characters work on the web with
-    standard elements only; styling is the host page's choice. All text
-    is HTML-escaped.
-    """
-    out = []
-    for frame in frames:
-        caption = " ".join(part for part in (frame.get("title"), frame.get("label")) if part)
-        body = "\n".join(_frame_text(line) for line in frame.get("lines") or [])
-        parts = [f'<figure data-kind="{html_module.escape(_frame_text(frame.get("kind")), quote=True)}">']
-        if caption:
-            parts.append(f"<figcaption>{html_module.escape(caption)}</figcaption>")
-        parts.append(f"<pre>{html_module.escape(body)}</pre></figure>")
-        out.append("".join(parts))
-    return "\n".join(out)
-
-
-def _terminal_frames(frames: list[dict[str, Any]], color: bool) -> list[str]:
-    """Draw frames as box-character コマ: header rule, body, footer rule."""
-    out: list[str] = []
-    for frame in frames:
-        header = " ".join(part for part in (frame["title"], frame["label"]) if part) or frame["kind"]
-        out.append(_terminal_sgr(f"┌─ {header}", "1;36", color))
-        out.extend("│ " + _terminal_clean(line) for line in frame["lines"])
-        out.append(_terminal_sgr("└─", "2", color))
-    return out
-
-
-def _terminal_toon_frames(body: str, toon: Any) -> list[dict[str, Any]]:
-    """Decode a TOON fence with the caller's codec; [] means show source."""
-    loads = getattr(toon, "loads", None)
-    if not callable(loads):
-        return []
-    try:
-        document = loads(body, strict=True)
-    except Exception:
-        return []
-    if type(document) is not dict or len(document) != 1:
-        return []
-    kind, value = next(iter(document.items()))
-    return figure_frames(_frame_text(kind), value) if isinstance(kind, str) else []
-
-
-def markdown_to_terminal(content: str, *, color: bool = True, width: int = 80, toon: Any = None) -> str:
+def markdown_to_terminal(content: str, *, color: bool = True, width: int = 80,
+                         fence_renderers: Mapping[str, Callable[[str], str]] | None = None) -> str:
     """Render the Markdown lite subset for a rich terminal (one-way).
 
     The terminal counterpart of ``markdown_to_html``: headings get ANSI
@@ -7563,19 +7349,29 @@ def markdown_to_terminal(content: str, *, color: bool = True, width: int = 80, t
     standard ``<details>``/``<summary>``). Inline/display math
     (``$...$``, ``$$...$$``, ``\\(...\\)``) and ``latex``/``mathml``
     fences get a plain-text approximation (TeX symbols, ``(a)/(b)``
-    fractions, ``√(...)``). With a caller-supplied TOON codec
-    (``toon=``, same contract as :func:`toon_fence_renderer`), ``toon``
-    fences whose figure kind :func:`figure_frames` supports
-    (terminal/checklist/diagram/graph/grid/panel/math/multi-series)
-    render as box-character frames (コマ); without a codec, or for
-    other kinds, the fence stays literal source text, as does raw HTML
-    for now.
+    fractions, ``√(...)``).
+
+    ``fence_renderers`` is the same hook as in :func:`markdown_to_html`:
+    an exact fence language maps to a trusted caller-provided renderer
+    that returns terminal text (it may carry its own SGR), for example
+    ascii_artist's ``figure_fence_renderer("ansi")`` for ``ascii-figure``
+    or a :func:`toon_fence_renderer` whose callbacks draw text. Figures
+    are drawn by their owners, not here. A renderer wins over the
+    built-in math approximation and its exceptions propagate. A renderer
+    returns ``None`` for a fence its owner has no text form for (a chart,
+    say), and that fence, like one with no renderer, stays literal
+    source text, as does raw HTML.
     """
     if width < 20:
         raise ValueError("markdown_to_terminal width must be at least 20")
+    renderers = dict(fence_renderers or {})
+    for language, renderer in renderers.items():
+        if (not isinstance(language, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", language)
+                or not callable(renderer)):
+            raise ValueError("fence_renderers requires language names and callable renderers")
     kept, defs = _collect_footnote_definitions(content.splitlines(), [])
     footnotes: dict[str, Any] = {"defs": defs, "order": []}
-    out = _terminal_render("\n".join(kept), color, width, toon, footnotes)
+    out = _terminal_render("\n".join(kept), color, width, renderers, footnotes)
     order = footnotes["order"]
     if order:
         if out:
@@ -7610,7 +7406,7 @@ def _terminal_block_source(block: tuple[Any, ...]) -> str:
 
 
 def _terminal_render(
-    content: str, color: bool, width: int, toon: Any,
+    content: str, color: bool, width: int, renderers: Mapping[str, Callable[[str], str]],
     footnotes: dict[str, Any],
 ) -> list[str]:
     blocks = _lite_blocks(content)
@@ -7634,9 +7430,11 @@ def _terminal_render(
                 out.append(_terminal_sgr(rule_char * min(width, max(4, _display_width(plain))), "2", color))
         elif kind == "code":
             lang, body = block[1], block[2]
-            frames = _terminal_toon_frames(body, toon) if lang == "toon" and toon is not None else []
-            if frames:
-                out.extend(_terminal_frames(frames, color))
+            drawn = renderers[lang](body) if lang in renderers else None
+            if drawn is not None:
+                if not isinstance(drawn, str):
+                    raise ValueError("terminal fence renderers must return text or None")
+                out.extend(drawn.rstrip("\n").split("\n"))
                 index += 1
                 continue
             if lang in {"latex", "tex", "math"}:
@@ -7685,7 +7483,7 @@ def _terminal_render(
                 index += 1
             label = _terminal_inline(_lite_inline(summary), color, footnotes)
             out.append(_terminal_sgr(f"▸ {label}", "1", color))
-            body = _terminal_render("\n".join(inner), color, width, toon, footnotes)
+            body = _terminal_render("\n".join(inner), color, width, renderers, footnotes)
             out.extend("  " + line if line else "" for line in body)
         else:
             lines = [block[1]]

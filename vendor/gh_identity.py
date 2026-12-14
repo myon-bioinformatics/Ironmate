@@ -2771,6 +2771,31 @@ def gh_help(*parts,timeout=15):
 # ---------------------------------------------------------------------------
 # 🌿 Local Git: bounded inspection of a clone (status, files, diff, log, blame, grep)
 # ---------------------------------------------------------------------------
+def actions_environment_identity(*, env=None):
+    """Read allowlisted Actions metadata once, without Git or network access.
+
+    Missing or malformed values remain None. Run identifiers are strings, as
+    supplied by Actions. The event SHA is not checkout HEAD, and the job key
+    is not a unique job ID or matrix shard. This is an unverified observation
+    of the supplied environment, never proof of a current run.
+    """
+    env = os.environ if env is None else env
+    def matched(key, pattern):
+        value = env.get(key)
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    repository = env.get("GITHUB_REPOSITORY")
+    event_sha = matched("GITHUB_SHA", r"[0-9a-fA-F]{40}")
+    return {
+        "repository": repository if _github_full_name_ok(repository) else None,
+        "run_id": matched("GITHUB_RUN_ID", r"[1-9][0-9]{0,19}"),
+        "run_attempt": matched("GITHUB_RUN_ATTEMPT", r"[1-9][0-9]{0,19}"),
+        "event": matched("GITHUB_EVENT_NAME", r"[A-Za-z0-9_-]{1,100}"),
+        "job": matched("GITHUB_JOB", r"[A-Za-z_][A-Za-z0-9_-]{0,99}"),
+        "event_sha": event_sha.lower() if event_sha else None,
+    }
+
+
 def local_identity(*,cwd=None,identity=None,env=None):
  env=os.environ if env is None else env
  if identity is not None:

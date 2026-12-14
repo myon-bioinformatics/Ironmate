@@ -21,6 +21,25 @@ class MathMLTextTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(mathml_text(formula(spec)), expected)
 
+    def test_scripts_preserve_the_whole_base(self):
+        cases = [
+            ({"sup": [{"row": ["a", {"op": "+"}, "b"]}, 2]}, "(a + b)²"),
+            ({"sup": [{"frac": ["a", "b"]}, 2]}, "(a/b)²"),
+            ({"sup": [{"sup": ["x", 2]}, 3]}, "(x²)³"),
+            ({"sub": [{"row": ["a", {"op": "+"}, "b"]}, 1]}, "(a + b)₁"),
+            ({"subsup": [{"row": ["a", "b"]}, 1, 2]}, "(ab)₁²"),
+            ({"sup": [-2, 2]}, "(-2)²"),
+            ({"sup": [{"row": ["x"]}, 2]}, "x²"),
+            ({"sup": [{"sqrt": "x"}, 2]}, "(√x)²"),
+        ]
+        for spec, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(mathml_text(formula(spec)), expected)
+        # A row with multiple tokens differs from a single identifier even
+        # if their unscripted terminal spellings coincide.
+        self.assertEqual(mathml_text(formula({"sup": ["ab", 2]})), "ab²")
+        self.assertEqual(mathml_text(formula({"sup": [{"row": ["a", "b"]}, 2]})), "(ab)²")
+
     def test_the_fence_contract_is_checked_first(self):
         for bad in ("<math><script/></math>", "<!DOCTYPE math><math/>", "<svg/>", 3):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

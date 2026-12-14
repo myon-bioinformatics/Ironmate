@@ -410,7 +410,9 @@ jobs:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
       log-only: ${{ needs.ci-scope.outputs.product_changed == 'false' }}
       expected-reports: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["junit-py3.15/pytest-3.15.xml","junit-controlled-py3.15/junit.xml","junit-xml-observer-py3.12/xml-observer-3.12.xml","junit-marp/marp.xml","junit-setup-test/setup.xml","junit-setup-marp/setup.xml"]' }}
-      artifact-pattern: "junit-*"
+      # Exactly the artifacts of expected-reports. follow-main's candidate JUnit (junit-follow-main-<attempt>)
+      # is another checkout than commit-sha, so this collector does not import it under this SHA.
+      artifact-pattern: "junit-{py3.15,controlled-py3.15,xml-observer-py3.12,marp,setup-test,setup-marp}"
       transport-artifacts: ${{ needs.ci-scope.outputs.product_changed == 'false' && '[]' || '["marp-openxml-observations/pptx-web-review/review-manifest.json","marp-openxml-observations/pptx-web-review/slide1-text-diff.json","marp-openxml-observations/pptx-web-review/slide1-shape-diff.json","marp-openxml-observations/pptx-web-review/presentation-order-diff.json","marp-openxml-observations/marp-openxml/manifest.json","marp-openxml-observations/marp-openxml-inspection.json","marp-openxml-observations/marp-mermaid-observation.json"]' }}
       output-artifact: "failure-identity"
       producer-failed: ${{ contains(needs.*.result, 'failure') }}

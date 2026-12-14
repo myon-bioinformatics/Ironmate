@@ -224,7 +224,13 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert marp_upload['with']['path'] == 'build/test-results/marp.xml'
     reports.append(marp_upload['with']['name'] + '/marp.xml')
     assert _product_reports(collector)[:len(reports)] == reports
-    assert collector['with']['artifact-pattern'] == 'junit-*'
+    # The download pattern names exactly the expected artifacts: follow-main's candidate JUnit
+    # (junit-follow-main-<attempt>, another checkout than commit-sha) is never an unexpected report.
+    artifacts = [report.split('/')[0] for report in _product_reports(collector)]
+    assert all(name.startswith('junit-') and ',' not in name for name in artifacts)
+    assert collector['with']['artifact-pattern'] == 'junit-{' + ','.join(name[6:] for name in artifacts) + '}'
+    assert jobs['follow-main']['with']['junit-report'] == 'true'
+    assert not any(name.startswith('junit-follow-main') for name in artifacts)
 
 
 def test_setup_junit_runs_before_tests_and_is_collected():

@@ -46,8 +46,8 @@ def mathml_text(source: str) -> str:
     def group(text):
         return text if len(text) == 1 or text.isalnum() or text[:1] + text[-1:] in ("()", "[]") else f"({text})"
 
-    def script_base(node, text):
-        # A script attaches to the whole base, not its last printed token.
+    def group_operand(node, text):
+        # A root or script attaches to the whole operand, not its printed token.
         while tag(node) == "mrow" and len(node) == 1:
             node = node[0]
         text = text.strip()
@@ -75,15 +75,17 @@ def mathml_text(source: str) -> str:
         if name == "mfrac":
             return f"{group(parts[0].strip())}/{group(parts[1].strip())}"
         if name == "msqrt":
-            return "√" + group("".join(parts).strip())
+            radicand = (group_operand(kids[0], parts[0]) if len(kids) == 1
+                        else f"({''.join(parts).strip()})")
+            return "√" + radicand
         if name == "mroot":
-            return script(parts[1], _SUPERSCRIPT, "^") + "√" + group(parts[0].strip())
+            return script(parts[1], _SUPERSCRIPT, "^") + "√" + group_operand(kids[0], parts[0])
         if name in ("msup", "mover"):
-            return script_base(kids[0], parts[0]) + script(parts[1], _SUPERSCRIPT, "^")
+            return group_operand(kids[0], parts[0]) + script(parts[1], _SUPERSCRIPT, "^")
         if name in ("msub", "munder"):
-            return script_base(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_")
+            return group_operand(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_")
         if name in ("msubsup", "munderover"):
-            return script_base(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_") + script(parts[2], _SUPERSCRIPT, "^")
+            return group_operand(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_") + script(parts[2], _SUPERSCRIPT, "^")
         if name == "mtr":
             return " ".join(parts)
         return "[" + "; ".join(parts) + "]"  # mtable

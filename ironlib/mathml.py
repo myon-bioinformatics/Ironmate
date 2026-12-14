@@ -46,6 +46,15 @@ def mathml_text(source: str) -> str:
     def group(text):
         return text if len(text) == 1 or text.isalnum() or text[:1] + text[-1:] in ("()", "[]") else f"({text})"
 
+    def script_base(node, text):
+        # A script attaches to the whole base, not its last printed token.
+        while tag(node) == "mrow" and len(node) == 1:
+            node = node[0]
+        text = text.strip()
+        if tag(node) in _TOKENS or tag(node) == "mtable":
+            return group(text)
+        return f"({text})"
+
     def script(text, table, mark):
         text = "".join(text.split())
         mapped = text.translate(table)
@@ -70,11 +79,11 @@ def mathml_text(source: str) -> str:
         if name == "mroot":
             return script(parts[1], _SUPERSCRIPT, "^") + "√" + group(parts[0].strip())
         if name in ("msup", "mover"):
-            return parts[0] + script(parts[1], _SUPERSCRIPT, "^")
+            return script_base(kids[0], parts[0]) + script(parts[1], _SUPERSCRIPT, "^")
         if name in ("msub", "munder"):
-            return parts[0] + script(parts[1], _SUBSCRIPT, "_")
+            return script_base(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_")
         if name in ("msubsup", "munderover"):
-            return parts[0] + script(parts[1], _SUBSCRIPT, "_") + script(parts[2], _SUPERSCRIPT, "^")
+            return script_base(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_") + script(parts[2], _SUPERSCRIPT, "^")
         if name == "mtr":
             return " ".join(parts)
         return "[" + "; ".join(parts) + "]"  # mtable

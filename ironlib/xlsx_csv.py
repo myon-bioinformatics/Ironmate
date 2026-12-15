@@ -48,19 +48,40 @@ def _sheet_arg(value):
 
 def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
-    parser = ToolParser(description='Convert CSV files into an xlsx workbook.', prog="ironmate.py xlsx", tool="ironmate.py xlsx")
+    parser = ToolParser(description='Convert CSV/spec to XLSX or exchange a labelled matrix between JSON and XLSX.', prog="ironmate.py xlsx", tool="ironmate.py xlsx")
     parser.add_argument('sheets', nargs='*', type=_sheet_arg, help='SheetName=file.csv, or a csv path')
-    parser.add_argument('-o', '--output', type=Path, required=True,help="xlsx file to write")
+    parser.add_argument('-o', '--output', type=Path, required=True,help="new output file (.xlsx, or .json for --matrix book.xlsx)")
     parser.add_argument('--spec', type=Path, help='JSON workbook spec; csv paths are relative to the spec file')
+    parser.add_argument('--matrix', type=Path, help='labelled {z,x,y} JSON to XLSX, or one such XLSX back to JSON')
     parser.add_argument('--border', action='store_true', help='draw a thin grid border on every cell')
     parser.add_argument('--autofilter', action='store_true', help='turn on autofilter for the used range')
     parser.add_argument('--encoding', default='auto', choices=('auto', 'utf-8', 'utf-8-sig', 'shift_jis', 'cp932'),help="CSV encoding; auto takes valid UTF-8 (with or without BOM), else CP932/Shift_JIS (default: %(default)s)")
     parser.add_json_flag()
     args = parser.parse_args(argv)
-    if (args.spec is None) == (not args.sheets):
-        parser.error('provide CSV sheets or --spec')
+    if sum((args.spec is not None, args.matrix is not None, bool(args.sheets))) != 1:
+        parser.error('provide CSV sheets, --spec or --matrix')
+    if args.matrix and (args.border or args.autofilter or args.encoding != 'auto'):
+        parser.error('CSV options do not apply to --matrix')
 
     def work():
+        if args.matrix:
+            from ironlib.xlsx_ooxml import read_matrix, write_matrix
+            pair = (args.matrix.suffix.lower(), args.output.suffix.lower())
+            target = new_package_destination(args.matrix, args.output)
+            if pair == ('.json', '.xlsx'):
+                matrix = json.loads(args.matrix.read_text(encoding='utf-8-sig'))
+                if not isinstance(matrix, dict) or matrix.keys() != {'z', 'x', 'y'}:
+                    raise ValueError('expected a matrix object with only z, x and y')
+                payload = write_matrix(matrix)
+            elif pair == ('.xlsx', '.json'):
+                matrix = read_matrix(args.matrix.read_bytes())
+                payload = json.dumps(matrix, ensure_ascii=False, allow_nan=False).encode('utf-8')
+            else:
+                raise ValueError('--matrix requires .json to .xlsx or .xlsx to .json')
+            with stage_new_package(target) as staged:
+                staged.write_bytes(payload)
+            print(json.dumps({'output': str(target), 'rows': len(matrix['y']), 'columns': len(matrix['x'])}))
+            return 0
         if args.spec is not None:
             spec_data = json.loads(args.spec.read_text(encoding='utf-8'))
             spec = workbook_from_spec(spec_data, args.spec.parent)

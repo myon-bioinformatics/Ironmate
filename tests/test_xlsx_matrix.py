@@ -73,3 +73,28 @@ def test_matrix_rejects_labels_that_ooxml_would_lose():
     for label in ("\ud800", "a\r", "_x0041_"):
         with pytest.raises(ValueError, match="cannot be preserved"):
             write_matrix({"z": [[1]], "x": [label], "y": [0]})
+
+
+def test_matrix_cli_roundtrip(tmp_path):
+    from ironmate import main
+    source, book, restored = (tmp_path / name for name in ("in.json", "m.xlsx", "out.json"))
+    matrix = {"x": ["朝", "夜"], "y": ["月", "火"], "z": [[-2.5, "=ROUND(A1,0)"], [None, "=SUM(A1:B1)"]]}
+    source.write_text(json.dumps(matrix), encoding="utf-8")
+    def convert(src, dest):
+        return main(["xlsx", "--matrix", str(src), "-o", str(dest)])
+    assert convert(source, book) == 0
+    assert convert(book, restored) == 0
+    assert json.loads(restored.read_text(encoding="utf-8")) == matrix
+    assert convert(book, source) == 2
+    assert json.loads(source.read_text(encoding="utf-8")) == matrix
+    assert convert(source, tmp_path / "bad.csv") == 2
+    for invalid in ([], {**matrix, "extra": True}, {**matrix, "z": [[1, "=PY(A1)"], [None, 0]]}):
+        source.write_text(json.dumps(invalid), encoding="utf-8")
+        destination = tmp_path / "bad.xlsx"
+        assert convert(source, destination) == 2
+        assert not destination.exists()
+    broken = tmp_path / "broken.xlsx"
+    with ZipFile(broken, "w"):
+        pass
+    assert convert(broken, tmp_path / "broken.json") == 2
+    assert not (tmp_path / "broken.json").exists()

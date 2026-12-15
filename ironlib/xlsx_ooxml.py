@@ -436,8 +436,11 @@ def read_matrix(payload, *, max_cells=4096):
     """Read a labelled XLSX without materializing an unbounded worksheet."""
     # With headers, an n×1 matrix has the largest possible rectangular
     # workbook (2n+2 cells). The semantic adapter checks the exact data size.
-    return matrix_from_workbook(read_spec(payload, max_cells=2*max_cells+2, max_sheets=1),
-                                max_cells=max_cells)
+    try:
+        spec = read_spec(payload, max_cells=2*max_cells+2, max_sheets=1)
+    except (BadZipFile, KeyError, IndexError, AttributeError, TypeError) as exc:
+        raise ValueError('invalid matrix XLSX') from exc
+    return matrix_from_workbook(spec, max_cells=max_cells)
 
 
 def matrix_to_base64(source):
@@ -457,5 +460,5 @@ def matrix_from_base64(source):
         if len(payload) > 2_000_000:
             raise ValueError('matrix XLSX exceeds 2 MB')
         return json.dumps(read_matrix(payload), ensure_ascii=False, allow_nan=False)
-    except (BadZipFile, binascii.Error, KeyError, IndexError, AttributeError, TypeError) as exc:
+    except (binascii.Error, TypeError) as exc:
         raise ValueError('invalid matrix XLSX') from exc

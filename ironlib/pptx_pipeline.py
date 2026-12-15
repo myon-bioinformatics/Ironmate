@@ -2,7 +2,7 @@
 
 No promise of Mermaid rendering unless a configured Marp renderer supports it.
 """
-import csv, json, os, shutil, subprocess, sys, tempfile, tomllib
+import json, os, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path; from zipfile import ZipFile
 
 from ironlib.mermaid_svg import render_mermaid
@@ -11,6 +11,7 @@ from ironlib.pptx_ooxml import append_objects, publish_pptx_edit, require_packag
 from ironlib.pptx_spec import pattern_objects
 from ironlib.vendor_loader import load_vendored
 from ironlib.xml_structure import new_package_destination
+from ironlib.xlsx_spec import parse_delimited_rows
 
 markdown_table_to_rows = load_vendored("ironmate_markdown", "vendor/markdown.py").markdown_table_to_rows
 _cli_args = load_vendored("ironmate_cli_args", "vendor/cli_args.py")
@@ -238,7 +239,7 @@ def table_pattern(path, *, pattern="table", slide=1, region=(.5, 1.2, 9, 4), col
     path = Path(path)
     if path.suffix.lower() == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            data = list(csv.reader(stream))
+            data = parse_delimited_rows(stream)
         if len(data) < 2 or not data[0] or any(len(row) != len(data[0]) for row in data):
             raise ValueError("CSV requires header and rectangular body rows")
         headers, rows = data[0], data[1:]

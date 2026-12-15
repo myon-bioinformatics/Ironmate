@@ -31,6 +31,17 @@ _FORMULA_TOKEN = re.compile(
 _CONSTANTS = frozenset({'TRUE', 'FALSE'})
 
 
+def parse_delimited_rows(source, *, delimiter=','):
+    """Read CSV/TSV text or a text stream, retaining fields and record order."""
+    if delimiter not in (',', '\t'):
+        raise ValueError('delimiter must be comma or tab')
+    stream = io.StringIO(source, newline='') if isinstance(source, str) else source
+    try:
+        return list(csv.reader(stream, delimiter=delimiter, strict=True))
+    except csv.Error as exc:
+        raise ValueError(f'invalid delimited text: {exc}') from exc
+
+
 def decode_csv_bytes(data, encoding='auto'):
     """Return ``(text, encoding)``.
 
@@ -305,7 +316,7 @@ def sheet_from_csv(name, data, *, borders=False, autofilter=False, columns=None,
         text, detected = data, 'utf-8'
     else:
         text, detected = decode_csv_bytes(data, encoding)
-    table = _rectangular(list(csv.reader(io.StringIO(text, newline=''))))
+    table = _rectangular(parse_delimited_rows(text))
     styles = list(columns or [])
     for column in styles:
         if not isinstance(column, dict):

@@ -269,14 +269,14 @@ def pattern_objects(spec, *, index, slide_count, slide_width, slide_height):
 
 
 def _table_objects(spec, prefix, rect, points):
-    import csv
     from pathlib import Path
+    from ironlib.xlsx_spec import parse_delimited_rows
 
     if 'csv' in spec and 'rows' in spec:
         raise ValueError('use either csv or rows, not both')
     if 'csv' in spec:
         with Path(_text(spec['csv'])).open(encoding='utf-8-sig', newline='') as stream:
-            rows = list(csv.reader(stream))
+            rows = parse_delimited_rows(stream)
     else:
         rows = spec.get('rows')
     header_fill = _hex(spec.get('header_fill', '#222222'))

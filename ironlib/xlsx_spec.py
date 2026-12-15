@@ -3,7 +3,7 @@
 Encodings are detected here. The workbook file stores Unicode, so Excel does
 not have to guess Shift_JIS when it opens the xlsx.
 """
-import csv, io, re
+import csv, io, math, re
 from pathlib import Path
 
 _UNSUPPORTED = {'merge', 'merges', 'mergeCells', 'image', 'images', 'drawing', 'conditional', 'conditionalFormatting'}
@@ -128,7 +128,7 @@ def _reject_formula():
     raise ValueError('formula is outside the xlsx subset')
 
 
-def _check_formula(formula, *, sheet_names=None):
+def _check_formula(formula, *, sheet_names=None, local_reference=None):
     """Validate the entire documented expression grammar without evaluating it.
 
     Commas only separate function arguments; colons only join cell references.
@@ -140,6 +140,8 @@ def _check_formula(formula, *, sheet_names=None):
     if any(ord(char) < 32 for char in formula):
         _reject_formula()
     tokens = []
+    spans = []
+    replacements = []
     index = 0
     while index < len(formula):
         if formula[index] == ' ':
@@ -149,6 +151,7 @@ def _check_formula(formula, *, sheet_names=None):
         if not match:
             _reject_formula()
         tokens.append((match.lastgroup, match.group()))
+        spans.append(match.span())
         index = match.end()
     tokens.append(('end', ''))
     position = 0
@@ -168,6 +171,8 @@ def _check_formula(formula, *, sheet_names=None):
         if kind not in ('name', 'sheet'):
             _reject_formula()
         if tokens[position + 1][1] == '!':
+            if local_reference is not None:
+                _reject_formula()
             name = value[1:-1].replace("''", "'") if kind == 'sheet' else value
             if (not name or len(name) > 31 or any(char in name for char in '\\/?*[]:|')
                     or name.startswith("'") or name.endswith("'")):
@@ -181,6 +186,8 @@ def _check_formula(formula, *, sheet_names=None):
         row, column = parse_address(value.replace('$', ''))
         if row > 1048576 or column > 16384:
             _reject_formula()
+        if local_reference is not None:
+            replacements.append((*spans[position], local_reference(value, row, column)))
         position += 1
 
     def operand(depth):
@@ -228,6 +235,8 @@ def _check_formula(formula, *, sheet_names=None):
     expression(0)
     if tokens[position][0] != 'end':
         _reject_formula()
+    for start, end, value in reversed(replacements):
+        formula = formula[:start] + value + formula[end:]
     return formula
 
 
@@ -400,3 +409,96 @@ def workbook_from_spec(spec, base):
             encoding=entry.get('encoding', spec.get('encoding', 'auto')),
         ))
     return workbook_from_sheets(built)
+
+
+def _matrix_formula(formula, height, width, *, to_excel):
+    """Translate only parsed local references, not exponents, functions or strings.
+
+    The matrix uses A1 for its top-left datum; the labelled worksheet uses B2.
+    Absolute and cross-sheet references are not part of the matrix expression
+    contract. The matrix's evaluator, not this translator, determines values.
+    """
+    def reference(value, row, col):
+        if '$' in value:
+            raise ValueError('absolute references are outside the matrix subset')
+        offset = 0 if to_excel else 1
+        if not (1 <= row - offset <= height and 1 <= col - offset <= width):
+            raise ValueError('formula reference is outside the matrix')
+        delta = 1 if to_excel else -1
+        return f'{column_name(col + delta)}{row + delta}'
+    return _check_formula(formula, local_reference=reference)
+
+
+def _matrix_number(value):
+    if type(value) is int:
+        return abs(value) <= 2**53 - 1
+    return type(value) is float and math.isfinite(value) and (not value.is_integer() or abs(value) <= 2**53 - 1)
+
+
+def _matrix_label(value):
+    if not isinstance(value, str) and not _matrix_number(value):
+        raise ValueError('matrix labels must be text or finite safe numbers')
+    # OOXML writer normalizes CR and invalid XML characters. Do not silently lose labels.
+    if isinstance(value, str) and re.search(r'[\x00-\x08\x0b-\x1f\x7f\ufffe\uffff]|_x[0-9a-fA-F]{4}_', value):
+        raise ValueError('matrix label cannot be preserved in XLSX')
+    return {'v': value}
+
+
+def matrix_workbook(matrix, *, name='Matrix', max_cells=4096):
+    """Make a labelled workbook spec from a raw PSWB/Plotly matrix {z,x,y}.
+
+    Always retain the original logical order. There is a header row and column,
+    even for numbered axes. Empty labels are literal empty strings, which also
+    keep the positions of trailing missing cells when written to OOXML.
+    """
+    z, x, y = (matrix.get(k) for k in ('z', 'x', 'y'))
+    if (not isinstance(z, list) or not z or not isinstance(z[0], list) or not z[0]
+            or len(z) * len(z[0]) > max_cells
+            or any(not isinstance(row, list) or len(row) != len(z[0]) for row in z)
+            or not isinstance(x, list) or len(x) != len(z[0])
+            or not isinstance(y, list) or len(y) != len(z)):
+        raise ValueError('expected a bounded rectangular labelled matrix')
+    height, width = len(z), len(x)
+    def cell(value):
+        if value is None:
+            return None
+        if _matrix_number(value):
+            return {'v': value}
+        if isinstance(value, str) and value.startswith('='):
+            return {'f': _matrix_formula(value[1:].strip(), height, width, to_excel=True)}
+        raise ValueError('matrix cells must be numbers, missing values or formulas')
+    rows = [[None, *map(_matrix_label, x)]]
+    rows.extend([_matrix_label(label), *map(cell, row)] for label, row in zip(y, z, strict=True))
+    spec = workbook_from_sheets([{'name': _check_sheet_name(name), 'rows': rows}])
+    assert_formulas_allowed(spec)
+    return spec
+
+
+def matrix_from_workbook(spec, *, max_cells=4096):
+    """Read the same one-sheet labelled matrix; never substitute formula caches."""
+    sheets = spec.get('sheets')
+    if not isinstance(sheets, list) or len(sheets) != 1:
+        raise ValueError('matrix workbook needs exactly one sheet')
+    rows = sheets[0]['rows']
+    if (len(rows) < 2 or len(rows[0]) < 2 or (len(rows)-1)*(len(rows[0])-1) > max_cells
+            or any(len(row) != len(rows[0]) for row in rows)):
+        raise ValueError('expected a bounded labelled worksheet at B2')
+    if rows[0][0] and ('f' in rows[0][0] or rows[0][0].get('v') not in (None, '')):
+        raise ValueError('matrix workbook requires a blank A1 corner')
+    height, width = len(rows)-1, len(rows[0])-1
+    def label(cell):
+        if cell and 'f' in cell:
+            raise ValueError('axis labels must not be formulas')
+        return _matrix_label((cell or {}).get('v', ''))['v']
+    def datum(cell):
+        if not cell:
+            return None
+        if 'f' in cell:
+            return '=' + _matrix_formula(cell['f'], height, width, to_excel=False)
+        value = cell.get('v')
+        if value is not None and not _matrix_number(value):
+            raise ValueError('matrix cells must be numbers, missing values or formulas')
+        return value
+    return {'z': [[datum(cell) for cell in row[1:]] for row in rows[1:]],
+            'x': [label(cell) for cell in rows[0][1:]],
+            'y': [label(row[0]) for row in rows[1:]]}

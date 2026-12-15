@@ -6,11 +6,11 @@ either writer, ``canonicalize`` sets the autofilter, ``xl/styles.xml``, and each
 cell's style index so the package carries 罫線, number formats, and alignment.
 Reading the XML back is the check that does not need Excel or a browser.
 """
-import io, math, re
-from xml.etree import ElementTree as ET; from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+import base64, binascii, io, json, math, re
+from xml.etree import ElementTree as ET; from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from ironlib.xlsx_spec import column_name
-from ironlib.xml_structure import ordered_relationship_members, read_ooxml_part, write_replaced_members
+from ironlib.xlsx_spec import column_name, matrix_from_workbook, matrix_workbook
+from ironlib.xml_structure import ordered_relationship_members, parse_xml_element, read_ooxml_part, write_replaced_members
 
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -114,7 +114,7 @@ def _styles_xml(keys):
 
 
 def _sheet_parts(archive):
-    workbook = ET.fromstring(read_ooxml_part(archive, 'xl/workbook.xml'))
+    workbook = parse_xml_element(read_ooxml_part(archive, 'xl/workbook.xml'))
     sheets = list(workbook.iter(_q('sheet')))
     members = ordered_relationship_members(
         archive, 'xl/_rels/workbook.xml.rels', RNS + '/worksheet',
@@ -322,7 +322,7 @@ def _address_numbers(ref):
 def _shared_strings(archive):
     if 'xl/sharedStrings.xml' not in archive.namelist():
         return []
-    root = ET.fromstring(archive.read('xl/sharedStrings.xml'))
+    root = parse_xml_element(read_ooxml_part(archive, 'xl/sharedStrings.xml'))
     values = []
     for item in root.findall(_q('si')):
         values.append(''.join(text.text or '' for text in item.iter(_q('t'))))
@@ -358,7 +358,9 @@ def _xf_table(styles):
 
 def _cell_value(element, strings):
     formula = element.find(_q('f'))
-    if formula is not None and formula.text:
+    if formula is not None:
+        if not formula.text or formula.get('t', 'normal') != 'normal':
+            raise ValueError('shared, array or empty formulas are outside the XLSX subset')
         return {'f': formula.text}
     kind = element.get('t')
     if kind == 'inlineStr':
@@ -377,14 +379,18 @@ def _cell_value(element, strings):
     return {'v': value.text}
 
 
-def read_spec(payload):
+def read_spec(payload, *, max_cells=None, max_sheets=None):
     """Read the supported subset back from workbook XML."""
     with ZipFile(io.BytesIO(payload)) as archive:
-        styles = _xf_table(ET.fromstring(archive.read('xl/styles.xml')))
+        styles = _xf_table(parse_xml_element(read_ooxml_part(archive, 'xl/styles.xml')))
         strings = _shared_strings(archive)
         sheets = []
-        for name, path in _sheet_parts(archive):
-            root = ET.fromstring(archive.read(path))
+        parts = _sheet_parts(archive)
+        if max_sheets is not None and len(parts) > max_sheets:
+            raise ValueError('workbook sheet limit exceeded')
+        total = 0
+        for name, path in parts:
+            root = parse_xml_element(read_ooxml_part(archive, path))
             found = {}
             max_row = max_column = 0
             dimension = root.find(_q('dimension'))
@@ -406,6 +412,9 @@ def read_spec(payload):
                 if align:
                     item['align'] = align
                 found[(row_number, column)] = item or None
+            total += max_row * max_column
+            if max_row > 1048576 or max_column > 16384 or (max_cells is not None and total > max_cells):
+                raise ValueError('workbook cell limit exceeded')
             rows = []
             for row_number in range(1, max_row + 1):
                 rows.append([found.get((row_number, column)) or None for column in range(1, max_column + 1)])
@@ -415,3 +424,37 @@ def read_spec(payload):
                 sheet['autofilter'] = auto.get('ref')
             sheets.append(sheet)
     return {'sheets': sheets}
+
+
+def write_matrix(matrix, *, max_cells=4096):
+    """Write an editable matrix XLSX with the canonical Ironmate writer."""
+    return write_package(matrix_workbook(matrix, max_cells=max_cells))
+
+
+def read_matrix(payload, *, max_cells=4096):
+    """Read a labelled XLSX without materializing an unbounded worksheet."""
+    # With headers, an n×1 matrix has the largest possible rectangular
+    # workbook (2n+2 cells). The semantic adapter checks the exact data size.
+    return matrix_from_workbook(read_spec(payload, max_cells=2*max_cells+2, max_sheets=1),
+                                max_cells=max_cells)
+
+
+def matrix_to_base64(source):
+    """String transport for the existing browser Python room."""
+    payload = write_matrix(json.loads(source))
+    if len(payload) > 2_000_000:
+        raise ValueError('matrix XLSX exceeds 2 MB')
+    return base64.b64encode(payload).decode('ascii')
+
+
+def matrix_from_base64(source):
+    """Read XLSX in the browser Python room; bytes remain on the device."""
+    if len(source) > 4*((2_000_000+2)//3):
+        raise ValueError('matrix XLSX exceeds 2 MB')
+    try:
+        payload = base64.b64decode(source, validate=True)
+        if len(payload) > 2_000_000:
+            raise ValueError('matrix XLSX exceeds 2 MB')
+        return json.dumps(read_matrix(payload), ensure_ascii=False, allow_nan=False)
+    except (BadZipFile, binascii.Error, KeyError, IndexError, AttributeError, TypeError) as exc:
+        raise ValueError('invalid matrix XLSX') from exc

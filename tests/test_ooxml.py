@@ -36,7 +36,7 @@ from ironlib.pptx_spec import arrow_geometry, expand_connector, sample_deck_spec
 from ironlib.pptx_xml import edit_shape, edit_shape_fills, set_slide_name
 from ironlib.xlsx_ooxml import read_spec, write_package
 from ironlib.xlsx_render import read_workbook, write_workbook
-from ironlib.xlsx_spec import decode_csv_bytes, sheet_from_csv, workbook_from_sheets, workbook_from_spec
+from ironlib.xlsx_spec import decode_csv_bytes, parse_delimited_rows, sheet_from_csv, workbook_from_sheets, workbook_from_spec
 from tests.pptx_fixture_model import Presentation
 from tests.pptx_fixture_model.dml.color import RGBColor
 from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
@@ -1792,6 +1792,32 @@ def test_encoding_detection_covers_utf8_bom_shift_jis_and_cp932():
         decode_csv_bytes(b'\x81')
     with pytest.raises(ValueError, match='UTF-8 with BOM'):
         decode_csv_bytes(b'\xef\xbb\xbf\xff')
+
+
+@pytest.mark.parametrize('source, delimiter, expected', [
+    ('曜日,朝\n"月,祝",1\n', ',', [['曜日', '朝'], ['月,祝', '1']]),
+    ('"月\n祝",1\r\n', ',', [['月\n祝', '1']]),
+    ('a\t\t\r\n\t\t\r\n', '\t', [['a', '', ''], ['', '', '']]),
+    ('10\n\n30\n', ',', [['10'], [], ['30']]),
+    ('"",0,null,001\n', ',', [['', '0', 'null', '001']]),
+    ('"月""祝",1\n', ',', [['月"祝', '1']]),
+])
+def test_delimited_rows_preserve_text_and_order(source, delimiter, expected):
+    assert parse_delimited_rows(source, delimiter=delimiter) == expected
+    assert parse_delimited_rows(io.StringIO(source, newline=''), delimiter=delimiter) == expected
+
+
+@pytest.mark.parametrize('source', ['1,2\n3,"4', 'a,"b"x\n'])
+def test_delimited_rows_reject_malformed_quoted_fields(source):
+    with pytest.raises(ValueError, match='invalid delimited text'):
+        parse_delimited_rows(source)
+    with pytest.raises(ValueError, match='invalid delimited text'):
+        sheet_from_csv('S', source)
+
+
+def test_delimited_rows_require_explicit_supported_separator():
+    with pytest.raises(ValueError, match='delimiter'):
+        parse_delimited_rows('a;b', delimiter=';')
 
 
 def test_numbers_formulas_borders_and_clear_cells():

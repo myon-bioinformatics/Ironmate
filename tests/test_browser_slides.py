@@ -193,7 +193,8 @@ def test_python_deck_writer_writes_what_the_js_writer_writes():
     import base64, hashlib, random
     from ironlib.page_ooxml import deck_layer_native, deck_pptx
 
-    # Fixed seed keeps the valid/refused deck mix reproducible while the generated decks remain varied.\n    rng = random.Random(20261216)
+    # Fixed seed keeps the valid/refused deck mix reproducible while the generated decks remain varied.
+    rng = random.Random(20261216)
     num = lambda a, b: rng.choice([rng.randint(int(a), int(b)), round(rng.uniform(a, b), rng.randint(0, 6))])
     color = lambda: rng.choice(["#000000", "#ff8800", "#18A7A1"])
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")

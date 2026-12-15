@@ -1,0 +1,67 @@
+"""Matrix semantics cross the regular Ironmate OOXML reader/writer."""
+import io, json
+from zipfile import ZipFile
+
+import pytest
+
+from ironlib.xlsx_ooxml import (matrix_from_base64, matrix_to_base64, read_matrix, read_spec,
+                               write_matrix, write_package)
+from ironlib.xlsx_spec import matrix_workbook, matrix_from_workbook
+
+
+def test_matrix_formula_and_labels_roundtrip():
+    matrix = {
+        "x": ["朝", "=文字ラベル", "夜", ""], "y": ["月", "火", ""],
+        "z": [[1, None, "=SUM(A1:B2)+1E-2", "=ROUND(-2.5,0)"],
+              [None, -2.5, "=A1+B2", None], [None]*4],
+    }
+    payload = write_matrix(matrix)
+    rows = read_spec(payload)["sheets"][0]["rows"]
+    assert rows[0][2] == {"v": "=文字ラベル"}
+    assert rows[1][3] == {"f": "SUM(B2:C3)+1E-2"}
+    assert rows[2][3] == {"f": "B2+C3"}
+    assert rows[3] == [None]*5
+    assert read_matrix(payload) == matrix
+    assert json.loads(matrix_from_base64(matrix_to_base64(json.dumps(matrix)))) == matrix
+    assert write_matrix(matrix) == payload
+
+
+@pytest.mark.parametrize("formula", ["=A0", "=D1", "=SUM(A1:C1)", "=WEBSERVICE(A1)", "=Other!A1", "=$A$1"])
+def test_matrix_rejects_unrepresentable_reference(formula):
+    with pytest.raises(ValueError):
+        write_matrix({"z": [[1, formula]], "x": [0, 1], "y": [0]})
+
+
+def test_matrix_import_rejects_reference_to_header():
+    spec = matrix_workbook({"z": [[1, 2]], "x": [0, 1], "y": [0]})
+    spec["sheets"][0]["rows"][1][2] = {"f": "A2"}
+    with pytest.raises(ValueError, match="outside the matrix"):
+        read_matrix(write_package(spec))
+
+
+def test_matrix_uses_explicit_labels_and_cell_limit():
+    matrix = {"z": [[None], [None]], "x": [""], "y": ["", ""]}
+    assert read_matrix(write_matrix(matrix)) == matrix
+    spec = matrix_workbook(matrix)
+    spec["sheets"].append({"name": "second", "rows": [[{"v": 1}]]})
+    with pytest.raises(ValueError, match="sheet limit"):
+        read_matrix(write_package(spec))
+    with pytest.raises(ValueError, match="bounded"):
+        matrix_from_workbook(matrix_workbook(matrix), max_cells=1)
+
+
+def test_matrix_rejects_expansion_and_shared_formula_cache():
+    payload = write_matrix({"z": [[1, "=A1"]], "x": [0, 1], "y": [0]})
+    for old, new, reason in [
+        (b'<sheetData>', b'<dimension ref="A1:XFD1048576"/><sheetData>', 'cell limit'),
+        (b'<f>B2</f>', b'<f t="shared" si="0"/><v>9</v>', 'shared'),
+    ]:
+        out = io.BytesIO()
+        with ZipFile(io.BytesIO(payload)) as source, ZipFile(out, "w") as target:
+            for name in source.namelist():
+                data = source.read(name)
+                target.writestr(name, data.replace(old, new) if name.endswith("sheet1.xml") else data)
+        with pytest.raises(ValueError, match=reason):
+            read_matrix(out.getvalue())
+    with pytest.raises(ValueError, match="invalid matrix XLSX"):
+        matrix_from_base64("bad!")

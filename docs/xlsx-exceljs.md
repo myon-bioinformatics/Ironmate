@@ -113,3 +113,17 @@ Outside the tests, only the stdlib reader (`xlsx_ooxml.read_spec`) reads these p
 ## Not in this subset
 
 Merged cells, images, drawings, and conditional formatting are rejected. Also untouched: charts, pivot tables, VBA, comments, defined names, column widths, fonts, fills, and the calc chain. ZIP part order is whatever the writer produced.
+
+### Labelled matrix interchange
+
+`xlsx_ooxml.write_matrix({ "z": [[1, "=A1*2"]], "x": ["朝", "夜"], "y": ["月"] })`
+writes a one-sheet workbook with the axis labels in row 1 and column A. The
+matrix's A1 is Excel B2; the formula is stored as `B2*2`, not its calculated
+value. `read_matrix(bytes)` returns the same raw `{z,x,y}` structure for
+Plotly/PSWB, preserving strings used as labels and missing values. The formula
+grammar is the existing allowlist; only local relative references are accepted
+and references to the headers/outside the matrix are rejected. A matrix has
+at most 4096 data cells by default. Formula caches are not a calculation engine.
+Shared/array formulas are rejected rather than substituted with cached values.
+The string adapters `matrix_to_base64` and `matrix_from_base64` use those same
+functions for the existing browser Python room, with a 2 MB workbook limit.

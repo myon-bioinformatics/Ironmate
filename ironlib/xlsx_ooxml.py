@@ -428,7 +428,8 @@ def read_spec(payload, *, max_cells=None, max_sheets=None):
 
 def write_matrix(matrix, *, max_cells=4096):
     """Write an editable matrix XLSX with the canonical Ironmate writer."""
-    return write_package(matrix_workbook(matrix, max_cells=max_cells))
+    spec = matrix_workbook(matrix, max_cells=max_cells)
+    return canonicalize(write_package(spec), spec)
 
 
 def read_matrix(payload, *, max_cells=4096):

@@ -181,11 +181,11 @@ jobs:
             assert result.wasSuccessful() and result.testsRun > 0;
             print('XML JSON bridge tests:', result.testsRun);
             raise SystemExit(main(['inspect', 'docs/evidence/pr97-layout/source.pptx']))"]}
-      - name: Verify transferred XML and OPC regressions on Python 3.12
+      - name: Verify XML, OPC and delimited row regressions on Python 3.12
         run: >-
           uv run --isolated --locked --python 3.12 --no-default-groups --group stdlib-test --group codecs
           pytest -q tests/test_ooxml.py tests/test_ironmate_junit_failure_identity.py tests/test_mathml_text.py
-          -k 'xml_inventory or canonical_opc_decoder or package_inspection or junit_provider or test_real_child_failure_evidence or MathMLTextTests'
+          -k 'xml_inventory or canonical_opc_decoder or package_inspection or junit_provider or test_real_child_failure_evidence or MathMLTextTests or test_delimited_rows'
           --junitxml build/test-results/xml-observer-3.12.xml
       - name: Preserve XML observer lower-version JUnit
         if: always()

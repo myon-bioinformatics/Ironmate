@@ -221,6 +221,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # CCCC's canonical nano_apt copy owns apt planning, bounded retries and signed-index checks.
+      # Cache is restored for PRs; only main publishes changed archives.
+      # The install needs only this checkout and the restored archives, and nothing below calls apt
+      # until the wait, so it runs in the background while the checkouts, uv and npm prepare.
+      - name: Restore apt downloads (written only by main)
+        id: apt_restore
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: apt-ubuntu2604-nano-marp-${{ github.run_id }}
+          restore-keys: apt-ubuntu2604-nano-marp-
+      - name: Install CI fonts and UNO via CCCC nano_apt
+        id: apt_install
+        background: true
+        timeout-minutes: 8
+        shell: bash
+        run: >-
+          sudo python3 -S vendor/nano_apt.py
+          --list scripts/apt-ci-fonts.txt
+          --list scripts/apt-ci-uno.txt
+          --install --strict
+          --archives "$RUNNER_TEMP/apt-archives"
+          --receipt build-apt-receipt.json
+          --github-output "$GITHUB_OUTPUT"
       - name: Checkout pinned OnTautoLogy tracking consumer
         id: tracking_ont
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,28 +311,8 @@ jobs:
       - name: Install locked Marp CLI tools
         id: marp_tools
         run: npm ci --prefix scripts/marp-tools --ignore-scripts --no-audit --no-fund
-      # CCCC's canonical nano_apt copy owns apt planning, bounded retries and signed-index checks.
-      # Cache is restored for PRs; only main publishes changed archives.
-      - name: Restore apt downloads (written only by main)
-        id: apt_restore
-        timeout-minutes: 2
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/apt-archives
-          key: apt-ubuntu2604-nano-marp-${{ github.run_id }}
-          restore-keys: apt-ubuntu2604-nano-marp-
-      - name: Install CI fonts and UNO via CCCC nano_apt
-        id: apt_install
-        timeout-minutes: 8
-        shell: bash
-        run: >-
-          sudo python3 -S vendor/nano_apt.py
-          --list scripts/apt-ci-fonts.txt
-          --list scripts/apt-ci-uno.txt
-          --install --strict
-          --archives "$RUNNER_TEMP/apt-archives"
-          --receipt build-apt-receipt.json
-          --github-output "$GITHUB_OUTPUT"
+      # The apt install above joins here: its outcome and archives_changed are read only after this.
+      - wait: apt_install
       - name: Verify Japanese font match
         run: fc-match ':lang=ja'
       - name: Verify LibreOffice UNO CLI
@@ -326,6 +331,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           SETUP_OUTCOMES: |
+            Restore apt downloads (written only by main)=${{ steps.apt_restore.outcome }}
+            Install CI fonts and UNO via CCCC nano_apt=${{ steps.apt_install.outcome }}
             Checkout pinned OnTautoLogy tracking consumer=${{ steps.tracking_ont.outcome }}
             Checkout pinned TalkCompress transport=${{ steps.tracking_tc.outcome }}
             Checkout pinned DRAgoWing history renderer=${{ steps.tracking_dw.outcome }}
@@ -334,8 +341,6 @@ jobs:
             Install the locked Python environment=${{ steps.python_env.outcome }}
             Install pinned Node packages=${{ steps.npm_packages.outcome }}
             Install locked Marp CLI tools=${{ steps.marp_tools.outcome }}
-            Restore apt downloads (written only by main)=${{ steps.apt_restore.outcome }}
-            Install CI fonts and UNO via CCCC nano_apt=${{ steps.apt_install.outcome }}
             Save apt downloads (main only, when changed)=${{ steps.apt_save.outcome }}
             Locate browser=${{ steps.locate_browser.outcome }}
         run: python3 -S vendor/ci_setup_junit.py --suite-name marp marp build/test-results/setup.xml

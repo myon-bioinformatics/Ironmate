@@ -24,6 +24,9 @@ def test_matrix_formula_and_labels_roundtrip():
     assert read_matrix(payload) == matrix
     assert json.loads(matrix_from_base64(matrix_to_base64(json.dumps(matrix)))) == matrix
     assert write_matrix(matrix) == payload
+    with ZipFile(io.BytesIO(payload)) as archive:
+        assert b'cellStyle name="Normal"' in archive.read("xl/styles.xml")
+        assert b'dimension ref="A1:E4"' in archive.read("xl/worksheets/sheet1.xml")
 
 
 @pytest.mark.parametrize("formula", ["=A0", "=D1", "=SUM(A1:C1)", "=WEBSERVICE(A1)", "=Other!A1", "=$A$1"])
@@ -53,7 +56,7 @@ def test_matrix_uses_explicit_labels_and_cell_limit():
 def test_matrix_rejects_expansion_and_shared_formula_cache():
     payload = write_matrix({"z": [[1, "=A1"]], "x": [0, 1], "y": [0]})
     for old, new, reason in [
-        (b'<sheetData>', b'<dimension ref="A1:XFD1048576"/><sheetData>', 'cell limit'),
+        (b'<dimension ref="A1:C2"', b'<dimension ref="A1:XFD1048576"', 'cell limit'),
         (b'<f>B2</f>', b'<f t="shared" si="0"/><v>9</v>', 'shared'),
     ]:
         out = io.BytesIO()
@@ -65,3 +68,33 @@ def test_matrix_rejects_expansion_and_shared_formula_cache():
             read_matrix(out.getvalue())
     with pytest.raises(ValueError, match="invalid matrix XLSX"):
         matrix_from_base64("bad!")
+
+def test_matrix_rejects_labels_that_ooxml_would_lose():
+    for label in ("\ud800", "a\r", "_x0041_"):
+        with pytest.raises(ValueError, match="cannot be preserved"):
+            write_matrix({"z": [[1]], "x": [label], "y": [0]})
+
+
+def test_matrix_cli_roundtrip(tmp_path):
+    from ironmate import main
+    source, book, restored = (tmp_path / name for name in ("in.json", "m.xlsx", "out.json"))
+    matrix = {"x": ["朝", "夜"], "y": ["月", "火"], "z": [[-2.5, "=ROUND(A1,0)"], [None, "=SUM(A1:B1)"]]}
+    source.write_text(json.dumps(matrix), encoding="utf-8")
+    def convert(src, dest):
+        return main(["xlsx", "--matrix", str(src), "-o", str(dest)])
+    assert convert(source, book) == 0
+    assert convert(book, restored) == 0
+    assert json.loads(restored.read_text(encoding="utf-8")) == matrix
+    assert convert(book, source) == 2
+    assert json.loads(source.read_text(encoding="utf-8")) == matrix
+    assert convert(source, tmp_path / "bad.csv") == 2
+    for invalid in ([], {**matrix, "extra": True}, {**matrix, "z": [[1, "=PY(A1)"], [None, 0]]}):
+        source.write_text(json.dumps(invalid), encoding="utf-8")
+        destination = tmp_path / "bad.xlsx"
+        assert convert(source, destination) == 2
+        assert not destination.exists()
+    broken = tmp_path / "broken.xlsx"
+    with ZipFile(broken, "w"):
+        pass
+    assert convert(broken, tmp_path / "broken.json") == 2
+    assert not (tmp_path / "broken.json").exists()

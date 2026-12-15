@@ -450,7 +450,7 @@ def _matrix_label(value):
     if not isinstance(value, str) and not _matrix_number(value):
         raise ValueError('matrix labels must be text or finite safe numbers')
     # OOXML writer normalizes CR and invalid XML characters. Do not silently lose labels.
-    if isinstance(value, str) and re.search(r'[\x00-\x08\x0b-\x1f\x7f\ufffe\uffff]|_x[0-9a-fA-F]{4}_', value):
+    if isinstance(value, str) and re.search(r'[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff\ufffe\uffff]|_x[0-9a-fA-F]{4}_', value):
         raise ValueError('matrix label cannot be preserved in XLSX')
     return {'v': value}
 

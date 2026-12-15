@@ -19,6 +19,17 @@ python -S ironmate.py xml --help
 
 Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.
 
+### Labelled matrix interchange
+
+Use the heatmap editor's `matrix.json` for editing, or convert it offline when another tool needs XLSX. Both commands require a new output path.
+
+```sh
+python -S ironmate.py xlsx --matrix matrix.json -o matrix.xlsx
+python -S ironmate.py xlsx --matrix matrix.xlsx -o restored.json
+```
+
+Open `restored.json` in the heatmap editor. The single sheet has a blank corner, column labels `x`, row labels `y` and a rectangular `z` of up to 4096 data cells. Matrix A1 maps to worksheet B2. Numbers, missing values and supported local formulas travel in source order. This converts data only, without executing formulas or preserving workbook formatting. Shared/array formulas, Python code and external references are outside the supported subset.
+
 ### Generic HTML fragment construction
 
 `ironlib.html_structure` owns the plain tag/attribute serializer relocated from

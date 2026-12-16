@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from ironlib import xml_structure as xml
+from ironlib import json_structure, xml_structure as xml
 
 
 class XmlElementTests(unittest.TestCase):
@@ -178,7 +178,7 @@ class JsonXmlBridgeTests(unittest.TestCase):
     def test_jsonl_record_bound_precedes_decoding(self):
         # Count each record, the document node and the root element.
         # An over-limit line stream must fail without invoking the decoder.
-        with patch.object(xml, "MAX_NODES", 4), patch.object(xml, "_read_json_data") as read:
+        with patch.object(xml, "MAX_NODES", 4), patch.object(json_structure, "parse_json") as read:
             with self.assertRaisesRegex(ValueError, "node limit"):
                 xml.json_data_to_xml(b"0\n" * 3, jsonl=True)
             read.assert_not_called()

@@ -243,6 +243,21 @@ SSIS retains its article field extraction and network acquisition; no GPL
 source or fixture was transferred into this MIT module. The preflight and
 ElementTree read are separate passes; performance improvement is not claimed.
 
+### Read JSON and JSON Lines directly
+
+`ironlib.json_structure.parse_json(source)` reads one string or UTF-8 byte
+sequence. `iter_jsonl(lines)` reads a text or binary stream one physical line at
+a time and reports the failing line number. Pass `skip_blank=True` only for
+formats that allow blank lines. Repeated records and member order are retained.
+The caller controls size limits, empty-stream policy and application-specific
+validation. No XML or Office modules are needed to read JSON.
+
+Both readers reject duplicate keys at any depth, invalid UTF-8, lone surrogates
+and nonstandard constants. Native numbers use integers and finite floats,
+including in workbook specs and matrix inputs. The typed XML bridge passes
+`preserve_numbers=True` to receive a one-element tuple for each original
+number token, so values such as `-0` and `1e999` survive exchange exactly.
+
 ### In-memory typed XML ↔ JSON / JSONL
 
 The native XML structure projection above preserves XML names, attributes and

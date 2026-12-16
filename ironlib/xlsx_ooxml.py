@@ -445,7 +445,9 @@ def read_matrix(payload, *, max_cells=4096):
 
 def matrix_to_base64(source):
     """String transport for the existing browser Python room."""
-    payload = write_matrix(json.loads(source))
+    from ironlib.json_structure import parse_json
+
+    payload = write_matrix(parse_json(source))
     if len(payload) > 2_000_000:
         raise ValueError('matrix XLSX exceeds 2 MB')
     return base64.b64encode(payload).decode('ascii')

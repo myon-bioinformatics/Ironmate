@@ -98,3 +98,17 @@ def test_matrix_cli_roundtrip(tmp_path):
         pass
     assert convert(broken, tmp_path / "broken.json") == 2
     assert not (tmp_path / "broken.json").exists()
+
+
+def test_duplicate_keys_rejected_before_writing(tmp_path, capsys):
+    from ironmate import main
+
+    raw = '{"z":[[0]],"x":[0],"y":[0],"z":[[1]]}'
+    with pytest.raises(ValueError, match="duplicate"):
+        matrix_to_base64(raw)
+    source, target = tmp_path / "input.json", tmp_path / "output.xlsx"
+    for mode, text in (("--matrix", raw), ("--spec", '{"sheets":[{"name":"a","name":"b"}]}')):
+        source.write_text(text, encoding="utf-8")
+        assert main(["xlsx", mode, str(source), "-o", str(target), "--json"]) == 2
+        assert "duplicate" in capsys.readouterr().err
+        assert not target.exists()

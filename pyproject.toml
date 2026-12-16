@@ -8,6 +8,11 @@ version = "0.0.0"
 description = "Document and image conversion checks"
 requires-python = ">=3.12"
 
+
+# Source-checkout entry points for OLNM; does not install or package this repository.
+[project.entry-points."olnm.checkout"]
+ironmate = "ironmate:main"
+
 [dependency-groups]
 # Feature groups for opt-in installs. `dev` includes all of them, so
 # `uv run --locked` (CI) installs the same set as before.

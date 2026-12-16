@@ -7,9 +7,10 @@ Usage:
 import json
 from pathlib import Path
 
+from ironlib.json_structure import parse_json
 from ironlib.xlsx_render import write_workbook
-from ironlib.xml_structure import new_package_destination, stage_new_package
 from ironlib.xlsx_spec import sheet_from_csv, workbook_from_sheets, workbook_from_spec
+from ironlib.xml_structure import new_package_destination, stage_new_package
 
 
 def convert_paths(sheets, *, borders=False, autofilter=False, encoding='auto'):
@@ -69,7 +70,7 @@ def main(argv=None):
             pair = (args.matrix.suffix.lower(), args.output.suffix.lower())
             target = new_package_destination(args.matrix, args.output)
             if pair == ('.json', '.xlsx'):
-                matrix = json.loads(args.matrix.read_text(encoding='utf-8-sig'))
+                matrix = parse_json(args.matrix.read_text(encoding='utf-8-sig'))
                 if not isinstance(matrix, dict) or matrix.keys() != {'z', 'x', 'y'}:
                     raise ValueError('expected a matrix object with only z, x and y')
                 payload = write_matrix(matrix)
@@ -83,7 +84,7 @@ def main(argv=None):
             print(json.dumps({'output': str(target), 'rows': len(matrix['y']), 'columns': len(matrix['x'])}))
             return 0
         if args.spec is not None:
-            spec_data = json.loads(args.spec.read_text(encoding='utf-8'))
+            spec_data = parse_json(args.spec.read_bytes())
             spec = workbook_from_spec(spec_data, args.spec.parent)
             report = [{'name': sheet['name'], 'rows': len(sheet['rows']), 'columns': len(sheet['rows'][0])} for sheet in spec['sheets']]
         else:

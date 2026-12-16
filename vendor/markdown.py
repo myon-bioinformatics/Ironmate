@@ -5094,6 +5094,7 @@ def _consume_details(
     start: int,
     summary: str,
     render_inline,
+    renderers: Mapping[str, Callable[[str], str]],
 ) -> tuple[str, int]:
     """Render paragraphs and fenced code; only an unfenced ::: closes details.
 
@@ -5127,7 +5128,7 @@ def _consume_details(
                 if closed:
                     break
             # Only a fenced segment is delegated, never the prose/container.
-            parts.append(markdown_to_html("\n".join(code_lines)).rstrip("\n"))
+            parts.append(markdown_to_html("\n".join(code_lines), fence_renderers=renderers).removesuffix("\n"))
             continue
         if not line.strip():
             flush_paragraph()
@@ -6147,7 +6148,7 @@ def _markdown_to_html_run(content: str, renderers: Mapping[str, Callable[[str], 
         details_summary = _details_open_summary(line)
         if details_summary is not None:
             close_list()
-            html, i = _consume_details(lines, i, details_summary, render_inline)
+            html, i = _consume_details(lines, i, details_summary, render_inline, renderers)
             out.append(html)
             continue
 

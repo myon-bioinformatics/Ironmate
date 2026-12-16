@@ -1832,6 +1832,29 @@ def test_delimited_rows_writer_roundtrip(delimiter):
         '"a' + delimiter + 'b"' + delimiter + '"x""y"\n')
 
 
+@pytest.mark.skipif(not shutil.which('node'), reason='Node.js unavailable')
+@pytest.mark.parametrize('delimiter', [',', '\t'])
+def test_browser_delimited_records_match_workbook(delimiter):
+    rows = [[], [''], ['', ''], ['日本語🧪', '001', '0', 'null', '=SUM(A1,A2)'],
+            ['a,b', 'a\tb', ' space ', 'x"y', '"'], ['改\n行', '改\r行']]
+    script = r"""
+import {parseDelimitedRecord as read, formatDelimitedRecord as write} from './ironlib/delimited.mjs';
+import assert from 'node:assert/strict';
+const [rows, sep] = JSON.parse(process.argv[1]);
+const lines = rows.map(row => write(row, sep));
+assert.deepEqual(lines.slice(0, -1).map(line => read(line, sep)), rows.slice(0, -1));
+for (const bad of ['"open', '"closed"x', 'a\nb', 'a\rb']) assert.throws(() => read(bad, sep));
+assert.throws(() => read('a;b', ';'));
+assert.throws(() => write([], ';'));
+console.log(JSON.stringify(lines));
+"""
+    result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps([rows, delimiter])],
+                            cwd=ROOT, check=True, text=True, capture_output=True, timeout=30)
+    text = ''.join(line + '\n' for line in json.loads(result.stdout))
+    assert text == format_delimited_rows(rows, delimiter=delimiter)
+    assert parse_delimited_rows(text, delimiter=delimiter) == rows
+
+
 def test_delimited_rows_writer_rejects_unknown_separator():
     with pytest.raises(ValueError, match='delimiter'):
         format_delimited_rows([['a']], delimiter=';')

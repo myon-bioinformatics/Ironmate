@@ -2944,7 +2944,8 @@ def merge_cases(*corpora):
             if fresh != case:
                 raise ValueError('case values must round-trip through JSON without changes')
             ident = case['id']
-            if ident in result and result[ident] != fresh:
+            # Python equality collapses signed zero and bool/int/float distinctions.
+            if ident in result and json.dumps(result[ident], sort_keys=True) != encoded:
                 raise ValueError('conflicting case id: ' + ident)
             result[ident] = fresh
     return [result[ident] for ident in sorted(result)]

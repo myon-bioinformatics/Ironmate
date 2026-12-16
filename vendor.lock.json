@@ -78,7 +78,7 @@
       "source": "LICENSE",
       "destination": "vendor/xprobe-LICENSE",
       "ref": "main",
-      "commit": "54bafcac12719440bb72f1c20b0b6874d6556056",
+      "commit": "180c5bbc33cb0959dded32315bbd62845ca33653",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },

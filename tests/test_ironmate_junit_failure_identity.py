@@ -233,6 +233,19 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     assert collector['with']['artifact-pattern'] == 'junit-{' + ','.join(name[6:] for name in artifacts) + '}'
     assert jobs['follow-main']['with']['junit-report'] == 'true'
     assert not any(name.startswith('junit-follow-main') for name in artifacts)
+    # The candidate's own collector runs only after a red follow-main and reads that attempt's report
+    # under the candidate commit; it never joins the product reports above.
+    candidate = jobs['follow-main-failure-identity']
+    assert candidate['needs'] == ['follow-main']
+    assert candidate['if'] == "${{ !cancelled() && contains(needs.*.result, 'failure') }}"
+    assert candidate['permissions'] == collector['permissions']
+    assert candidate['uses'] == collector['uses']
+    assert candidate['with'] == {
+        'expected-reports': """${{ format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) }}""",
+        'output-artifact': "${{ format('follow-main-failure-identity-{0}', github.run_attempt) }}",
+        'producer-failed': collector['with']['producer-failed'],
+        'commit-sha': '${{ needs.follow-main.outputs.tested-commit-sha }}',
+    }
 
 
 def test_setup_junit_runs_before_tests_and_is_collected():

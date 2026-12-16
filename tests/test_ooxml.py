@@ -36,7 +36,7 @@ from ironlib.pptx_spec import arrow_geometry, expand_connector, sample_deck_spec
 from ironlib.pptx_xml import edit_shape, edit_shape_fills, set_slide_name
 from ironlib.xlsx_ooxml import read_spec, write_package
 from ironlib.xlsx_render import read_workbook, write_workbook
-from ironlib.xlsx_spec import decode_csv_bytes, parse_delimited_rows, sheet_from_csv, workbook_from_sheets, workbook_from_spec
+from ironlib.xlsx_spec import decode_csv_bytes, format_delimited_rows, parse_delimited_rows, sheet_from_csv, workbook_from_sheets, workbook_from_spec
 from tests.pptx_fixture_model import Presentation
 from tests.pptx_fixture_model.dml.color import RGBColor
 from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
@@ -1818,6 +1818,23 @@ def test_delimited_rows_reject_malformed_quoted_fields(source):
 def test_delimited_rows_require_explicit_supported_separator():
     with pytest.raises(ValueError, match='delimiter'):
         parse_delimited_rows('a;b', delimiter=';')
+
+
+@pytest.mark.parametrize('delimiter', [',', '\t'])
+def test_delimited_rows_writer_roundtrip(delimiter):
+    rows = [['曜日', '朝', '夜'], ['月,祝', '=SUM(A1:B2)', '001'],
+            ['引用"符', '改\n行', '改\r行'], ['', '', ''], [], [''],
+            ['絵文字🧪', '0', 'null'], ['a\tb', ' leading ', 'trailing ']]
+    encoded = format_delimited_rows(rows, delimiter=delimiter)
+    assert parse_delimited_rows(encoded, delimiter=delimiter) == rows
+    assert format_delimited_rows([[None, 0, '=A1']], delimiter=delimiter) == delimiter + '0' + delimiter + '=A1\n'
+    assert format_delimited_rows([['a' + delimiter + 'b', 'x"y']], delimiter=delimiter) == (
+        '"a' + delimiter + 'b"' + delimiter + '"x""y"\n')
+
+
+def test_delimited_rows_writer_rejects_unknown_separator():
+    with pytest.raises(ValueError, match='delimiter'):
+        format_delimited_rows([['a']], delimiter=';')
 
 
 def test_numbers_formulas_borders_and_clear_cells():

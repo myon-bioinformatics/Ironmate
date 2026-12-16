@@ -42,6 +42,15 @@ def parse_delimited_rows(source, *, delimiter=','):
         raise ValueError(f'invalid delimited text: {exc}') from exc
 
 
+def format_delimited_rows(rows, *, delimiter=','):
+    """Write CSV/TSV with LF record endings and the standard CSV quoting rules."""
+    if delimiter not in (',', '\t'):
+        raise ValueError('delimiter must be comma or tab')
+    buffer = io.StringIO(newline='')
+    csv.writer(buffer, delimiter=delimiter, lineterminator='\n').writerows(rows)
+    return buffer.getvalue()
+
+
 def decode_csv_bytes(data, encoding='auto'):
     """Return ``(text, encoding)``.
 
@@ -409,9 +418,7 @@ def workbook_from_spec(spec, base):
             path = base / entry['csv']
             data = path.read_bytes()
         elif 'rows' in entry:
-            buffer = io.StringIO(newline='')
-            csv.writer(buffer, lineterminator='\n').writerows(entry['rows'])
-            data = buffer.getvalue()
+            data = format_delimited_rows(entry['rows'])
         else:
             raise ValueError(f'sheet {entry["name"]!r} needs csv or rows')
         built.append(sheet_from_csv(

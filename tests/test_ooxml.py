@@ -1855,6 +1855,33 @@ console.log(JSON.stringify(lines));
     assert parse_delimited_rows(text, delimiter=delimiter) == rows
 
 
+@pytest.mark.skipif(not shutil.which('node'), reason='Node.js unavailable')
+def test_browser_literal_tsv_preserves_unescaped_quotes():
+    script = r"""
+import {parseDelimitedRecord as read, formatDelimitedRecord as write} from './ironlib/delimited.mjs';
+import assert from 'node:assert/strict';
+
+const tab = '\t';
+const options = {quoteMode: "literal"};
+for (const row of [
+  ['"月"', '2'], ['"月支店', '=SUM(A1,A2)'],
+  ['日本語🧪', '001', '', '0'], ['', ''], []
+]) {
+  const line = write(row, tab, options);
+  assert.equal(line, row.join(tab));
+  assert.deepEqual(read(line, tab, options), row);
+}
+assert.deepEqual(read('"月"\t2', tab), ['月', '2']);
+assert.deepEqual(read('"月\t祝"\t2', tab), ['月\t祝', '2']);
+assert.deepEqual(read('"月\t祝"\t2', tab, options), ['"月', '祝"', '2']);
+for (const cell of ['a\tb', 'a\nb', 'a\rb', '']) assert.throws(() => write([cell], tab, options));
+assert.throws(() => read('a\nb', tab, options));
+assert.throws(() => read('a,b', ',', options));
+assert.throws(() => write(['a'], tab, {quoteMode: 'unknown'}));
+"""
+    subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, check=True, timeout=30)
+
+
 def test_delimited_rows_writer_rejects_unknown_separator():
     with pytest.raises(ValueError, match='delimiter'):
         format_delimited_rows([['a']], delimiter=';')

@@ -43,7 +43,7 @@ def serve_static(directory: Path | None, *, port: int = 0):
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", port), partial(Quiet, directory=str(directory))) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}"

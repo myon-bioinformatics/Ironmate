@@ -251,9 +251,11 @@ def main(argv=None):
     commands.add_parser("otl", help="run the pinned standalone OnTautoLogy CLI")
     versions = commands.add_parser("versions", help="report the pinned OTL source")
     versions.add_argument("--json", action="store_true", help="print JSON rather than text")
-    for action in ("build", "concept-view", "concept-memberships", "focus", "slice", "rotate", "mask", "perturb", "mermaid", "cycles", "order", "owl", "shacl"):
+    for action in ("build", "concept-view", "concept-memberships", "focus", "slice", "rotate", "mask", "perturb", "mermaid", "cycles", "order", "dependencies", "owl", "shacl"):
         cmd = commands.add_parser(action)
         cmd.add_argument("graph", type=Path, help="nodes/edges JSON, or RDF file for owl/shacl")
+        if action == "dependencies":
+            cmd.add_argument("--relation", required=True, help="inspect duplicates and alternate paths for this relation")
         if action == "shacl":
             cmd.add_argument("shapes", type=Path, help="SHACL shapes RDF file")
             cmd.add_argument("--inference", choices=("none", "rdfs", "owlrl", "both"), default="none")
@@ -324,6 +326,9 @@ def main(argv=None):
         elif args.action == "cycles":
             from ontolib.graph_algorithms import relation_cycles
             result = relation_cycles(graph["edges"])
+        elif args.action == "dependencies":
+            from ontolib.graph_algorithms import dependency_report
+            result = dependency_report(graph, relation=args.relation)
         else:
             from ontolib.graph_algorithms import topological_order
             result = topological_order(graph["edges"])

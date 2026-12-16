@@ -35,7 +35,7 @@ from what was there before (recorded in ``DIR.restored``, which a ``--download-o
 """
 from __future__ import annotations
 
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, time
+import argparse, hashlib, json, os, platform, re, shutil, subprocess, sys, time
 from contextlib import ExitStack; from pathlib import Path
 
 SCHEMA = "nano-apt/1"
@@ -102,6 +102,8 @@ class PackageQueryError(RuntimeError):
 
 def observe(packages, dpkg_query):
     """Return {name: installed version or None} from dpkg-query; run nothing else."""
+    if not packages:  # dpkg-query -W without names would enumerate the whole database.
+        return {}
     try:
         proc = subprocess.run([dpkg_query, "-W", "-f", QUERY] + sorted(packages),
                               capture_output=True, text=True, env=ENV)
@@ -297,19 +299,12 @@ def start_background(args):
     return proc.pid
 
 
-def os_info():
-    info = {}
-    try:
-        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            if key in ("ID", "VERSION_ID"):
-                info[key.lower()] = value.strip().strip('"')
-    except OSError:
-        pass
-    return info
+def main(argv=None, *, os_release=...):
+    """Accept this invocation's diagnose()['os_release'], including an unobserved None.
 
-
-def main(argv=None):
+    Only omission requests standalone discovery. The OS fields are receipt metadata
+    and never decide whether to install packages.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="append", required=True, metavar="FILE",
                         help="package list file (one group); repeat for several groups")
@@ -365,7 +360,14 @@ def main(argv=None):
         return 2
     if args.download_only and args.state:
         write_state(args.state, {"status": "running", "pid": os.getpid()})
-    result = {"schema": SCHEMA, "lists": args.list, "list_sha256": digests, "os": os_info(),
+    if os_release is ...:
+        try:
+            os_release = platform.freedesktop_os_release()
+        except (OSError, UnicodeError):
+            os_release = None
+    release = os_release if isinstance(os_release, dict) else {}
+    result = {"schema": SCHEMA, "lists": args.list, "list_sha256": digests,
+              "os": {k.lower(): release[k] for k in ("ID", "VERSION_ID") if isinstance(release.get(k), str)},
               "executed": [], "log": None}
     apt_get = shutil.which("apt-get", path=PATH)
     dpkg_query = shutil.which("dpkg-query", path=PATH)

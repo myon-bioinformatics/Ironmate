@@ -3178,9 +3178,21 @@ _FRAMES_CSS = """
 @container (max-width:40rem){.aa-frames-list,.aa-frames-item{display:block}.aa-frames-item+.aa-frames-item{margin-top:.25rem}.aa-frames-item+.aa-frames-item::before{display:block;content:"▾"/"";text-align:center;margin-bottom:.25rem}}
 """
 
+_GUIDE_CSS = """
+.aa-guide{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin:.75rem 0}
+.aa-guide>label{padding:.45rem .75rem;border-radius:2rem;cursor:pointer;min-width:0}
+.aa-guide>label:has(:checked){background:rgba(128,128,128,.18);font-weight:bold}
+.aa-guide>section{order:-1;flex:1 1 100%;min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;align-items:center}
+.aa-guide>section>*{min-width:0;margin:0;overflow:auto}
+@media screen{.aa-guide>label:has(input:not(:checked))+section{display:none}}
+"""
+_REPLY_CSS = """
+.aa-frames blockquote.aa-reply{margin:.6rem 0 0;padding:.65rem;border-inline-start:.2rem solid currentColor;background:rgba(128,128,128,.09)}
+"""
+
 
 def _validate_frames(spec):
-    _figure_fields(spec, ("title", "frames"), ("caption", "numbered", "tabs"))
+    _figure_fields(spec, ("title", "frames"), ("caption", "numbered", "tabs", "guide"))
     result = {"title": _flow_label(spec["title"], length=120),
               "numbered": True if _strip_unset(spec, "numbered") else spec["numbered"]}
     if type(result["numbered"]) is not bool:
@@ -3192,12 +3204,17 @@ def _validate_frames(spec):
             result["tabs"] = True
     if "caption" in spec:
         result["caption"] = _flow_label(spec["caption"], required=False)
+    if not _strip_unset(spec, "guide"):
+        if type(spec["guide"]) is not bool or (spec["guide"] and result.get("tabs")):
+            raise ValueError("guide must be boolean and cannot combine with tabs")
+        if spec["guide"]:
+            result["guide"] = True
     frames = spec["frames"]
     if type(frames) is not list or not 2 <= len(frames) <= 8:
         raise ValueError("frames needs 2..8 frames")
     result["frames"] = []
     for raw in frames:
-        _figure_fields(raw, ("label",), ("note", "duration_ms") + _FRAME_BODIES)
+        _figure_fields(raw, ("label",), ("note", "duration_ms", "reply") + _FRAME_BODIES)
         bodies = [key for key in _FRAME_BODIES if key in raw]
         if len(bodies) != 1:
             raise ValueError("each frame needs exactly one of " + ", ".join(_FRAME_BODIES))
@@ -3210,6 +3227,8 @@ def _validate_frames(spec):
             frame["duration_ms"] = duration
         if not _strip_unset(raw, "note"):
             frame["note"] = _flow_label(raw["note"])
+        if not _strip_unset(raw, "reply"):
+            frame["reply"] = _flow_label(raw["reply"])
         body = raw[kind]
         if type(body) is not dict:
             raise ValueError("frame body must be an object")
@@ -3230,9 +3249,12 @@ def _frames_html(spec):
     strips = [f["diagram"] for f in data["frames"] if f.get("diagram", {}).get("layout") == "strip"]
     mocks = _MOCK_CSS if any("ui-mock" in f for f in data["frames"]) else ""
     tabs = data.get("tabs")
+    guide = data.get("guide")
     parts = ['<figure class="aa-frames"><style>' + _FRAMES_CSS + (_strip_css(strips) if strips else "") + mocks
-             + (_TABS_CSS if tabs else "")
-             + '</style><figcaption>' + esc(data["title"]) + '</figcaption><ol class="aa-frames-list">']
+             + (_TABS_CSS if tabs else "") + (_GUIDE_CSS if guide else "")
+             + (_REPLY_CSS if any("reply" in f for f in data["frames"]) else "")
+             + '</style><figcaption>' + esc(data["title"]) + '</figcaption>']
+    parts.append('<form class="aa-guide" autocomplete="off">' if guide else '<ol class="aa-frames-list">')
     for number, frame in enumerate(data["frames"]):
         kind = next(key for key in _FRAME_BODIES if key in frame)
         body = frame[kind]
@@ -3248,9 +3270,16 @@ def _frames_html(spec):
         if tabs:
             label = _tabs_html([{"label": f["label"], "active": f is frame} for f in data["frames"]])
         duration = f' ({frame["duration_ms"]} ms)' if "duration_ms" in frame else ""
+        if "reply" in frame:
+            note += f'<blockquote class="aa-reply">{esc(frame["reply"])}</blockquote>'
+        if guide:
+            checked = " checked" if number == 0 else ""
+            parts.append(f'<label><input type="radio" name="step"{checked}> {mark}{label}</label>'
+                         f'<section><div>{inner}</div><div><strong>{label}{duration}</strong>{note}</div></section>')
+            continue
         parts.append('<li class="aa-frames-item"><figure><figcaption>' + mark + label + duration
                      + '</figcaption>' + inner + note + '</figure></li>')
-    parts.append('</ol>')
+    parts.append('</form>' if guide else '</ol>')
     if data.get("caption"):
         parts.append('<p>' + esc(data["caption"]) + '</p>')
     parts.append('</figure>')
@@ -5490,6 +5519,8 @@ def _frames_text(data, literal, styled, inner):
         body = frame[kind]
         lines += _indent(inner(kind, body, untitled=body.get("title") == frame["label"], inset=3))
         lines += ["   " + literal(frame["note"])] if "note" in frame else []
+        if "reply" in frame:
+            lines.append("   > " + literal(frame["reply"]))
     return lines + ([literal(data["caption"])] if data.get("caption") else [])
 
 

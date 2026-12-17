@@ -401,10 +401,14 @@ def relocation_probe_batch(root, trials, *, observe, max_bytes=32 * 1024 * 1024)
     """Run declared trials with one observation per identical successful baseline.
 
     Each trial is a mapping of relocation_probe options, including files.
-    The same deterministic observer and unchanged external contract must apply
-    throughout this call: outputs must not depend on temporary paths, execution
-    count, prior candidates, external mutable state or observation side effects.
-    For independent tests or different observers, use relocation_probe instead.
+    The same deterministic baseline observer and unchanged baseline contract
+    must apply throughout this call. Each trial may explicitly supply
+    observe_candidate(workspace, placements) to exercise different declared
+    candidate conditions while returning bytes under the same comparison
+    contract. Otherwise observe is used for both stages. Observations must
+    not depend on temporary paths, execution count, prior candidates, external
+    mutable state or observation side effects. For independent baseline
+    observations or different baseline observers, use relocation_probe.
     The cache is local to this invocation; no caller-supplied digest or previous
     run can authorize reuse. Read and validate current source files and stage
     both layouts for every trial, even on a reuse hit. Only successful baseline
@@ -419,10 +423,13 @@ def relocation_probe_batch(root, trials, *, observe, max_bytes=32 * 1024 * 1024)
         raise TypeError("observe must be callable")
     _limit(max_bytes, "max_bytes")
     allowed = {"files", "python_renames", "delete_files", "python_deletions",
-               "python_rename_scopes", "python_import_deletions"}
+               "python_rename_scopes", "python_import_deletions", "observe_candidate"}
     if any(not isinstance(trial, dict) or "files" not in trial
            or trial.keys() - allowed for trial in trials):
         raise ValueError("trials must declare files and supported mutation options")
+    if any("observe_candidate" in trial and not callable(trial["observe_candidate"])
+           for trial in trials):
+        raise TypeError("observe_candidate must be callable")
     baselines = {}
     return [_relocation_probe(root, observe=observe, max_bytes=max_bytes,
                               baseline_cache=baselines, **trial) for trial in trials]
@@ -431,7 +438,7 @@ def relocation_probe_batch(root, trials, *, observe, max_bytes=32 * 1024 * 1024)
 def _relocation_probe(root, files, *, observe, max_bytes,
                       python_renames=None, delete_files=None, python_deletions=None,
                       python_rename_scopes=None, python_import_deletions=None,
-                      baseline_cache=None):
+                      baseline_cache=None, observe_candidate=None):
     import hashlib
     import tempfile
 
@@ -563,9 +570,9 @@ def _relocation_probe(root, files, *, observe, max_bytes,
             placements[name] = target
         return placements
 
-    def run(workspace, placements):
+    def run(workspace, placements, observer):
         try:
-            value = observe(workspace, placements)
+            value = observer(workspace, placements)
         except Exception as exc:
             return None, type(exc).__name__
         if not isinstance(value, bytes):
@@ -624,14 +631,14 @@ def _relocation_probe(root, files, *, observe, max_bytes,
             baseline_root = Path(directory)
             baseline_paths = stage(baseline_root, {name: name for name in files}, snapshots)
             if baseline_cache is None:
-                baseline, error = run(baseline_root, baseline_paths)
+                baseline, error = run(baseline_root, baseline_paths, observe)
             else:
                 key = (result["baseline_snapshot_sha256"], tuple(baseline_paths))
                 result["baseline_reused"] = key in baseline_cache
                 if result["baseline_reused"]:
                     baseline, error = baseline_cache[key], None
                 else:
-                    baseline, error = run(baseline_root, baseline_paths)
+                    baseline, error = run(baseline_root, baseline_paths, observe)
                     if error is None:
                         baseline_cache[key] = baseline
             result.update(baseline_sha256=baseline, error_type=error)
@@ -639,7 +646,8 @@ def _relocation_probe(root, files, *, observe, max_bytes,
                 return result
         # The baseline workspace has been cleaned before candidate observation.
         result["candidate_attempted"] = True
-        candidate, error = run(candidate_root, candidate_paths)
+        candidate, error = run(candidate_root, candidate_paths,
+                               observe if observe_candidate is None else observe_candidate)
     result["candidate_sha256" if deletion else "relocated_sha256"] = candidate
     result["error_type"] = error
     result["status"] = (("deletion_failed" if deletion else "relocated_failed") if error is not None else

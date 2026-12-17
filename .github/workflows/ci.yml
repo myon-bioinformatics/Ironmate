@@ -120,6 +120,19 @@ jobs:
       - name: Install pinned pptxgenjs and ExcelJS
         id: npm_packages
         run: npm ci
+      - name: Checkout pinned pytest driver
+        id: pytest_driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/NagoyAction
+          ref: cae2ec022237d2fbf8bf3c66dd6f85c21b4a09d4
+          path: build/nagoyaction
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /nagoyaction.py
+            /nagoyalib/__init__.py
+            /vendor/cli_args.py
       - name: Compile all tracked Python sources before test collection
         id: compile
         run: python -S scripts/ci_checks.py compile-tracked
@@ -135,6 +148,7 @@ jobs:
             Fetch shared vendor tool at resolved parent main=${{ steps.vendor_tool.outcome }}
             Recreate locked vendor files from GitHub=${{ steps.recreate_vendor.outcome }}
             Install pinned pptxgenjs and ExcelJS=${{ steps.npm_packages.outcome }}
+            Checkout pinned pytest driver=${{ steps.pytest_driver.outcome }}
             Compile all tracked Python sources before test collection=${{ steps.compile.outcome }}
         run: python3 -S vendor/ci_setup_junit.py --suite-name test test build/test-results/setup.xml
       - name: Preserve setup JUnit before tests
@@ -147,18 +161,6 @@ jobs:
           retention-days: 14
       # The default pytest suite also collects the unittest-based vendor and
       # repository hygiene cases; do not run them twice on Python 3.15.
-      - name: Checkout pinned pytest driver
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/NagoyAction
-          ref: cae2ec022237d2fbf8bf3c66dd6f85c21b4a09d4
-          path: build/nagoyaction
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /nagoyaction.py
-            /nagoyalib/__init__.py
-            /vendor/cli_args.py
       - name: Run default pytest suite (exclude heavy tests)
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         env:

@@ -55,3 +55,17 @@ markers = [
     "heavy: resource-intensive or long-running tests excluded from the default fast suite",
     "network: tests that call GitHub or other live network services (opt-in only)",
 ]
+
+[tool.nagoyaction.pytest]
+marker = "not heavy and not network"
+
+[tool.nagoyaction.pytest.suites]
+pptx-inspect = [
+    "tests/test_tooling.py",
+    "tests/test_ironmate_junit_failure_identity.py",
+    "tests/test_browser_slides.py",
+    "tests/test_marp_pptx.py",
+    "tests/test_ooxml.py",
+    "tests/test_pptx_pipeline.py",
+    "tests/test_pptx_preview.py",
+]

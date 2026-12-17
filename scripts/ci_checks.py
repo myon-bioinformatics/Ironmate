@@ -1,31 +1,18 @@
 """Declarative CI helper commands for Ironmate workflows.
 
-Owns multi-step uv sync reporting, tracked-source compilation, affected pytest
-suite selection, browser lookup, Bun
+Owns multi-step uv sync reporting, tracked-source compilation, follow-main setup, browser lookup, Bun
 smoke installation, and isolated vendor-lock candidate enrollment verification.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-PPTX_INSPECT_TESTS = (
-    "tests/test_tooling.py",
-    "tests/test_ironmate_junit_failure_identity.py",
-    "tests/test_browser_slides.py",
-    "tests/test_marp_pptx.py",
-    "tests/test_ooxml.py",
-    "tests/test_pptx_pipeline.py",
-    "tests/test_pptx_preview.py",
-)
-
 
 sys.path.insert(0, str(ROOT))
 from ironlib.vendor_loader import load_vendored
@@ -79,19 +66,13 @@ def _cmd_run_default_pytest(args: argparse.Namespace) -> int:
         installed = _run(["npm", "ci"], cwd=Path.cwd())
         if installed.returncode != 0:
             return int(installed.returncode or 1)
-    run_all = os.environ.get("RUN_ALL", "")
-    selected = os.environ.get("SELECTED_SUITES", "")
-    extra_tests: list[str] = []
-    if f"{run_all}:{selected}" == 'false:["pptx-inspect"]':
-        extra_tests = list(PPTX_INSPECT_TESTS)
     argv = [
         "uv", "run", "--locked", "python", "-m", "pytest", "-q",
         "-m", "not heavy and not network",
         f"--junitxml={args.junitxml}",
-        *extra_tests,
     ]
     res = _run(argv, cwd=Path.cwd())
-    return int(res.returncode or 0)
+    return 1 if res.returncode is None else res.returncode
 
 
 def _cmd_locate_browser(_args: argparse.Namespace) -> int:
@@ -167,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     p_comp = sub.add_parser("compile-tracked", help="Compile all git-tracked Python sources")
     p_comp.set_defaults(func=_cmd_compile_tracked)
 
-    p_pytest = sub.add_parser("run-default-pytest", help="Run full or pptx-inspect pytest suite")
+    p_pytest = sub.add_parser("run-default-pytest", help="Run full follow-main pytest suite")
     p_pytest.add_argument("--junitxml", default="build/test-results/pytest-3.15.xml")
     p_pytest.add_argument("--npm-ci", action="store_true", help="Run npm ci first (the follow-main check)")
     p_pytest.set_defaults(func=_cmd_run_default_pytest)

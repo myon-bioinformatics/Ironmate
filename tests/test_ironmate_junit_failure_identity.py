@@ -168,40 +168,37 @@ def test_workflow_keeps_suite_failure_and_exact_reports(tmp_path):
     # pytest already collects the vendor and repository-hygiene TestCase
     # classes. A separate unittest command would execute those cases twice.
     assert all('python -m unittest ' not in s.get('run', '') for s in steps)
-    # Run the actual workflow command; reject wrappers that hide pytest's rc=1.
-    executable = tmp_path / 'uv'
-    args_file = tmp_path / 'args'
-    executable.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\nexit "$TEST_STATUS"\n', encoding='utf-8',
-    )
-    executable.chmod(0o755)
-    pytest_args = [
-        'run', '--locked', 'python', '-m', 'pytest', '-q', '-m', 'not heavy and not network',
-        '--junitxml=build/test-results/pytest-3.15.xml',
-    ]
-    pptx_tests = [
+    import tomllib
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["nagoyaction"]["pytest"]
+    assert config["marker"] == "not heavy and not network"
+    assert suite["env"]["UV_PYTHON"] == "3.15"
+    assert suite["run"].strip() == "uv run --locked --python 3.15 python -S build/nagoyaction/nagoyaction.py localci pytest --lane main --junitxml build/test-results/pytest-3.15.xml"
+    assert config["suites"]["pptx-inspect"] == [
         'tests/test_tooling.py', 'tests/test_ironmate_junit_failure_identity.py',
         'tests/test_browser_slides.py', 'tests/test_marp_pptx.py', 'tests/test_ooxml.py',
         'tests/test_pptx_pipeline.py', 'tests/test_pptx_preview.py',
     ]
-    selections = [
-        ('', '', []),
-        ('true', '["pptx-inspect"]', []),
-        ('false', '["unknown"]', []),
-        ('false', '["pptx-inspect"]', pptx_tests),
-    ]
-    assert suite['run'].strip() == 'python -S scripts/ci_checks.py run-default-pytest --junitxml build/test-results/pytest-3.15.xml'
-    for rc in (0, 1):
-        for run_all, selected, expected in selections:
-            env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ['PATH'],
-                       RUN_ALL=run_all, SELECTED_SUITES=selected, ARGS_FILE=str(args_file),
-                       TEST_STATUS=str(rc))
-            result = subprocess.run(
-                [sys.executable, '-S', str(ROOT / 'scripts/ci_checks.py'), 'run-default-pytest', '--junitxml', 'build/test-results/pytest-3.15.xml'],
-                cwd=tmp_path, env=env, timeout=10,
-            )
-            assert result.returncode == rc
-            assert args_file.read_text(encoding='utf-8').splitlines() == pytest_args + expected
+    assert all((ROOT / path).is_file() for path in config["suites"]["pptx-inspect"])
+    # Use the exact checked-out provider when exercising this workflow in CI.
+    driver = ROOT / "build/nagoyaction/nagoyaction.py"
+    if driver.is_file():
+        (tmp_path / "pytest.py").write_text(
+            'import json, os, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(int(os.environ["TEST_STATUS"]))\n'
+        )
+        for rc in (0, 1):
+            for full, selected, targets in (
+                ("", "", []), ("true", '["pptx-inspect"]', []), ("false", '["unknown"]', []),
+                ("false", '["pptx-inspect"]', config["suites"]["pptx-inspect"]),
+            ):
+                env = dict(os.environ, PYTHONPATH=str(tmp_path), RUN_ALL=full, SELECTED_SUITES=selected,
+                           UV_PYTHON=f"{sys.version_info.major}.{sys.version_info.minor}", TEST_STATUS=str(rc))
+                result = subprocess.run([sys.executable, "-S", str(driver), "localci", "pytest", "--lane", "main",
+                                         "--junitxml", str(tmp_path / "test.xml")],
+                                        cwd=ROOT, env=env, timeout=15, capture_output=True, text=True)
+                assert result.returncode == rc, result.stderr
+                assert json.loads(result.stdout.splitlines()[-1]) == [
+                    "-q", "-m", "not heavy and not network", *targets, f"--junitxml={tmp_path / 'test.xml'}",
+                ]
     reports = []
     xml_runs = [s for s in steps if '--junitxml build/test-results/xml-observer-3.12.xml' in s.get('run', '')]
     assert len(xml_runs) == 1

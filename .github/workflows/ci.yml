@@ -147,13 +147,26 @@ jobs:
           retention-days: 14
       # The default pytest suite also collects the unittest-based vendor and
       # repository hygiene cases; do not run them twice on Python 3.15.
+      - name: Checkout pinned pytest driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/NagoyAction
+          ref: cae2ec022237d2fbf8bf3c66dd6f85c21b4a09d4
+          path: build/nagoyaction
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /nagoyaction.py
+            /nagoyalib/__init__.py
+            /vendor/cli_args.py
       - name: Run default pytest suite (exclude heavy tests)
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         env:
           FAILURE_EVIDENCE_DIR: build/controlled-failure
+          UV_PYTHON: "3.15"
           RUN_ALL: ${{ needs.ci-scope.outputs.run_all }}
           SELECTED_SUITES: ${{ needs.ci-scope.outputs.selected_suites }}
-        run: python -S scripts/ci_checks.py run-default-pytest --junitxml build/test-results/pytest-3.15.xml
+        run: uv run --locked --python 3.15 python -S build/nagoyaction/nagoyaction.py localci pytest --lane main --junitxml build/test-results/pytest-3.15.xml
       - name: Preserve raw suite JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

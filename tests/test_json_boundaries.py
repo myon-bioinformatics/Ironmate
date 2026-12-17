@@ -29,3 +29,13 @@ class JsonBoundaries(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "JSONL line 2"):
                     next(rows)
                 self.assertEqual(list(rows), [])
+
+
+    def test_structure_is_not_byte_transport(self):
+        left = '{"が":"👩‍💻", "n":1e0, "か\u3099":-0.0}\r\n'.encode()
+        right = '{"か\u3099":-0.0,"n":1.0,"が":"👩‍💻"}'.encode()
+        self.assertNotEqual(left, right)
+        self.assertEqual(parse_json(left), parse_json(right))
+        self.assertNotEqual(parse_json(left, preserve_numbers=True),
+                            parse_json(right, preserve_numbers=True))
+        self.assertEqual(set(parse_json(left)), {"が", "か\u3099", "n"})

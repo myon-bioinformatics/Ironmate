@@ -94,30 +94,32 @@ def test_junit_provider_rejects_invalid_xml(raw):
         parse_xml_element(raw, max_bytes=1_000_000)
 
 
-@pytest.mark.parametrize("factor", ["directory", "filename", "local-name"])
-def test_junit_provider_relocation(xprobe, factor):
+def test_junit_provider_relocation(xprobe):
     from runpy import run_path
 
     parser_path, classifier_path = "ironlib/xml_structure.py", "vendor/xprobe.py"
     files = {parser_path: parser_path, classifier_path: classifier_path}
-    options = {}
-    if factor == "directory":
-        files = {name: "moved providers/" + name for name in files}
-    elif factor == "filename":
-        files[classifier_path] = "vendor/renamed_probe.py"
-    else:
-        options = {
+    trials = [
+        {"files": {name: "moved providers/" + name for name in files}},
+        {"files": {**files, classifier_path: "vendor/renamed_probe.py"}},
+        {
+            "files": files,
             # The bounded parser has a simple function scope; the classifier
             # contains nested definitions outside xprobe's scoped-rename contract.
             "python_renames": {parser_path: {"root": "parsed_root"}},
             "python_rename_scopes": {parser_path: "parse_xml_element"},
-        }
+        },
+    ]
+    before = {name: (ROOT / name).read_bytes() for name in files}
+    observations = []
     raw = b'<testsuite><testcase name="a"><failure message="private"/></testcase></testsuite>'
     expected = [("a", "failure")]
 
     def observe(workspace, placements):
         # Only the declared staged provider files are loaded; no network or writes.
         assert set(placements) == {parser_path, classifier_path}
+        observations.append(tuple(placements[name].relative_to(workspace).as_posix()
+                                  for name in files))
         parser = run_path(str(placements[parser_path]))["parse_xml_element"]
         classifier = run_path(str(placements[classifier_path]))["cases_from_junit"]
         root = parser(raw, max_bytes=1_000_000)
@@ -128,12 +130,17 @@ def test_junit_provider_relocation(xprobe, factor):
             classifier(raw.decode("utf-8"))
         return json.dumps(report, sort_keys=True).encode("utf-8")
 
-    receipt = xprobe.relocation_probe(ROOT, files, observe=observe, **options)
-    assert receipt["status"] == "pass", receipt
-    assert receipt["candidate_attempted"]
-    assert receipt["baseline_snapshot_sha256"] != receipt["candidate_snapshot_sha256"]
-    assert receipt["baseline_sha256"] == receipt["relocated_sha256"]
-    assert receipt["mutation_plan"]["contents_changed" if factor == "local-name" else "relative_paths_changed"] > 0
+    receipts = xprobe.relocation_probe_batch(ROOT, trials, observe=observe)
+    assert [receipt["baseline_reused"] for receipt in receipts] == [False, True, True]
+    assert observations == [tuple(files), *(tuple(trial["files"].values()) for trial in trials)]
+    for trial, receipt in zip(trials, receipts, strict=True):
+        assert receipt["status"] == "pass", receipt
+        assert receipt["candidate_attempted"]
+        assert receipt["baseline_snapshot_sha256"] != receipt["candidate_snapshot_sha256"]
+        assert receipt["baseline_sha256"] == receipt["relocated_sha256"]
+        field = "contents_changed" if "python_renames" in trial else "relative_paths_changed"
+        assert receipt["mutation_plan"][field] > 0
+    assert before == {name: (ROOT / name).read_bytes() for name in files}
 
 
 def _product_reports(collector):

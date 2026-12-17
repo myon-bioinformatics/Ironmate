@@ -23,7 +23,7 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_
            "python_import_references", "discover_import_references", "duplicate_python_symbols",
            "python_call_references", "discover_call_references",
            "probe_reference_mutations", "verify_reference_mutation_receipt", "relocation_probe", "rename_python_names",
-           "python_scope_bindings", "relocation_factor_cases",
+           "python_scope_bindings", "relocation_factor_cases", "relocation_probe_batch",
            "python_ast_mutation_catalog", "identifier_collision_groups"]
 
 
@@ -390,6 +390,48 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     from an attempted candidate observation after a successful baseline.
     This is not a sandbox. Only trusted source trees/callables are supported.
     """
+    return _relocation_probe(
+        root, files, observe=observe, max_bytes=max_bytes,
+        python_renames=python_renames, delete_files=delete_files,
+        python_deletions=python_deletions, python_rename_scopes=python_rename_scopes,
+        python_import_deletions=python_import_deletions)
+
+
+def relocation_probe_batch(root, trials, *, observe, max_bytes=32 * 1024 * 1024):
+    """Run declared trials with one observation per identical successful baseline.
+
+    Each trial is a mapping of relocation_probe options, including files.
+    The same deterministic observer and unchanged external contract must apply
+    throughout this call: outputs must not depend on temporary paths, execution
+    count, prior candidates, external mutable state or observation side effects.
+    For independent tests or different observers, use relocation_probe instead.
+    The cache is local to this invocation; no caller-supplied digest or previous
+    run can authorize reuse. Read and validate current source files and stage
+    both layouts for every trial, even on a reuse hit. Only successful baseline
+    observations are reused, keyed by prepared input identity and declaration
+    order. Candidate observers always execute separately in fresh workspaces.
+    Each receipt adds baseline_reused to distinguish actual observations.
+    Configuration/staging errors still propagate at the offending trial.
+    """
+    if not isinstance(trials, (list, tuple)) or not trials:
+        raise ValueError("trials must be a nonempty list or tuple")
+    if not callable(observe):
+        raise TypeError("observe must be callable")
+    _limit(max_bytes, "max_bytes")
+    allowed = {"files", "python_renames", "delete_files", "python_deletions",
+               "python_rename_scopes", "python_import_deletions"}
+    if any(not isinstance(trial, dict) or "files" not in trial
+           or trial.keys() - allowed for trial in trials):
+        raise ValueError("trials must declare files and supported mutation options")
+    baselines = {}
+    return [_relocation_probe(root, observe=observe, max_bytes=max_bytes,
+                              baseline_cache=baselines, **trial) for trial in trials]
+
+
+def _relocation_probe(root, files, *, observe, max_bytes,
+                      python_renames=None, delete_files=None, python_deletions=None,
+                      python_rename_scopes=None, python_import_deletions=None,
+                      baseline_cache=None):
     import hashlib
     import tempfile
 
@@ -581,7 +623,17 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         with tempfile.TemporaryDirectory(prefix="xprobe-baseline-") as directory:
             baseline_root = Path(directory)
             baseline_paths = stage(baseline_root, {name: name for name in files}, snapshots)
-            baseline, error = run(baseline_root, baseline_paths)
+            if baseline_cache is None:
+                baseline, error = run(baseline_root, baseline_paths)
+            else:
+                key = (result["baseline_snapshot_sha256"], tuple(baseline_paths))
+                result["baseline_reused"] = key in baseline_cache
+                if result["baseline_reused"]:
+                    baseline, error = baseline_cache[key], None
+                else:
+                    baseline, error = run(baseline_root, baseline_paths)
+                    if error is None:
+                        baseline_cache[key] = baseline
             result.update(baseline_sha256=baseline, error_type=error)
             if error is not None:
                 return result

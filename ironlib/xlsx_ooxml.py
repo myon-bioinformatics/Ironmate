@@ -364,7 +364,7 @@ def _black(color):
 def _solid_fills(styles):
     """Map fill ids to ``#RRGGBB`` for solid paints; none/gray125/other patterns stay blank."""
     fills = []
-    for fill in styles.find(_q('fills')).findall(_q('fill')):
+    for fill in styles.findall(f"{_q('fills')}/{_q('fill')}"):
         pattern = fill.find(_q('patternFill'))
         if pattern is None or pattern.get('patternType') != 'solid':
             fills.append('')
@@ -402,7 +402,7 @@ def _xf_table(styles):
             code,
             borders[border_id] if border_id < len(borders) else '',
             align or '',
-            fills[fill_id] if fill_id < len(fills) else '',
+            fills[fill_id] if 0 <= fill_id < len(fills) else '',
         ))
     return xfs
 

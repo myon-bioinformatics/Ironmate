@@ -1,5 +1,6 @@
 """Matrix semantics cross the regular Ironmate OOXML reader/writer."""
 import io, json
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
@@ -27,6 +28,20 @@ def test_matrix_formula_and_labels_roundtrip():
     with ZipFile(io.BytesIO(payload)) as archive:
         assert b'cellStyle name="Normal"' in archive.read("xl/styles.xml")
         assert b'dimension ref="A1:E4"' in archive.read("xl/worksheets/sheet1.xml")
+
+
+def test_matrix_with_no_fill_table_keeps_prior_read_behavior():
+    matrix = {"x": ["a"], "y": ["b"], "z": [[1]]}
+    amended = io.BytesIO()
+    with ZipFile(io.BytesIO(write_matrix(matrix))) as original, ZipFile(amended, "w") as copy:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/styles.xml":
+                styles = ET.fromstring(data)
+                styles.remove(styles.find("{*}fills"))
+                data = ET.tostring(styles)
+            copy.writestr(name, data)
+    assert read_matrix(amended.getvalue()) == matrix
 
 
 def test_matrix_paint_is_independent_of_values_and_formulas():

@@ -29,6 +29,16 @@ _FORMULA_TOKEN = re.compile(
     r'(?P<op><>|<=|>=|[+*/^&=<>%,():!\-])'
 )
 _CONSTANTS = frozenset({'TRUE', 'FALSE'})
+_RGB = re.compile(r'#[0-9A-Fa-f]{6}\Z')
+
+
+def cell_fill(value):
+    """Normalize an explicit solid paint to ``#RRGGBB``; ``None``/``''`` mean no paint."""
+    if value in (None, ''):
+        return ''
+    if not isinstance(value, str) or not _RGB.fullmatch(value):
+        raise ValueError('cell fill must be #RRGGBB')
+    return value.upper()
 
 
 def parse_delimited_rows(source, *, delimiter=','):
@@ -380,6 +390,9 @@ def canonical_sheet(sheet):
                 item['align'] = cell['align']
             if cell.get('border'):
                 item['border'] = cell['border']
+            fill = cell_fill(cell.get('fill'))
+            if fill:
+                item['fill'] = fill
             line.append(item or None)
         rows.append(line)
     result = {'name': sheet['name'], 'rows': rows}
@@ -462,13 +475,27 @@ def _matrix_label(value):
     return {'v': value}
 
 
+def _matrix_colors(colors, height, width):
+    """Optional paint overlay: same shape as z; ``None`` means no paint (value coloring)."""
+    if colors is None:
+        return None
+    if (not isinstance(colors, list) or len(colors) != height
+            or any(not isinstance(row, list) or len(row) != width for row in colors)):
+        raise ValueError('matrix colors must match the z rectangle')
+    return [[cell_fill(value) or None for value in row] for row in colors]
+
+
 def matrix_workbook(matrix, *, name='Matrix', max_cells=4096):
-    """Make a labelled workbook spec from a raw PSWB/Plotly matrix {z,x,y}.
+    """Make a labelled workbook spec from a raw PSWB/Plotly matrix {z,x,y[,colors]}.
 
     Always retain the original logical order. There is a header row and column,
     even for numbered axes. Empty labels are literal empty strings, which also
     keep the positions of trailing missing cells when written to OOXML.
+    Optional ``colors`` is explicit cell paint, independent of values/formulas.
     """
+    unknown = set(matrix) - {'z', 'x', 'y', 'colors'}
+    if unknown:
+        raise ValueError('expected a matrix object with only z, x, y and optional colors')
     z, x, y = (matrix.get(k) for k in ('z', 'x', 'y'))
     if (not isinstance(z, list) or not z or not isinstance(z[0], list) or not z[0]
             or len(z) * len(z[0]) > max_cells
@@ -477,16 +504,26 @@ def matrix_workbook(matrix, *, name='Matrix', max_cells=4096):
             or not isinstance(y, list) or len(y) != len(z)):
         raise ValueError('expected a bounded rectangular labelled matrix')
     height, width = len(z), len(x)
-    def cell(value):
+    paints = _matrix_colors(matrix.get('colors'), height, width)
+    def cell(value, paint):
+        item = None
         if value is None:
-            return None
-        if _matrix_number(value):
-            return {'v': value}
-        if isinstance(value, str) and value.startswith('='):
-            return {'f': _matrix_formula(value[1:].strip(), height, width, to_excel=True)}
-        raise ValueError('matrix cells must be numbers, missing values or formulas')
+            pass
+        elif _matrix_number(value):
+            item = {'v': value}
+        elif isinstance(value, str) and value.startswith('='):
+            item = {'f': _matrix_formula(value[1:].strip(), height, width, to_excel=True)}
+        else:
+            raise ValueError('matrix cells must be numbers, missing values or formulas')
+        if paint:
+            item = dict(item or {})
+            item['fill'] = paint
+        return item
     rows = [[None, *map(_matrix_label, x)]]
-    rows.extend([_matrix_label(label), *map(cell, row)] for label, row in zip(y, z, strict=True))
+    for index, (label, row) in enumerate(zip(y, z, strict=True)):
+        paint_row = paints[index] if paints is not None else (None,) * width
+        rows.append([_matrix_label(label), *(cell(value, paint)
+                     for value, paint in zip(row, paint_row, strict=True))])
     spec = workbook_from_sheets([{'name': _check_sheet_name(name), 'rows': rows}])
     assert_formulas_allowed(spec)
     return spec
@@ -517,6 +554,14 @@ def matrix_from_workbook(spec, *, max_cells=4096):
         if value is not None and not _matrix_number(value):
             raise ValueError('matrix cells must be numbers, missing values or formulas')
         return value
-    return {'z': [[datum(cell) for cell in row[1:]] for row in rows[1:]],
-            'x': [label(cell) for cell in rows[0][1:]],
-            'y': [label(row[0]) for row in rows[1:]]}
+    def paint(cell):
+        if not cell or 'fill' not in cell:
+            return None
+        return cell_fill(cell.get('fill')) or None
+    colors = [[paint(cell) for cell in row[1:]] for row in rows[1:]]
+    result = {'z': [[datum(cell) for cell in row[1:]] for row in rows[1:]],
+              'x': [label(cell) for cell in rows[0][1:]],
+              'y': [label(row[0]) for row in rows[1:]]}
+    if any(color is not None for row in colors for color in row):
+        result['colors'] = colors
+    return result

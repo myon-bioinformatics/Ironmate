@@ -28,7 +28,7 @@ python -S ironmate.py xlsx --matrix matrix.json -o matrix.xlsx
 python -S ironmate.py xlsx --matrix matrix.xlsx -o restored.json
 ```
 
-Open `restored.json` in the heatmap editor. The single sheet has a blank corner, column labels `x`, row labels `y` and a rectangular `z` of up to 4096 data cells. Matrix A1 maps to worksheet B2. Numbers, missing values and supported local formulas travel in source order. This converts data only, without executing formulas or preserving workbook formatting. Shared/array formulas, Python code and external references are outside the supported subset.
+Open `restored.json` in the heatmap editor. The single sheet has a blank corner, column labels `x`, row labels `y` and a rectangular `z` of up to 4096 data cells. Optional `colors` (same shape as `z`) holds explicit `#RRGGBB` paint per cell; `null` means unpainted so value-based palettes can still apply in the editor. Recoloring never changes values or formulas. Matrix A1 maps to worksheet B2. Numbers, missing values and supported local formulas travel in source order. This converts data and optional solid fills only, without executing formulas. Shared/array formulas, Python code and external references are outside the supported subset.
 
 ### Generic HTML fragment construction
 

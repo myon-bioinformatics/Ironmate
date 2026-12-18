@@ -37,6 +37,7 @@ A sheet has a name, a rectangular `rows` grid, and an optional `autofilter` ref 
 | `z` | `xf/@numFmtId`. Builtins `0`, `0.00`, `#,##0`, `#,##0.00`, `0%`, `0.00%`, `0.00E+00`, `@` use their ECMA ids. Any other code is a `numFmt` from id 164. |
 | `align` | `alignment/@horizontal` `left`, `center`, or `right` |
 | `border: "thin"` | border id with `left`/`right`/`top`/`bottom` `style="thin"` and `color/@rgb="FF000000"` (罫線) |
+| `fill: "#RRGGBB"` | solid `patternFill` (`fgColor/@rgb="FFRRGGBB"`). Explicit paint only; omit or clear to leave the cell unpainted |
 | `autofilter` | worksheet `autoFilter/@ref` over the whole grid |
 
 `--border` draws that thin border on every cell, including empty ones, so the grid lines stay continuous. A column with `"clear": true` opts out of the border, number format, and alignment. Column `numFmt` and `align` apply to values and formulas in that column.
@@ -97,7 +98,7 @@ and network traffic have not been tested.
 
 ## How the writer is checked
 
-There are two engines. `min` is the writer: `xlsx_ooxml.write_package` uses only the Python standard library to write the package parts, values, formulas, and sheet names. `exceljs` (`scripts/xlsx_io.mjs`, run with Node) writes and reads the same subset with ExcelJS and is the independent oracle for the tests. Ironmate then sets the autofilter and rewrites `xl/styles.xml` and each cell's `s` attribute for both, so borders, alignment, and number formats are set by Ironmate rather than by a library.
+There are two engines. `min` is the writer: `xlsx_ooxml.write_package` uses only the Python standard library to write the package parts, values, formulas, and sheet names. `exceljs` (`scripts/xlsx_io.mjs`, run with Node) writes and reads the same subset with ExcelJS and is the independent oracle for the tests. Ironmate then sets the autofilter and rewrites `xl/styles.xml` and each cell's `s` attribute for both, so borders, alignment, number formats, and optional solid fills are set by Ironmate rather than by a library.
 
 Tests, with no Excel and no Google account, run for both engines:
 
@@ -112,7 +113,7 @@ Outside the tests, only the stdlib reader (`xlsx_ooxml.read_spec`) reads these p
 
 ## Not in this subset
 
-Merged cells, images, drawings, and conditional formatting are rejected. Also untouched: charts, pivot tables, VBA, comments, defined names, column widths, fonts, fills, and the calc chain. ZIP part order is whatever the writer produced.
+Merged cells, images, drawings, and conditional formatting are rejected. Also untouched: charts, pivot tables, VBA, comments, defined names, column widths, fonts other than the default, and the calc chain. ZIP part order is whatever the writer produced. Value-based heatmap palettes stay with the consumer (`heatmapColor`); they are not conditional formatting in the workbook.
 
 ### Labelled matrix interchange
 
@@ -120,10 +121,14 @@ Merged cells, images, drawings, and conditional formatting are rejected. Also un
 writes a one-sheet workbook with the axis labels in row 1 and column A. The
 matrix's A1 is Excel B2; the formula is stored as `B2*2`, not its calculated
 value. `read_matrix(bytes)` returns the same raw `{z,x,y}` structure for
-Plotly/PSWB, preserving strings used as labels and missing values. The formula
-grammar is the existing allowlist; only local relative references are accepted
-and references to the headers/outside the matrix are rejected. A matrix has
-at most 4096 data cells by default. Formula caches are not a calculation engine.
-Shared/array formulas are rejected rather than substituted with cached values.
-The string adapters `matrix_to_base64` and `matrix_from_base64` use those same
-functions for the existing browser Python room, with a 2 MB workbook limit.
+Plotly/PSWB, preserving strings used as labels and missing values. Optional
+`colors` is a same-shaped rectangle of `#RRGGBB` or `null`: explicit cell paint
+independent of `z` values and formulas (recoloring never rewrites `z`). Omit
+`colors`, or use all `null`, when there is no paint; round-trips drop an
+all-null overlay. The formula grammar is the existing allowlist; only local
+relative references are accepted and references to the headers/outside the
+matrix are rejected. A matrix has at most 4096 data cells by default. Formula
+caches are not a calculation engine. Shared/array formulas are rejected rather
+than substituted with cached values. The string adapters `matrix_to_base64` and
+`matrix_from_base64` use those same functions for the existing browser Python
+room, with a 2 MB workbook limit.

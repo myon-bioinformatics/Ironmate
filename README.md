@@ -67,6 +67,23 @@ python -S ironmate.py xml from-json tree.json -o restored.xml
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
 ```
 
+🌳 Any XML can also be written one tag per line, with children indented below it, like YAML
+(`nested_to_xml`, `xml_to_nested`; CLI `to-nested` / `from-nested`). `name: text` holds text,
+`name [a: 1, b: 2]` lists children on one line, `key=value` (or `key="JSON text"`) sets an
+attribute, `| text` is a text child and `#` starts a comment line. The result goes through
+`structure_to_xml`, so the same reparse and limits apply; MathML, SVG and XHTML use the same reader.
+
+```text
+svg xmlns=http://www.w3.org/2000/svg viewBox="0 0 10 10"
+  rect x=1 y=1 width=8 height=8 fill=teal
+  text x=2 y=8: A
+```
+
+```sh
+python -S ironmate.py xml to-nested formula.xml      # XML → one tag per line
+python -S ironmate.py xml from-nested formula.txt    # and back
+```
+
 The stdlib-only `ironlib.xml_structure` module uses an explicit ordered JSON node tree
 (`ironmate-xml-structure/1`), with qualified names, namespace declarations, attributes,
 mixed text, CDATA, comments and processing instructions. Reparse and structural comparison
@@ -189,6 +206,15 @@ Python callers. It writes one native display MathML document, with exclusive
 file output when requested. For Markdown authoring, the existing
 `math:` TOON entry uses the same formula data model; LaTeX conversion
 belongs to MAKIMONO's existing Temml integration, not another XML engine.
+
+A `mathml` fence (and `mathml_fence_html`, `mathml_text`, `mathml_exchange`) also
+reads the nested notation above, and the `math` root may be left out:
+
+```text
+mfrac
+  mrow [mi: a, mo: +, mi: b]
+  mrow [mi: c, mo: +, mi: d]
+```
 
 For interchange, `mathml_exchange(source)` returns a pair: the validated
 presentation without annotations, and a supplied `application/x-tex` annotation

@@ -197,3 +197,50 @@ class JsonXmlBridgeTests(unittest.TestCase):
         typed = xml.json_data_to_xml(b'{"x":1}')
         with patch.object(xml, "MAX_JSON_BYTES", 2), self.assertRaises(ValueError):
             xml.xml_to_json_data(typed)
+
+
+class NestedNotationTests(unittest.TestCase):
+    """🌳 One tag per line, children indented: any XML vocabulary, both ways."""
+
+    def test_block_flow_attributes_and_mixed_text(self):
+        source = (
+            "# a comment line\n"
+            'svg xmlns=http://www.w3.org/2000/svg viewBox="0 0 10 10"\n'
+            "  rect x=1 y=1 width=8 height=8 fill=teal\n"
+            '  text x=2 y=8: A, B "c"\n'
+            "  g:\n"
+            '    desc [ "x ", b: y, i: ","]\n'
+            '    | " kept "\n'
+        )
+        self.assertEqual(
+            xml.nested_to_xml(source),
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            b'<rect x="1" y="1" width="8" height="8" fill="teal"></rect>'
+            b'<text x="2" y="8">A, B "c"</text><g><desc>x <b>y</b><i>,</i></desc> kept </g></svg>')
+
+    def test_round_trip_through_the_xml_tree(self):
+        for raw in (
+            b'<math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac></math>',
+            b'<p class="x y">Hello <b>world</b>, and <i a=":">x</i>!</p>',
+            b'<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mo>,</m:mo><m:mo>]</m:mo><m:mtext> | </m:mtext></m:math>',
+        ):
+            text = xml.xml_to_nested(raw)
+            self.assertEqual(xml.xml_to_structure(xml.nested_to_xml(text)), xml.xml_to_structure(raw), text)
+        self.assertEqual(xml.xml_to_nested(b'<mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>'), "mrow [mi: a, mo: +, mi: b]\n")
+
+    def test_errors_name_the_line(self):
+        for source, message in (
+            ("mi\n\tmn: 1", "line 2: indent with spaces"),
+            ("a\n    b\n  c", "line 3: indentation"),
+            ("mrow [mi: a", "line 1: expected ','"),
+            ("1x", "line 1: expected an element name"),
+            ("mi a=1 a=2", "line 1: duplicate attribute"),
+            ('mi: "open', "line 1: unterminated"),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                xml.nested_to_xml(source)
+        for source in ("a\nb", "| text only", 42):
+            with self.assertRaises(ValueError):
+                xml.nested_to_xml(source)
+        with self.assertRaises(ValueError):
+            xml.xml_to_nested(b'<a><?pi x?></a>')

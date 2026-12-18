@@ -18,6 +18,8 @@ _MAX_DEPTH = 24
 def mathml_fence_html(source: str) -> str:
     """Validate a small presentation subset and emit native display MathML.
 
+    The source is XML, or the nested notation (one tag per line, children
+    indented) that xml_structure reads for any XML vocabulary.
     No arbitrary attributes, foreign markup, URL, DTD, entity declaration,
     processing instruction, script or layout engine. XML syntax and escaping
     are delegated to ElementTree; math typography belongs to the browser.
@@ -100,12 +102,31 @@ def _parse_mathml(source: str) -> ET.Element:
         size = len(source.encode("utf-8"))
     except UnicodeError as exc:
         raise ValueError("invalid UTF-8 MathML") from exc
-    if size > _MAX_BYTES or "<!" in source or "<?" in source:
+    if size > _MAX_BYTES:
+        raise ValueError("invalid or oversized MathML fence")
+    if source.strip() and not source.lstrip().startswith("<"):
+        source = _nested_math(source)
+    if len(source.encode("utf-8")) > _MAX_BYTES or "<!" in source or "<?" in source:
         raise ValueError("invalid or oversized MathML fence")
     try:
         return ET.fromstring(source)
     except (ET.ParseError, RecursionError) as exc:
         raise ValueError("invalid MathML XML") from exc
+
+
+def _nested_math(source: str) -> str:
+    """🌳 The nested notation of xml_structure, one tag per line; the math root may be left out.
+
+        mfrac
+          mrow [mi: a, mo: +, mi: b]
+          mi: c
+    """
+    from .xml_structure import SCHEMA, nested_to_structure, structure_to_xml
+
+    roots = nested_to_structure(source)["children"]
+    if [(node["kind"], node.get("name")) for node in roots] != [("element", "math")]:
+        roots = [{"kind": "element", "name": "math", "attributes": {}, "children": roots}]
+    return structure_to_xml({"schema": SCHEMA, "children": roots}).decode("utf-8")
 
 
 def mathml_exchange(source: str) -> tuple[str, str | None]:

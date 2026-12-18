@@ -6,6 +6,24 @@ from ironlib import mathml as m
 from ironlib.mathml import mathml_fence_html
 
 
+class NestedMathTests(unittest.TestCase):
+    """🌳 A fence written one tag per line draws the same MathML as the tags."""
+
+    def test_nested_fence_matches_tags_and_may_omit_the_root(self):
+        tags = "<math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac></math>"
+        for nested in ("math\n  mfrac\n    mrow [mi: a, mo: +, mi: b]\n    mi: c\n",
+                       "mfrac:\n  mrow:\n    mi: a\n    mo: +\n    mi: b\n  mi: c"):
+            self.assertEqual(mathml_fence_html(nested), mathml_fence_html(tags))
+        self.assertEqual(m.mathml_text("msub [mi: β, mn: 1]\nmo: =\nmi: E"), "β₁ = E")
+        self.assertEqual(mathml_fence_html("math display=block\n  mi: x"),
+                         mathml_fence_html('<math display="block"><mi>x</mi></math>'))
+
+    def test_nested_fence_keeps_the_profile(self):
+        for bad in ("mi style=color:red: x", "mfrac [mi: x]", "script: x", "mi\n\tmn: 1"):
+            with self.assertRaises(ValueError):
+                mathml_fence_html(bad)
+
+
 class MathMLExchangeTests(unittest.TestCase):
     @staticmethod
     def wrapped(body, annotation=r'<annotation encoding="application/x-tex">\frac{x_1}{2}</annotation>'):

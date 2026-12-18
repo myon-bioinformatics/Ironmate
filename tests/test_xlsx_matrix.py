@@ -29,6 +29,45 @@ def test_matrix_formula_and_labels_roundtrip():
         assert b'dimension ref="A1:E4"' in archive.read("xl/worksheets/sheet1.xml")
 
 
+def test_matrix_paint_is_independent_of_values_and_formulas():
+    matrix = {
+        "x": ["朝", "夜"], "y": ["月", "火"],
+        "z": [[1, "=A1+1"], [None, -2.5]],
+        "colors": [["#440154", None], [None, "#fde725"]],
+    }
+    payload = write_matrix(matrix)
+    restored = read_matrix(payload)
+    assert restored["z"] == matrix["z"]
+    assert restored["colors"] == [["#440154", None], [None, "#FDE725"]]
+    rows = read_spec(payload)["sheets"][0]["rows"]
+    assert rows[1][1] == {"v": 1, "fill": "#440154"}
+    assert rows[1][2] == {"f": "B2+1"}
+    assert rows[2][1] is None
+    assert rows[2][2] == {"v": -2.5, "fill": "#FDE725"}
+    with ZipFile(io.BytesIO(payload)) as archive:
+        styles = archive.read("xl/styles.xml")
+    assert b'patternType="solid"' in styles and b'rgb="FF440154"' in styles
+    assert b'rgb="FFFDE725"' in styles
+    painted = {**matrix, "colors": [["#21918C", "#5EC962"], [None, None]]}
+    again = read_matrix(write_matrix(painted))
+    assert again["z"] == matrix["z"]
+    assert again["colors"] == [["#21918C", "#5EC962"], [None, None]]
+    assert "colors" not in read_matrix(write_matrix({**matrix, "colors": [[None, None], [None, None]]}))
+
+
+def test_matrix_paint_only_cell_and_rejects_bad_colors():
+    matrix = {"x": [0, 1], "y": [0], "z": [[None, 1]], "colors": [["#abcdef", None]]}
+    assert read_matrix(write_matrix(matrix)) == {
+        "x": [0, 1], "y": [0], "z": [[None, 1]], "colors": [["#ABCDEF", None]],
+    }
+    with pytest.raises(ValueError, match="match the z rectangle"):
+        write_matrix({"x": [0], "y": [0], "z": [[1]], "colors": [[None, None]]})
+    with pytest.raises(ValueError, match="#RRGGBB"):
+        write_matrix({"x": [0], "y": [0], "z": [[1]], "colors": [["red"]]})
+    with pytest.raises(ValueError, match="optional colors"):
+        matrix_workbook({"x": [0], "y": [0], "z": [[1]], "extra": True})
+
+
 @pytest.mark.parametrize("formula", ["=A0", "=D1", "=SUM(A1:C1)", "=WEBSERVICE(A1)", "=Other!A1", "=$A$1"])
 def test_matrix_rejects_unrepresentable_reference(formula):
     with pytest.raises(ValueError):
@@ -78,7 +117,11 @@ def test_matrix_rejects_labels_that_ooxml_would_lose():
 def test_matrix_cli_roundtrip(tmp_path):
     from ironmate import main
     source, book, restored = (tmp_path / name for name in ("in.json", "m.xlsx", "out.json"))
-    matrix = {"x": ["朝", "夜"], "y": ["月", "火"], "z": [[-2.5, "=ROUND(A1,0)"], [None, "=SUM(A1:B1)"]]}
+    matrix = {
+        "x": ["朝", "夜"], "y": ["月", "火"],
+        "z": [[-2.5, "=ROUND(A1,0)"], [None, "=SUM(A1:B1)"]],
+        "colors": [["#440154", None], [None, "#FDE725"]],
+    }
     source.write_text(json.dumps(matrix), encoding="utf-8")
     def convert(src, dest):
         return main(["xlsx", "--matrix", str(src), "-o", str(dest)])

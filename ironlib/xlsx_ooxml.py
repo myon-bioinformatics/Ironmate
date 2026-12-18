@@ -3,13 +3,14 @@
 ``write_package`` writes values, formulas, and sheet names with the standard
 library only. The ExcelJS oracle used by the tests writes the same subset. After
 either writer, ``canonicalize`` sets the autofilter, ``xl/styles.xml``, and each
-cell's style index so the package carries 罫線, number formats, and alignment.
-Reading the XML back is the check that does not need Excel or a browser.
+cell's style index so the package carries 罫線, number formats, alignment, and
+optional solid ``#RRGGBB`` fills. Reading the XML back is the check that does not
+need Excel or a browser.
 """
 import base64, binascii, io, json, math, re
 from xml.etree import ElementTree as ET; from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from ironlib.xlsx_spec import column_name, matrix_from_workbook, matrix_workbook
+from ironlib.xlsx_spec import cell_fill, column_name, matrix_from_workbook, matrix_workbook
 from ironlib.xml_structure import ordered_relationship_members, parse_xml_element, read_ooxml_part, write_replaced_members
 
 NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -50,25 +51,37 @@ def _escape(text):
     return (str(text).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;'))
 
 
+_EMPTY_STYLE = ('General', '', '', '')
+
+
 def _style_key(cell):
     if not cell:
-        return ('General', '', '')
-    return (cell.get('z') or 'General', cell.get('border') or '', cell.get('align') or '')
+        return _EMPTY_STYLE
+    return (
+        cell.get('z') or 'General',
+        cell.get('border') or '',
+        cell.get('align') or '',
+        cell_fill(cell.get('fill')),
+    )
 
 
 def _styles_xml(keys):
     formats = []
     next_id = 164
     ids = {}
-    for code, _border, _align in keys:
-        if code in ids or code == 'General':
-            continue
-        if code in _BUILTIN_IDS:
-            ids[code] = _BUILTIN_IDS[code]
-        else:
-            ids[code] = next_id
-            formats.append((next_id, code))
-            next_id += 1
+    fills = []
+    fill_ids = {'': 0}
+    for code, _border, _align, fill in keys:
+        if code not in ids and code != 'General':
+            if code in _BUILTIN_IDS:
+                ids[code] = _BUILTIN_IDS[code]
+            else:
+                ids[code] = next_id
+                formats.append((next_id, code))
+                next_id += 1
+        if fill and fill not in fill_ids:
+            fill_ids[fill] = len(fills) + 2  # 0=none, 1=gray125, then solids
+            fills.append(fill)
     parts = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
              f'<styleSheet xmlns="{NS}">']
     if formats:
@@ -78,8 +91,17 @@ def _styles_xml(keys):
         parts.append('</numFmts>')
     parts.append(
         '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
-        '<fills count="2"><fill><patternFill patternType="none"/></fill>'
-        '<fill><patternFill patternType="gray125"/></fill></fills>'
+        f'<fills count="{2 + len(fills)}">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+    )
+    for color in fills:
+        parts.append(
+            f'<fill><patternFill patternType="solid">'
+            f'<fgColor rgb="FF{color[1:]}"/></patternFill></fill>'
+        )
+    parts.append(
+        '</fills>'
         '<borders count="2">'
         '<border><left/><right/><top/><bottom/><diagonal/></border>'
         '<border>'
@@ -92,13 +114,16 @@ def _styles_xml(keys):
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
         f'<cellXfs count="{len(keys)}">'
     )
-    for code, border, align in keys:
+    for code, border, align, fill in keys:
+        fill_id = fill_ids.get(fill, 0)
         attrs = [
-            f'numFmtId="{ids.get(code, 0)}"', 'fontId="0"', 'fillId="0"',
+            f'numFmtId="{ids.get(code, 0)}"', 'fontId="0"', f'fillId="{fill_id}"',
             f'borderId="{1 if border else 0}"', 'xfId="0"',
         ]
         if code != 'General':
             attrs.append('applyNumberFormat="1"')
+        if fill_id:
+            attrs.append('applyFill="1"')
         if border:
             attrs.append('applyBorder="1"')
         if align:
@@ -152,8 +177,8 @@ def _rewrite_sheet(payload, sheet):
             if key not in index:
                 index[key] = len(keys)
                 keys.append(key)
-    if ('General', '', '') not in index:
-        keys.insert(0, ('General', '', ''))
+    if _EMPTY_STYLE not in index:
+        keys.insert(0, _EMPTY_STYLE)
         index = {key: position for position, key in enumerate(keys)}
     width = len(rows[0])
     height = len(rows)
@@ -165,7 +190,7 @@ def _rewrite_sheet(payload, sheet):
             if node is None:
                 if cell and ('v' in cell or 'f' in cell):
                     raise ValueError(f'{sheet["name"]} {ref} is missing from the workbook writer')
-                if not cell or _style_key(cell) == ('General', '', ''):
+                if not cell or _style_key(cell) == _EMPTY_STYLE:
                     continue
                 node = ET.Element(_q('c'))
             elif cell and ('v' in cell or 'f' in cell) and not _content_cell(node):
@@ -287,7 +312,7 @@ def canonicalize(payload, spec):
         if 'xl/styles.xml' not in archive.namelist():
             raise ValueError('workbook has no styles part')
         replacements = {}
-        style_keys = [('General', '', '')]
+        style_keys = [_EMPTY_STYLE]
         for sheet, (_name, path) in zip(spec['sheets'], parts):
             xml, keys = _rewrite_sheet(archive.read(path), sheet)
             for key in keys:
@@ -336,6 +361,25 @@ def _black(color):
     return (color.get('rgb') or '').upper() == 'FF000000'
 
 
+def _solid_fills(styles):
+    """Map fill ids to ``#RRGGBB`` for solid paints; none/gray125/other patterns stay blank."""
+    fills = []
+    for fill in styles.find(_q('fills')).findall(_q('fill')):
+        pattern = fill.find(_q('patternFill'))
+        if pattern is None or pattern.get('patternType') != 'solid':
+            fills.append('')
+            continue
+        color = pattern.find(_q('fgColor'))
+        rgb = (color.get('rgb') if color is not None else '') or ''
+        if len(rgb) == 8 and all(char in '0123456789abcdefABCDEF' for char in rgb):
+            fills.append(f'#{rgb[2:].upper()}')
+        elif len(rgb) == 6 and all(char in '0123456789abcdefABCDEF' for char in rgb):
+            fills.append(f'#{rgb.upper()}')
+        else:
+            fills.append('')
+    return fills
+
+
 def _xf_table(styles):
     formats = dict(_BUILTINS)
     for fmt in styles.iter(_q('numFmt')):
@@ -346,13 +390,20 @@ def _xf_table(styles):
         thin = all(node is not None and node.get('style') == 'thin' for node in sides.values())
         black = thin and all(_black(node.find(_q('color'))) for node in sides.values())
         borders.append('thin' if black else '')
+    fills = _solid_fills(styles)
     xfs = []
     for xf in styles.find(_q('cellXfs')).findall(_q('xf')):
         code = formats.get(int(xf.get('numFmtId') or 0), 'General')
         border_id = int(xf.get('borderId') or 0)
+        fill_id = int(xf.get('fillId') or 0)
         alignment = xf.find(_q('alignment'))
         align = alignment.get('horizontal') if alignment is not None else ''
-        xfs.append((code, borders[border_id] if border_id < len(borders) else '', align or ''))
+        xfs.append((
+            code,
+            borders[border_id] if border_id < len(borders) else '',
+            align or '',
+            fills[fill_id] if fill_id < len(fills) else '',
+        ))
     return xfs
 
 
@@ -404,13 +455,15 @@ def read_spec(payload, *, max_cells=None, max_sheets=None):
                 max_column = max(max_column, column)
                 item = _cell_value(cell, strings)
                 xf = styles[int(cell.get('s') or 0)]
-                code, border, align = xf
+                code, border, align, fill = xf
                 if code and code != 'General':
                     item['z'] = code
                 if border:
                     item['border'] = border
                 if align:
                     item['align'] = align
+                if fill:
+                    item['fill'] = fill
                 found[(row_number, column)] = item or None
             total += max_row * max_column
             if max_row > 1048576 or max_column > 16384 or (max_cells is not None and total > max_cells):

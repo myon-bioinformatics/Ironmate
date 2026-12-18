@@ -53,7 +53,7 @@ def main(argv=None):
     parser.add_argument('sheets', nargs='*', type=_sheet_arg, help='SheetName=file.csv, or a csv path')
     parser.add_argument('-o', '--output', type=Path, required=True,help="new output file (.xlsx, or .json for --matrix book.xlsx)")
     parser.add_argument('--spec', type=Path, help='JSON workbook spec; csv paths are relative to the spec file')
-    parser.add_argument('--matrix', type=Path, help='labelled {z,x,y} JSON to XLSX, or one such XLSX back to JSON')
+    parser.add_argument('--matrix', type=Path, help='labelled {z,x,y[,colors]} JSON to XLSX, or one such XLSX back to JSON')
     parser.add_argument('--border', action='store_true', help='draw a thin grid border on every cell')
     parser.add_argument('--autofilter', action='store_true', help='turn on autofilter for the used range')
     parser.add_argument('--encoding', default='auto', choices=('auto', 'utf-8', 'utf-8-sig', 'shift_jis', 'cp932'),help="CSV encoding; auto takes valid UTF-8 (with or without BOM), else CP932/Shift_JIS (default: %(default)s)")
@@ -71,8 +71,9 @@ def main(argv=None):
             target = new_package_destination(args.matrix, args.output)
             if pair == ('.json', '.xlsx'):
                 matrix = parse_json(args.matrix.read_text(encoding='utf-8-sig'))
-                if not isinstance(matrix, dict) or matrix.keys() != {'z', 'x', 'y'}:
-                    raise ValueError('expected a matrix object with only z, x and y')
+                if (not isinstance(matrix, dict)
+                        or not {'z', 'x', 'y'} <= matrix.keys() <= {'z', 'x', 'y', 'colors'}):
+                    raise ValueError('expected a matrix object with only z, x, y and optional colors')
                 payload = write_matrix(matrix)
             elif pair == ('.xlsx', '.json'):
                 matrix = read_matrix(args.matrix.read_bytes())

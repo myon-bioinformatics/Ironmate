@@ -62,12 +62,12 @@ def test_studio_originals_round_trip_through_toon():
     assert node("console.log(D.deckText(input))", back) == deck
 
 
-def test_named_fonts_round_trip_as_one_face_per_layer_and_render_in_svg():
+def test_shared_fonts_round_trip_as_one_face_per_layer_and_render_in_svg():
     from xml.etree import ElementTree as ET
 
     from ironlib.json_structure import dump_toon, parse_toon
 
-    fonts = ["Yu Gothic", "Yu Mincho", "sans", "mono", None]
+    fonts = ["sans-serif", "serif", "Times New Roman", "sans", "mono", None]
     made = node("""
       const slide=D.template(), sample=slide.layers[0];
       slide.layers=input.map((face,i)=>{
@@ -76,7 +76,7 @@ def test_named_fonts_round_trip_as_one_face_per_layer_and_render_in_svg():
         return l;
       });
       const deck=D.parse(D.deckText({schema:D.SCHEMA,slides:[slide]}));
-      const invalid=[["Yu Gothic"],"x; color:red"].map(font=>{
+      const invalid=[["sans-serif"],"Yu Gothic","x; color:red"].map(font=>{
         try { D.validate({...deck,slides:[{...slide,layers:[{...sample,font}]}]}); return false; }
         catch (error) { return error.message.includes("フォント"); }
       });
@@ -85,10 +85,10 @@ def test_named_fonts_round_trip_as_one_face_per_layer_and_render_in_svg():
     original = parse_toon(dump_toon(made["deck"]))
     assert node("console.log(D.deckText(input))", original) == made["deck"]
     assert [l.get("font") for l in original["slides"][0]["layers"]] == fonts
-    assert made["invalid"] == [True, True]
+    assert made["invalid"] == [True, True, True]
     elements = ET.fromstring(made["svg"]).findall(".//{http://www.w3.org/2000/svg}text")
     assert [e.get("font-family").split(", ")[0] for e in elements] == [
-        "'Yu Gothic'", "'Yu Mincho'", "Meiryo", "'MS Gothic'", "Meiryo"]
-    assert [e.get("font-size") for e in elements] == ["20", "21", "22", "23", "24"]
+        "'Noto Sans JP'", "'Noto Serif JP'", "'Times New Roman'", "Meiryo", "'MS Gothic'", "Meiryo"]
+    assert [e.get("font-size") for e in elements] == ["20", "21", "22", "23", "24", "25"]
     assert all(e.get("fill") == "#226644" for e in elements)
-    assert [e.get("font-style") for e in elements] == ["italic", None, None, None, None]
+    assert [e.get("font-style") for e in elements] == ["italic", None, None, None, None, None]

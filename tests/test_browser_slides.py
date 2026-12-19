@@ -205,7 +205,7 @@ def test_python_deck_writer_writes_what_the_js_writer_writes():
                 "w": num(8, 1280), "h": num(8, 720), "rotation": num(-360, 360), "opacity": num(0, 1)}
         if kind == "text":
             made.update(text=rng.choice(["Title <>&", "本文\nSecond line", "long " * 30, "日本語の長い文章を折り返します。", ""]), fill=color(),
-                        fontSize=num(16, 200), font=rng.choice(["sans", "mono", "Yu Gothic", "Yu Mincho"]), mono=rng.random() < .15, bold=rng.random() < .5,
+                        fontSize=num(16, 200), font=rng.choice(["sans", "mono", "sans-serif", "serif", "Times New Roman"]), mono=rng.random() < .15, bold=rng.random() < .5,
                         **({"wrap": rng.random() < .6} if rng.random() < .7 else {}), **({"italic": True} if rng.random() < .3 else {}))
         else:
             made.update(fill=rng.choice([color(), "none"]), stroke=color(), strokeWidth=rng.choice([0, num(0, 64)]),
@@ -242,7 +242,7 @@ def test_python_deck_writer_writes_what_the_js_writer_writes():
 
 def test_pptx_records_layer_typeface_for_latin_and_ja(tmp_path):
     output = tmp_path / "typefaces.pptx"
-    faces = ["Yu Gothic", "Yu Mincho", "sans", "mono"]
+    faces = ["sans-serif", "serif", "Times New Roman", "sans", "mono"]
     node("""
       const slide=D.template();
       slide.layers=input.map((font,i)=>({...slide.layers[0],id:"txt-"+i,text:"Text 和文",font}));
@@ -251,6 +251,8 @@ def test_pptx_records_layer_typeface_for_latin_and_ja(tmp_path):
     """, faces, output)
     slide, = verify_package(output, 1)
     runs = slide.findall(".//p:txBody/a:p/a:r/a:rPr", NS)
-    expected = ["Yu Gothic", "Yu Mincho", "Meiryo", "MS Gothic"]
-    for script in ("latin", "ea"):
+    for script, expected in {
+        "latin": ["Arial", "Times New Roman", "Times New Roman", "Meiryo", "MS Gothic"],
+        "ea": ["MS Gothic", "MS Mincho", "MS Mincho", "Meiryo", "MS Gothic"],
+    }.items():
         assert [r.find(f"a:{script}", NS).get("typeface") for r in runs] == expected

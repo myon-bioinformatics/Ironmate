@@ -2,13 +2,14 @@
 const StudioCore = (function (root) {
   "use strict";
   const SCHEMA = "ironmate-image-studio/1";
-  // Layer originals keep the existing sans/mono tokens; the named faces are
-  // the other two choices of PSWB's shared appearance control.
+  // Layer originals keep the existing sans/mono tokens. Each value maps to
+  // the Latin and East Asian drawing faces used in native PPTX output.
   const TEXT_FONTS = new Map([
-    ["sans", "Meiryo"],
-    ["mono", "MS Gothic"],
-    ["Yu Gothic", "Yu Gothic"],
-    ["Yu Mincho", "Yu Mincho"],
+    ["sans", ["Meiryo", "Meiryo"]],
+    ["mono", ["MS Gothic", "MS Gothic"]],
+    ["sans-serif", ["Arial", "MS Gothic"]],
+    ["serif", ["Times New Roman", "MS Mincho"]],
+    ["Times New Roman", ["Times New Roman", "MS Mincho"]],
   ]);
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const escape = (x) =>
@@ -312,10 +313,9 @@ const StudioCore = (function (root) {
     const font = l.font;
     if (font === "mono")
       return `${l.wrap ? "'MS Gothic', " : ""}ui-monospace, 'Noto Sans Mono', monospace`;
-    if (font === "Yu Mincho")
-      return "'Yu Mincho', 'Noto Serif CJK JP', 'Noto Color Emoji', serif";
-    if (font === "Yu Gothic")
-      return "'Yu Gothic', 'Noto Sans CJK JP', 'Noto Color Emoji', sans-serif";
+    if (font === "sans-serif") return "'Noto Sans JP', 'Noto Sans CJK JP', 'Hiragino Sans', sans-serif";
+    if (font === "serif") return "'Noto Serif JP', 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'MS Mincho', serif";
+    if (font === "Times New Roman") return "'Times New Roman', Times, 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'MS Mincho', serif";
     return "Meiryo, 'Noto Sans', 'Noto Color Emoji', sans-serif";
   }
   let textContext;
@@ -650,7 +650,7 @@ const StudioCore = (function (root) {
     mosaicRGBA,
     arrowGeometry,
     pngPayload,
-    textTypeface: (l) => TEXT_FONTS.get(l.font) ?? TEXT_FONTS.get("sans"),
+    textTypefaces: (l) => TEXT_FONTS.get(l.font) ?? TEXT_FONTS.get("sans"),
     textLayout,
     layerSVG,
     svg,
@@ -929,12 +929,12 @@ const IronmateSlides = (function (root) {
             name = l.name || l.id;
           if (l.kind === "text" && !l.mono) {
             const size = Math.round((l.fontSize * unit) / 127),
-              font = C.textTypeface(l);
+              [latin, eastAsian] = C.textTypefaces(l);
             if (size < 100 || size > 400000)
               throw Error(
                 "PPTXの文字サイズが1〜4000ptの範囲を超えています。キャンバスまたは文字サイズを調整してください。",
               );
-            const properties = `<a:rPr lang="ja-JP" sz="${size}" b="${l.bold ? 1 : 0}"${l.italic ? ' i="1"' : ""}>${fill(l.fill, l.opacity)}<a:latin typeface="${font}"/><a:ea typeface="${font}"/></a:rPr>`;
+            const properties = `<a:rPr lang="ja-JP" sz="${size}" b="${l.bold ? 1 : 0}"${l.italic ? ' i="1"' : ""}>${fill(l.fill, l.opacity)}<a:latin typeface="${latin}"/><a:ea typeface="${eastAsian}"/></a:rPr>`;
             // Explicit input newlines remain paragraphs; measured soft wraps are
             // editable line breaks. Preserve the source text only in deck JSON.
             const paragraphs = C.textLayout(l)

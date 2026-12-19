@@ -2,6 +2,15 @@
 const StudioCore = (function (root) {
   "use strict";
   const SCHEMA = "ironmate-image-studio/1";
+  // Layer originals keep the existing sans/mono tokens. Each value maps to
+  // the Latin and East Asian drawing faces used in native PPTX output.
+  const TEXT_FONTS = new Map([
+    ["sans", ["Meiryo", "Meiryo"]],
+    ["mono", ["MS Gothic", "MS Gothic"]],
+    ["sans-serif", ["Arial", "MS Gothic"]],
+    ["serif", ["Times New Roman", "MS Mincho"]],
+    ["Times New Roman", ["Times New Roman", "MS Mincho"]],
+  ]);
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const escape = (x) =>
     String(x).replace(
@@ -136,7 +145,7 @@ const StudioCore = (function (root) {
         if (l.wrap !== undefined && typeof l.wrap !== "boolean") fail("折り返しの指定が不正です");
         if (l.bold !== undefined && typeof l.bold !== "boolean") fail("太字の指定が不正です");
         if (l.italic !== undefined && typeof l.italic !== "boolean") fail("斜体の指定が不正です");
-        if (l.font !== undefined && !["sans", "mono"].includes(l.font))
+        if (l.font !== undefined && !TEXT_FONTS.has(l.font))
           fail("フォント設定が不正です");
         if (
           typeof l.text !== "string" ||
@@ -301,9 +310,13 @@ const StudioCore = (function (root) {
     };
   }
   function textFont(l) {
-    return l.font === "mono"
-      ? `${l.wrap ? "'MS Gothic', " : ""}ui-monospace, 'Noto Sans Mono', monospace`
-      : "Meiryo, 'Noto Sans', 'Noto Color Emoji', sans-serif";
+    const font = l.font;
+    if (font === "mono")
+      return `${l.wrap ? "'MS Gothic', " : ""}ui-monospace, 'Noto Sans Mono', monospace`;
+    if (font === "sans-serif") return "'Noto Sans JP', 'Noto Sans CJK JP', 'Hiragino Sans', sans-serif";
+    if (font === "serif") return "'Noto Serif JP', 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'MS Mincho', serif";
+    if (font === "Times New Roman") return "'Times New Roman', Times, 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'MS Mincho', serif";
+    return "Meiryo, 'Noto Sans', 'Noto Color Emoji', sans-serif";
   }
   let textContext;
   function measureText(text, l) {
@@ -637,6 +650,7 @@ const StudioCore = (function (root) {
     mosaicRGBA,
     arrowGeometry,
     pngPayload,
+    textTypefaces: (l) => TEXT_FONTS.get(l.font) ?? TEXT_FONTS.get("sans"),
     textLayout,
     layerSVG,
     svg,
@@ -915,12 +929,12 @@ const IronmateSlides = (function (root) {
             name = l.name || l.id;
           if (l.kind === "text" && !l.mono) {
             const size = Math.round((l.fontSize * unit) / 127),
-              font = l.font === "mono" ? "MS Gothic" : "Meiryo";
+              [latin, eastAsian] = C.textTypefaces(l);
             if (size < 100 || size > 400000)
               throw Error(
                 "PPTXの文字サイズが1〜4000ptの範囲を超えています。キャンバスまたは文字サイズを調整してください。",
               );
-            const properties = `<a:rPr lang="ja-JP" sz="${size}" b="${l.bold ? 1 : 0}"${l.italic ? ' i="1"' : ""}>${fill(l.fill, l.opacity)}<a:latin typeface="${font}"/><a:ea typeface="${font}"/></a:rPr>`;
+            const properties = `<a:rPr lang="ja-JP" sz="${size}" b="${l.bold ? 1 : 0}"${l.italic ? ' i="1"' : ""}>${fill(l.fill, l.opacity)}<a:latin typeface="${latin}"/><a:ea typeface="${eastAsian}"/></a:rPr>`;
             // Explicit input newlines remain paragraphs; measured soft wraps are
             // editable line breaks. Preserve the source text only in deck JSON.
             const paragraphs = C.textLayout(l)

@@ -37,6 +37,11 @@ _INVALID = re.compile("[^\t\n\r -\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _NUMBER = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,15})?\Z")
 _SAVED = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\Z")
 _FACE = "Meiryo"
+_DECK_TEXT_FACES = {
+    "sans": (_FACE, _FACE), "mono": ("MS Gothic", "MS Gothic"),
+    "sans-serif": ("Arial", "MS Gothic"), "serif": ("Times New Roman", "MS Mincho"),
+    "Times New Roman": ("Times New Roman", "MS Mincho"),
+}
 
 
 def _words(value, name, limit):
@@ -502,7 +507,7 @@ def deck_pptx(deck, shell, picture=None, *, text_lines, arrow_points):
     as a PPTX: ``{"data": bytes, "native", "images", "slides"}``. ``shell`` is the empty package the slides go into, part name to
     text (content types, presentation, master, layout, theme). The editor says what only it knows: ``text_lines(layer)`` the
     lines of a text box, one list a paragraph; ``arrow_points(layer)`` the three corners of an arrow's head; ``picture(layer,
-    scene)`` PNG bytes for a layer that is not native (``deck_layer_native``). Text boxes (Meiryo, or MS Gothic for the mono face),
+    scene)`` PNG bytes for a layer that is not native (``deck_layer_native``). Text boxes (including generic Gothic and Mincho faces),
     rectangles, ellipses, triangles and arrows (a group of shaft and head) stay editable and are counted in ``native``; equal
     pictures are stored once. A whole slide is never one picture. Refusals are ``ValueError`` in the editor's words (Japanese)."""
     files = dict(shell)
@@ -542,11 +547,12 @@ def deck_pptx(deck, shell, picture=None, *, text_lines, arrow_points):
             name = l.get("name") or l["id"]
             if l["kind"] == "text" and not l.get("mono"):
                 size = _js_round(l["fontSize"] * unit / 127)
-                font = "MS Gothic" if l.get("font") == "mono" else "Meiryo"
+                font = l.get("font")
+                latin, east_asian = _DECK_TEXT_FACES.get(font, (_FACE, _FACE)) if isinstance(font, str) else (_FACE, _FACE)
                 if not 100 <= size <= 400000:
                     raise ValueError("PPTXの文字サイズが1〜4000ptの範囲を超えています。キャンバスまたは文字サイズを調整してください。")
                 italic = ' i="1"' if l.get("italic") else ""
-                properties = f'<a:rPr lang="ja-JP" sz="{size}" b="{1 if l.get("bold") else 0}"{italic}>{fill(l["fill"], l["opacity"])}<a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr>'
+                properties = f'<a:rPr lang="ja-JP" sz="{size}" b="{1 if l.get("bold") else 0}"{italic}>{fill(l["fill"], l["opacity"])}<a:latin typeface="{latin}"/><a:ea typeface="{east_asian}"/></a:rPr>'
                 paragraphs = "".join(                                    # a typed newline is a paragraph, a measured wrap an editable line break
                     f'<a:p><a:pPr><a:lnSpc><a:spcPts val="{_js_round(size * 1.3)}"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>'
                     + f"<a:br>{properties}</a:br>".join(f'<a:r>{properties}<a:t xml:space="preserve">{xml(t)}</a:t></a:r>' for t in lines)

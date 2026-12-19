@@ -228,3 +228,71 @@ def test_optional_shape_coordinates_stay_legal_svg_defaults():
     source = wrap('<circle r="20"/><rect width="10" height="8"/><line x2="10"/>')
     assert analyze(source).ok
     assert is_idempotent(source)
+
+
+# An Etch-style trajectory: a grey panel with visibility-graded segments.
+ETCH = """<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+  <rect x="0" y="0" width="400" height="300" fill="#C4C4C8"/>
+  <path d="M40,260L120 180 L200 220" fill="none" stroke="#2B2B2B" stroke-width="2.50" stroke-opacity="0.90" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M200,220L280 140" fill="none" stroke="#2b2b2b" stroke-width="2.5" stroke-opacity="0.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M280,140L360 200" fill="none" stroke="#2b2b2b" stroke-width="2.5" stroke-opacity="0.125" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+"""
+
+ETCH_EXPECTED = """<svg height="300" viewBox="0 0 400 300" width="400" xmlns="http://www.w3.org/2000/svg">
+  <rect fill="#c4c4c8" height="300" width="400" x="0" y="0"/>
+  <path d="M 40 260 L 120 180 L 200 220" fill="none" stroke="#2b2b2b" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9" stroke-width="2.5"/>
+  <path d="M 200 220 L 280 140" fill="none" stroke="#2b2b2b" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.35" stroke-width="2.5"/>
+  <path d="M 280 140 L 360 200" fill="none" stroke="#2b2b2b" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.12" stroke-width="2.5"/>
+</svg>
+"""
+
+
+def test_etch_trajectory_gives_fixed_canonical_text():
+    assert canonicalize(ETCH) == ETCH_EXPECTED
+    assert is_idempotent(ETCH)
+    assert canonicalize(ETCH_EXPECTED) == ETCH_EXPECTED
+
+
+@pytest.mark.parametrize("opacity", ["0", "0.5", "1"])
+def test_stroke_opacity_boundaries_are_allowed(opacity):
+    out = canonicalize(wrap(f'<path d="M0 0 L8 8" stroke="#000" stroke-opacity="{opacity}"/>'))
+    assert f'stroke-opacity="{opacity}"' in out
+
+
+@pytest.mark.parametrize("opacity", ["-0.1", "1.1", "2"])
+def test_stroke_opacity_out_of_range_is_rejected(opacity):
+    source = wrap(f'<path d="M0 0 L8 8" stroke="#000" stroke-opacity="{opacity}"/>')
+    result = analyze(source)
+    assert not result.ok
+    assert any("stroke-opacity" in e for e in result.errors)
+    with pytest.raises(SvgDslError):
+        canonicalize(source)
+
+
+@pytest.mark.parametrize("linecap", ["butt", "round", "square"])
+def test_stroke_linecap_values_are_allowed(linecap):
+    out = canonicalize(wrap(f'<path d="M0 0 L8 8" stroke="#000" stroke-linecap="{linecap}"/>'))
+    assert f'stroke-linecap="{linecap}"' in out
+
+
+@pytest.mark.parametrize("linejoin", ["miter", "round", "bevel"])
+def test_stroke_linejoin_values_are_allowed(linejoin):
+    out = canonicalize(wrap(f'<path d="M0 0 L8 8" stroke="#000" stroke-linejoin="{linejoin}"/>'))
+    assert f'stroke-linejoin="{linejoin}"' in out
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<path d="M0 0 L8 8" stroke="#000" stroke-linecap="pointed"/>',
+        '<path d="M0 0 L8 8" stroke="#000" stroke-linecap="ROUND"/>',
+        '<path d="M0 0 L8 8" stroke="#000" stroke-linejoin="sharp"/>',
+        '<path d="M0 0 L8 8" stroke="#000" stroke-linejoin="ROUND"/>',
+    ],
+)
+def test_bad_stroke_linecap_or_linejoin_is_rejected(body):
+    result = analyze(wrap(body))
+    assert not result.ok
+    with pytest.raises(SvgDslError):
+        canonicalize(wrap(body))

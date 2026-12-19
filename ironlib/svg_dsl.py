@@ -16,6 +16,9 @@ Canonical rules:
 - Colors: "none" or "#rrggbb" (lowercase; #rgb is expanded).
 - Path: commands M L H V C S Q T Z and their lowercase forms only (no arcs).
   Tokens are joined with single spaces; numbers use the number rule.
+  A path may also carry stroke-opacity (a number from 0 to 1, using the
+  number rule), stroke-linecap (butt, round or square) and stroke-linejoin
+  (miter, round or bevel), so visibility-graded strokes keep their grading.
 - Text: the only child is character data. Whitespace runs collapse to one
   space; text is Unicode NFC. font-family must be one of FONT_STACKS.
 - Attributes are sorted by name. Elements keep document order, one per line,
@@ -48,12 +51,14 @@ ATTRS: dict[str, set[str]] = {
     "rect": {"x", "y", "width", "height", "fill", "stroke", "stroke-width"},
     "circle": {"cx", "cy", "r", "fill", "stroke", "stroke-width"},
     "line": {"x1", "y1", "x2", "y2", "stroke", "stroke-width"},
-    "path": {"d", "fill", "stroke", "stroke-width"},
+    "path": {"d", "fill", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin"},
     "text": {"x", "y", "font-family", "font-size", "fill", "text-anchor"},
 }
 NUMBER_ATTRS = {"width", "height", "x", "y", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width", "font-size"}
 COLOR_ATTRS = {"fill", "stroke"}
 TEXT_ANCHORS = {"start", "middle", "end"}
+STROKE_LINECAPS = {"butt", "round", "square"}
+STROKE_LINEJOINS = {"miter", "round", "bevel"}
 # Font families allowed for text. Noto Sans CJK JP (OFL) is the family that
 # fontconfig resolves here; "Noto Sans JP" falls back to a font without kana/kanji.
 FONT_STACKS = {"Noto Sans CJK JP": "Noto Sans CJK JP", "Noto Sans CJK JP, sans-serif": "Noto Sans CJK JP, sans-serif"}
@@ -189,6 +194,18 @@ def _attr(el_name: str, key: str, raw: str) -> str:
         return _color(raw.strip())
     if key == "d":
         return _path(raw)
+    if key == "stroke-opacity":
+        if not 0 <= _number(raw.strip()) <= 1:
+            raise SvgDslError(f"stroke-opacity must be from 0 to 1, got {raw!r}")
+        return fmt_num(raw.strip())
+    if key == "stroke-linecap":
+        if raw.strip() not in STROKE_LINECAPS:
+            raise SvgDslError(f"stroke-linecap must be butt, round or square, got {raw!r}")
+        return raw.strip()
+    if key == "stroke-linejoin":
+        if raw.strip() not in STROKE_LINEJOINS:
+            raise SvgDslError(f"stroke-linejoin must be miter, round or bevel, got {raw!r}")
+        return raw.strip()
     if key == "text-anchor":
         if raw.strip() not in TEXT_ANCHORS:
             raise SvgDslError(f"text-anchor must be start, middle or end, got {raw!r}")

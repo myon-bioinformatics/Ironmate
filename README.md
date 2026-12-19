@@ -15,6 +15,7 @@ python -S ironmate.py pipeline --help
 python -S ironmate.py layout --help
 python -S ironmate.py xlsx --help
 python -S ironmate.py xml --help
+python -S ironmate.py html --help
 ```
 
 Sub-feature modules and the Office OOXML helpers live under `ironlib/`. PPTX conversion uses the existing Marp/Mermaid integrations where explicitly requested. Inspecting and editing OOXML remains separate from browser presentation.

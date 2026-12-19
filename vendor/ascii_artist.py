@@ -77,6 +77,7 @@ __all__ = [
     "parse_figure_json",
     "figure_html",
     "figure_css",
+    "figure_css_once",
     "FIGURE_CSS_MODES",
     "FIGURE_VARIANTS",
     "figure_text",
@@ -108,6 +109,7 @@ SUPPORTED = {
         " sequences, flags) are 2 cells",
         "opt-in terminal width for figure text and ANSI (flow cards in boxes, the axis track stretched to it)",
         "figure HTML without embedded <style> (css=\"none\") plus figure_css() once for the host page",
+        "figure_css_once(page): a page of figures drawn with their embedded <style> keeps each shared block once",
         "semantic HTML variant for bits / sequence / compare / icon-array (table, ol, figure, meter)",
         "bounded numeric grid with explicit text and cell-color projections",
         "Diagram IR with deterministic flow / branch / tree rendering",
@@ -5297,7 +5299,7 @@ _FIGURE_CSS = {"diagram": (_CARD_DIAGRAM_LINE_CSS, *_STRIP_CSS_ALL),
                "algorithm": (_ALGO_CSS,), "ui-mock": (_MOCK_CSS,),
                "bento": (_BENTO_CSS, _HUB_CSS, _BENTO_HOST_CSS, _BENTO_CHECKLIST_CSS, *_STRIP_CSS_ALL, _MOCK_CSS)}
 FIGURE_CSS_MODES = ("embedded", "none")
-_STYLE_BLOCK = re.compile(r"<style>.*?</style>", re.S)
+_STYLE_BLOCK = re.compile(r"<style>(.*?)</style>", re.S)
 
 
 def _figure_kinds(value, found):
@@ -5334,6 +5336,27 @@ def figure_css(kinds=None):
     for kind in FIGURE_KINDS:
         blocks += [block for block in _FIGURE_CSS.get(kind, ()) if kind in wanted and block not in blocks]
     return "".join(blocks)
+
+
+def figure_css_once(page):
+    """page (one HTML document or fragment holding several figures drawn with their embedded <style>) with each
+    figure_css block kept once: its first copy, in the first <style> that has it. Later copies go, and a <style>
+    left empty by that goes too; the host's own rules and a block's first copy stay where they were. Use it on a
+    page whose styles all apply together (no shadow roots); a figure's markup is otherwise unchanged."""
+    blocks = sorted({block for kind in _FIGURE_CSS.values() for block in kind}, key=len, reverse=True)
+    kept = []
+
+    def once(match):
+        css = match[1]
+        for block in blocks:   # longest first: a kept block hides behind a mark, so a shorter one inside it stays
+            pieces = css.split(block)
+            if len(pieces) > 1:
+                first = "" if block in kept else f"\0{len(kept)}\0"
+                kept.extend([block] if first else [])
+                css = pieces[0] + first + "".join(pieces[1:])
+        css = re.sub(r"\0(\d+)\0", lambda mark: kept[int(mark[1])], css)
+        return "<style>" + css + "</style>" if css.strip() or not match[1].strip() else ""
+    return _STYLE_BLOCK.sub(once, page)
 
 
 def figure_html(spec, *, css="embedded", variant="classic"):

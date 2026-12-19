@@ -5,7 +5,7 @@ Commands:
   js-search inventory JavaScript files and locate literal imports in JS and HTML
   fetch     fetch one archive from an allowed host, verify its integrity, and extract only named members
   plan      recommend the lightest ``playwright install`` for each workflow job of a checkout
-  observe, act, locate, count, describe, compare, operations
+  observe, act, locate, count, describe, compare, reduce, replay, operations
             loopback page inspection (see ``btk.py observe --help``)
   check-png, check-evidence, check-capture-evidence, write-capture-evidence, probe-capture-rejections
             📸 screenshot PNGs and their receipts (were tools/check_png.py and friends)
@@ -1105,6 +1105,10 @@ def operations() -> dict:
          "limit_default": CONTEXT_DEFAULT, "limit_max": CONTEXT_MAX},
         {"name": "compare", "needs": "snapshot", "summary": "Compare two observe snapshots by section relation and counts",
          "limit_default": None, "limit_max": None},
+        {"name": "reduce", "needs": "snapshot", "summary": "Reduce a recorded observe run to replayable steps and a press log",
+         "limit_default": None, "limit_max": None},
+        {"name": "replay", "needs": "playwright", "summary": "Replay the reduced steps of a recorded observe run",
+         "limit_default": None, "limit_max": None},
         {"name": "operations", "needs": "none", "summary": "List these commands",
          "limit_default": None, "limit_max": None},
     ]
@@ -1592,9 +1596,229 @@ def publish_step(step: dict, outcome: dict, *, url_before: str, url_after: str, 
         record["scroll_y"] = outcome["scroll_y"]
     if "quiet" in outcome:
         record["quiet"] = bool(outcome["quiet"])
+    if step["action"] == "goto" and step.get("url"):
+        record["url"] = strip_userinfo(step["url"])
+    if outcome.get("press"):
+        record["press"] = outcome["press"]
     if step["action"] == "click" and outcome["status"] == "done":
         record["hint"] = "network and console on the following snapshot start after the previous snapshot; query-only and fragment-only navigation is intentionally indistinguishable in saved URLs"
     return record
+
+
+PRESS_POINTER = {
+    "click": ("click", "left"),
+    "dblclick": ("dblclick", "left"),
+    "rightclick": ("click", "right"),
+    "tap": ("tap", None),
+    "submit": ("click", "left"),
+    "check": ("click", "left"),
+    "uncheck": ("click", "left"),
+}
+SCHEMA_REPLAY = "btk-page-replay/1"
+
+
+def note_press(page, step: dict) -> dict | None:
+    """Record the press that is about to be sent. The locator is re-queried; the point is the integer box centre."""
+    action = step["action"]
+    if action in {"press", "shortcut"}:
+        return {
+            "event": "keydown",
+            "key": step.get("key") or "",
+            "locator": step.get("locator") or "",
+            "button": None,
+            "x": None,
+            "y": None,
+            "point_source": "keyboard",
+        }
+    if action not in PRESS_POINTER:
+        return None
+    event, button = PRESS_POINTER[action]
+    press = {
+        "event": event,
+        "key": None,
+        "locator": step.get("locator") or "",
+        "button": button,
+        "x": None,
+        "y": None,
+        "point_source": "unavailable",
+    }
+    locator = step.get("locator") or ""
+    if not locator:
+        return press
+    try:
+        found, _calls = _action_locator(page, locator)
+        box = found.bounding_box()
+    except Exception:
+        box = None
+    if isinstance(box, dict) and box.get("width") and box.get("height"):
+        press["x"] = int(box["x"] + box["width"] / 2)
+        press["y"] = int(box["y"] + box["height"] / 2)
+        press["point_source"] = "locator_box_center"
+    return press
+
+
+def read_run(path: str) -> dict:
+    file = Path(path)
+    if not file.is_file():
+        raise InspectError(f"run not found: {path}", "run observe --step --out this path first")
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise InspectError("run is not JSON", "pass a btk-page-observe-run/1 file from observe --step") from exc
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA_RUN:
+        raise InspectError("run schema is not btk-page-observe-run/1", "pass the file written by observe --step")
+    if not isinstance(data.get("steps"), list) or not isinstance(data.get("observations"), list):
+        raise InspectError("run has no steps or observations", "pass a complete observe --step file")
+    return data
+
+
+def step_token(step: dict) -> str:
+    """Turn one recorded public step back into the --step token that can replay it."""
+    if not isinstance(step, dict):
+        raise InspectError("step is not an object", "pass a btk-page-observe-run/1 file")
+    action = step.get("action")
+    if action not in STEP_ACTIONS:
+        raise InspectError(f"unknown recorded action {action}", "the run must come from observe --step")
+    if action in {"back", "forward", "reload", "settle"}:
+        return action
+    if action == "goto":
+        url = step.get("url")
+        if not isinstance(url, str) or not url:
+            raise InspectError("goto step has no recorded URL", "re-run observe --step so the destination is stored")
+        return f"goto:{url}"
+    if action == "resize":
+        viewport = step.get("viewport") or {}
+        width, height = viewport.get("width"), viewport.get("height")
+        if type(width) is not int or type(height) is not int:
+            raise InspectError("resize step has no recorded viewport", "re-run observe --step")
+        return f"resize:{width}x{height}"
+    if action == "scroll":
+        target = step.get("target")
+        if not isinstance(target, str) or "," not in target:
+            raise InspectError("scroll step has no recorded delta", "re-run observe --step")
+        return f"scroll:{target}"
+    if action == "wait":
+        wait = step.get("wait") or {}
+        kind = wait.get("kind")
+        if kind == "timeout" and type(wait.get("timeout_ms")) is int:
+            return f"wait:timeout:{wait['timeout_ms']}"
+        if kind == "load" and isinstance(wait.get("state"), str):
+            return f"wait:{wait['state']}"
+        if kind == "locator" and step.get("locator"):
+            state = wait.get("state") or "visible"
+            if state == "visible":
+                return f"wait:{step['locator']}"
+            return f"wait:{step['locator']}={state}"
+        raise InspectError("wait step cannot be reduced", "re-run observe --step")
+    if action in {"press", "shortcut"}:
+        key = step.get("key_requested") or step.get("key")
+        if not isinstance(key, str) or not key:
+            raise InspectError(f"{action} step has no recorded key", "re-run observe --step")
+        if step.get("locator"):
+            return f"{action}:{step['locator']}={key}"
+        return f"{action}:{key}"
+    if action == "drag":
+        if not step.get("locator") or not step.get("to"):
+            raise InspectError("drag step is missing a locator", "re-run observe --step")
+        return f"drag:{step['locator']}={step['to']}"
+    if action in VALUE_ACTIONS:
+        if step.get("value_source") != "env" or not step.get("value_name"):
+            raise InspectError(
+                f"{action} value was not kept",
+                "replay needs =env:NAME. A literal or file value is redacted and cannot be reduced",
+            )
+        prefix = ""
+        if action == "select":
+            prefix = "value:" if step.get("select_by") == "value" else "label:"
+        return f"{action}:{step['locator']}={prefix}env:{step['value_name']}"
+    if action == "set-files":
+        raise InspectError(
+            "set-files path was not kept",
+            "the recorded run redacts the path, so this step cannot be reduced",
+        )
+    if action == "long-press":
+        if not step.get("locator") or type(step.get("duration_ms")) is not int:
+            raise InspectError("long-press step is incomplete", "re-run observe --step")
+        return f"long-press:{step['locator']}={step['duration_ms']}"
+    if action in TOUCH_GESTURES:
+        if not step.get("locator"):
+            raise InspectError(f"{action} step has no locator", "re-run observe --step")
+        if type(step.get("dx")) is int and type(step.get("dy")) is int:
+            return f"{action}:{step['locator']}={step['dx']},{step['dy']}"
+        return f"{action}:{step['locator']}"
+    if not step.get("locator"):
+        raise InspectError(f"{action} step has no locator", "re-run observe --step")
+    return f"{action}:{step['locator']}"
+
+
+def reduce_run(data: dict) -> dict:
+    """Reduce a recorded observe run to the step tokens and log that can replay it."""
+    observations = data.get("observations") or []
+    first = observations[0] if observations and isinstance(observations[0], dict) else {}
+    environment = first.get("environment") if isinstance(first.get("environment"), dict) else {}
+    tokens: list[str] = []
+    log: list[str] = []
+    blocked: list[dict] = []
+    for step in data.get("steps") or []:
+        index = step.get("index") if isinstance(step, dict) else None
+        press = step.get("press") if isinstance(step, dict) else None
+        point = ""
+        if isinstance(press, dict) and type(press.get("x")) is int and type(press.get("y")) is int:
+            point = f" press={press.get('event')}@{press['x']},{press['y']}"
+        elif isinstance(press, dict) and press.get("event"):
+            point = f" press={press.get('event')}"
+        try:
+            token = step_token(step)
+        except InspectError as exc:
+            blocked.append({"index": index, "action": step.get("action") if isinstance(step, dict) else None, "reason": exc.error})
+            log.append(f"{index} {(step.get('action') if isinstance(step, dict) else '?')} unreproducible: {exc.error}")
+            continue
+        tokens.append(token)
+        status = step.get("status") if isinstance(step, dict) else "?"
+        log.append(f"{index} {token} {status}{point}")
+    ok = not blocked and bool(tokens or not (data.get("steps") or []))
+    if data.get("steps") and not tokens and blocked:
+        ok = False
+    payload = {
+        "schema": SCHEMA_REPLAY,
+        "ok": ok and not blocked,
+        "source_schema": SCHEMA_RUN,
+        "url": first.get("url"),
+        "browser": environment.get("browser"),
+        "profile": environment.get("profile"),
+        "headless": environment.get("headless"),
+        "has_touch": environment.get("has_touch"),
+        "viewport": environment.get("viewport"),
+        "viewport_source": environment.get("viewport_source"),
+        "steps": tokens,
+        "log": log,
+        "unreproducible": blocked,
+        "hint": (
+            "steps are the --step tokens reduced from the recorded run. "
+            "press keeps the event and integer point that was sent. "
+            "A redacted literal or file value is unreproducible and is not guessed"
+        ),
+    }
+    if blocked:
+        payload["ok"] = False
+    return payload
+
+
+def replay_text(payload: dict) -> str:
+    lines = [
+        f"{payload.get('schema')} ok={str(payload.get('ok')).lower()} steps={len(payload.get('steps') or [])}"
+    ]
+    lines.extend(payload.get("log") or [])
+    if payload.get("replay"):
+        replay = payload["replay"]
+        lines.append(
+            f"replay ok={str(replay.get('ok')).lower()} final={replay.get('final_relation')} "
+            f"steps_match={str(replay.get('steps_match')).lower()}"
+        )
+    if payload.get("error"):
+        lines.append(f"error: {payload['error']}")
+    lines.append(f"hint: {payload.get('hint')}")
+    return "\n".join(lines) + "\n"
 
 
 def _secret_values(step: dict) -> list[str]:
@@ -3144,6 +3368,7 @@ def observe_page(*, url: str, browser_name: str, profile: str, headed: bool, cha
             url_before = strip_userinfo(raw_before)
             secret_values.extend(_secret_values(step))
             _secrets.set(tuple(secret_values))
+            press = note_press(page, step)
             try:
                 outcome = perform_action(
                     page, step, timeout_ms=timeout_ms, has_touch=has_touch, browser_name=browser_name,
@@ -3161,6 +3386,9 @@ def observe_page(*, url: str, browser_name: str, profile: str, headed: bool, cha
                 )
             else:
                 caught = None
+                if press is not None and outcome.get("status") == "done":
+                    outcome = dict(outcome)
+                    outcome["press"] = press
             if caught is not None:
                 public_steps.append(publish_step(
                     step,
@@ -3514,7 +3742,13 @@ def run_text(payload: dict) -> str:
         reason = ""
         if step.get("status") == "unsupported" and step.get("reason"):
             reason = " unsupported"
-        lines.append(f"{step.get('index')} {step.get('action')} {locator}{redacted} {step.get('status')}{reason}".rstrip())
+        press = step.get("press") if isinstance(step.get("press"), dict) else None
+        point = ""
+        if press and type(press.get("x")) is int and type(press.get("y")) is int:
+            point = f" press={press.get('event')}@{press['x']},{press['y']}"
+        elif press and press.get("event"):
+            point = f" press={press.get('event')}"
+        lines.append(f"{step.get('index')} {step.get('action')} {locator}{redacted} {step.get('status')}{reason}{point}".rstrip())
     if payload.get("error"):
         lines.append(f"error: {payload['error']}")
     if payload.get("files"):
@@ -3678,6 +3912,12 @@ def build_parser() -> argparse.ArgumentParser:
     compare_parser = sub.add_parser("compare", parents=[common], help="compare two observe snapshots", allow_abbrev=False)
     compare_parser.add_argument("left")
     compare_parser.add_argument("right")
+    reduce_parser = sub.add_parser("reduce", parents=[common], help="reduce a recorded observe run to replayable steps", allow_abbrev=False)
+    reduce_parser.add_argument("run", help="btk-page-observe-run/1 file written by observe --step")
+    replay_parser = sub.add_parser("replay", parents=[common], help="replay the reduced steps of a recorded observe run", allow_abbrev=False)
+    replay_parser.add_argument("run", help="btk-page-observe-run/1 file written by observe --step")
+    replay_parser.add_argument("target", nargs="?", help="loopback URL; the recorded URL is used when omitted")
+    replay_parser.add_argument("--timeout-ms", type=_bounded(120000), default=5000)
     sub.add_parser("operations", parents=[common], help="list commands", allow_abbrev=False)
     return parser
 
@@ -3967,6 +4207,80 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
     if args.command == "compare":
         payload = compare_snapshots(read_snapshot(args.left), read_snapshot(args.right))
         return payload, compare_text(payload), 0
+    if args.command == "reduce":
+        payload = reduce_run(read_run(args.run))
+        return payload, replay_text(payload), 0 if payload.get("ok") else 2
+    if args.command == "replay":
+        recorded = read_run(args.run)
+        reduced = reduce_run(recorded)
+        if not reduced.get("ok"):
+            reduced["error"] = "recorded run cannot be reduced to replayable steps"
+            return reduced, replay_text(reduced), 2
+        target = args.target or reduced.get("url")
+        if not isinstance(target, str) or not target:
+            raise InspectError("replay needs a loopback URL", "pass the URL, or record one on the first observation")
+        viewport = None
+        recorded_viewport = reduced.get("viewport") if isinstance(reduced.get("viewport"), dict) else {}
+        if reduced.get("viewport_source") == "flag" and type(recorded_viewport.get("width")) is int and type(recorded_viewport.get("height")) is int:
+            viewport = {"width": recorded_viewport["width"], "height": recorded_viewport["height"]}
+        steps = [parse_step(token) for token in reduced["steps"]]
+        session = observe_page(
+            url=target,
+            browser_name=reduced.get("browser") or "chromium",
+            profile=reduced.get("profile") or "desktop",
+            headed=reduced.get("headless") is False,
+            channel=None,
+            include_hidden=False,
+            include_storage_keys=False,
+            include_storage_fingerprints=False,
+            role="",
+            start=0,
+            limit=SURVEY_LIMIT_DEFAULT,
+            steps=steps,
+            want_run=True,
+            dialog_policy=recorded.get("dialog_policy") or "dismiss",
+            timeout_ms=args.timeout_ms,
+            viewport=viewport,
+            touch=bool(reduced.get("has_touch")),
+        )
+        replayed = session["run"]
+        recorded_steps = recorded.get("steps") or []
+        replay_steps = replayed.get("steps") or []
+        steps_match = len(recorded_steps) == len(replay_steps) and all(
+            left.get("action") == right.get("action")
+            and (left.get("locator") or "") == (right.get("locator") or "")
+            and left.get("status") == right.get("status")
+            for left, right in zip(recorded_steps, replay_steps)
+        )
+        recorded_final = (recorded.get("observations") or [None])[-1]
+        replay_final = (replayed.get("observations") or [None])[-1]
+        relation = "unknown"
+        if isinstance(recorded_final, dict) and isinstance(replay_final, dict):
+            compared = compare_snapshots(recorded_final, replay_final)
+            relations = [
+                part.get("relation")
+                for part in (compared.get("sections") or {}).values()
+                if isinstance(part, dict)
+            ]
+            if relations and all(item == "same" for item in relations) and compared.get("same_environment"):
+                relation = "same"
+            elif any(item == "different" for item in relations):
+                relation = "different"
+            else:
+                relation = "unknown"
+        reduced["replay"] = {
+            "ok": bool(replayed.get("ok")) and steps_match,
+            "steps_match": steps_match,
+            "final_relation": relation,
+            "run": replayed,
+        }
+        reduced["ok"] = bool(reduced["replay"]["ok"])
+        reduced["hint"] = (
+            "replay re-runs the reduced --step tokens. "
+            "steps_match compares action, locator, and status. "
+            "final_relation reuses compare and stays unknown when a section is missing"
+        )
+        return reduced, replay_text(reduced), 0 if reduced.get("ok") else 2
     snapshot = read_snapshot(args.snapshot)
     elements = snapshot["elements"]
     if args.command == "count":
@@ -7490,7 +7804,7 @@ def chrome_cli(argv: list[str]) -> int:
 
 FETCH_COMMANDS = ("fetch",)
 PLAN_COMMANDS = ("plan",)
-PAGE_COMMANDS = ("observe", "act", "pages", "locate", "count", "describe", "compare", "operations")
+PAGE_COMMANDS = ("observe", "act", "pages", "locate", "count", "describe", "compare", "reduce", "replay", "operations")
 EVIDENCE_COMMANDS = {"check-png": check_png_cli, "check-evidence": check_evidence_cli, "check-capture-evidence": check_capture_evidence_cli,
                      "write-capture-evidence": write_capture_evidence_cli, "probe-capture-rejections": probe_capture_rejections_cli}
 COMMANDS = FETCH_COMMANDS + PLAN_COMMANDS + PAGE_COMMANDS + tuple(EVIDENCE_COMMANDS) + ("chrome", "js-search", "pw-test")

@@ -4,11 +4,11 @@
     {
       "repository": "myon-bioinformatics/ascii_artist",
       "ref": "main",
-      "commit": "7560f48ad137f5c09b3f954a29e364e94a4f0d92",
+      "commit": "55639efb8438336a6a524448583cd42de65c354c",
       "source": "ascii_artist.py",
       "destination": "vendor/ascii_artist.py",
-      "blob_sha": "4576a8129ca8f775f149d73cfafcca52b0ba0053",
-      "sha256": "56a6e1748582967742359d9ce041d4a918d76e0c5b4112294be2fa906eb6e3a4"
+      "blob_sha": "a3c82503b41ec4dce414d4994fef42a917c5d1d1",
+      "sha256": "fd5ab2c9bc03e17d523e6657b662ffde884975938bf94bda93c909839658bc97"
     },
     {
       "repository": "myon-bioinformatics/markdown",
@@ -22,7 +22,7 @@
     {
       "repository": "myon-bioinformatics/ascii_artist",
       "ref": "main",
-      "commit": "7560f48ad137f5c09b3f954a29e364e94a4f0d92",
+      "commit": "55639efb8438336a6a524448583cd42de65c354c",
       "source": "LICENSE",
       "destination": "vendor/ascii_artist-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -85,16 +85,16 @@
     {
       "repository": "myon-bioinformatics/BrowserTestKit",
       "ref": "main",
-      "commit": "b941c408e62e8e1b38f6afa9deea26315f817cab",
+      "commit": "3f5547dae59dfe566e1c1474c333bc67e71acae4",
       "source": "btk.py",
       "destination": "vendor/btk.py",
-      "blob_sha": "1670b2d11b357272c769afb150cfa43279829207",
-      "sha256": "a8850f82a8c52cff791ce3322f8470d25296534ac4bf9af1030bdf9bab1ea53d"
+      "blob_sha": "d5f967d7b746950d324a13efe71745764f0ffc4e",
+      "sha256": "a9b40a8ea2f77bf9d5815ea1c916e75914db008e4b48928677972303508cc261"
     },
     {
       "repository": "myon-bioinformatics/BrowserTestKit",
       "ref": "main",
-      "commit": "b941c408e62e8e1b38f6afa9deea26315f817cab",
+      "commit": "3f5547dae59dfe566e1c1474c333bc67e71acae4",
       "source": "LICENSE",
       "destination": "vendor/BrowserTestKit-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",

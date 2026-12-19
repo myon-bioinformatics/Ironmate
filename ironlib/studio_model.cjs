@@ -2,6 +2,14 @@
 const StudioCore = (function (root) {
   "use strict";
   const SCHEMA = "ironmate-image-studio/1";
+  // Layer originals keep the existing sans/mono tokens; the named faces are
+  // the other two choices of PSWB's shared appearance control.
+  const TEXT_FONTS = new Map([
+    ["sans", "Meiryo"],
+    ["mono", "MS Gothic"],
+    ["Yu Gothic", "Yu Gothic"],
+    ["Yu Mincho", "Yu Mincho"],
+  ]);
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const escape = (x) =>
     String(x).replace(
@@ -136,7 +144,7 @@ const StudioCore = (function (root) {
         if (l.wrap !== undefined && typeof l.wrap !== "boolean") fail("折り返しの指定が不正です");
         if (l.bold !== undefined && typeof l.bold !== "boolean") fail("太字の指定が不正です");
         if (l.italic !== undefined && typeof l.italic !== "boolean") fail("斜体の指定が不正です");
-        if (l.font !== undefined && !["sans", "mono"].includes(l.font))
+        if (l.font !== undefined && !TEXT_FONTS.has(l.font))
           fail("フォント設定が不正です");
         if (
           typeof l.text !== "string" ||
@@ -301,9 +309,14 @@ const StudioCore = (function (root) {
     };
   }
   function textFont(l) {
-    return l.font === "mono"
-      ? `${l.wrap ? "'MS Gothic', " : ""}ui-monospace, 'Noto Sans Mono', monospace`
-      : "Meiryo, 'Noto Sans', 'Noto Color Emoji', sans-serif";
+    const font = l.font;
+    if (font === "mono")
+      return `${l.wrap ? "'MS Gothic', " : ""}ui-monospace, 'Noto Sans Mono', monospace`;
+    if (font === "Yu Mincho")
+      return "'Yu Mincho', 'Noto Serif CJK JP', 'Noto Color Emoji', serif";
+    if (font === "Yu Gothic")
+      return "'Yu Gothic', 'Noto Sans CJK JP', 'Noto Color Emoji', sans-serif";
+    return "Meiryo, 'Noto Sans', 'Noto Color Emoji', sans-serif";
   }
   let textContext;
   function measureText(text, l) {
@@ -637,6 +650,7 @@ const StudioCore = (function (root) {
     mosaicRGBA,
     arrowGeometry,
     pngPayload,
+    textTypeface: (l) => TEXT_FONTS.get(l.font) ?? TEXT_FONTS.get("sans"),
     textLayout,
     layerSVG,
     svg,
@@ -915,7 +929,7 @@ const IronmateSlides = (function (root) {
             name = l.name || l.id;
           if (l.kind === "text" && !l.mono) {
             const size = Math.round((l.fontSize * unit) / 127),
-              font = l.font === "mono" ? "MS Gothic" : "Meiryo";
+              font = C.textTypeface(l);
             if (size < 100 || size > 400000)
               throw Error(
                 "PPTXの文字サイズが1〜4000ptの範囲を超えています。キャンバスまたは文字サイズを調整してください。",

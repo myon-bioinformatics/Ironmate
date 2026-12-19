@@ -37,6 +37,7 @@ _INVALID = re.compile("[^\t\n\r -\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _NUMBER = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,15})?\Z")
 _SAVED = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\Z")
 _FACE = "Meiryo"
+_DECK_TEXT_FACES = {"sans": _FACE, "mono": "MS Gothic", "Yu Gothic": "Yu Gothic", "Yu Mincho": "Yu Mincho"}
 
 
 def _words(value, name, limit):
@@ -502,7 +503,7 @@ def deck_pptx(deck, shell, picture=None, *, text_lines, arrow_points):
     as a PPTX: ``{"data": bytes, "native", "images", "slides"}``. ``shell`` is the empty package the slides go into, part name to
     text (content types, presentation, master, layout, theme). The editor says what only it knows: ``text_lines(layer)`` the
     lines of a text box, one list a paragraph; ``arrow_points(layer)`` the three corners of an arrow's head; ``picture(layer,
-    scene)`` PNG bytes for a layer that is not native (``deck_layer_native``). Text boxes (Meiryo, or MS Gothic for the mono face),
+    scene)`` PNG bytes for a layer that is not native (``deck_layer_native``). Text boxes (including named Gothic and Mincho faces),
     rectangles, ellipses, triangles and arrows (a group of shaft and head) stay editable and are counted in ``native``; equal
     pictures are stored once. A whole slide is never one picture. Refusals are ``ValueError`` in the editor's words (Japanese)."""
     files = dict(shell)
@@ -542,7 +543,8 @@ def deck_pptx(deck, shell, picture=None, *, text_lines, arrow_points):
             name = l.get("name") or l["id"]
             if l["kind"] == "text" and not l.get("mono"):
                 size = _js_round(l["fontSize"] * unit / 127)
-                font = "MS Gothic" if l.get("font") == "mono" else "Meiryo"
+                font = l.get("font")
+                font = _DECK_TEXT_FACES.get(font, _FACE) if isinstance(font, str) else _FACE
                 if not 100 <= size <= 400000:
                     raise ValueError("PPTXの文字サイズが1〜4000ptの範囲を超えています。キャンバスまたは文字サイズを調整してください。")
                 italic = ' i="1"' if l.get("italic") else ""

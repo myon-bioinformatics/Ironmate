@@ -154,3 +154,25 @@ def test_existing_cli_profiles_and_epub_parts(tmp_path):
                      "--part", "book.opf", "--rules", str(rules),
                      "--package-output", "-o", str(out)]) != 0
     assert not out.exists() and package.read_bytes() == before
+
+
+@pytest.mark.parametrize("family,source", SAMPLES)
+def test_toon_original_round_trips_every_family(tmp_path, family, source):
+    # 📜 to-toon writes the same ordered tree as to-json; from-toon gives the XML back unchanged in structure.
+    src = tmp_path / f"{family}.xml"
+    src.write_text(source, encoding="utf-8")
+    toon, back = tmp_path / "tree.toon", tmp_path / "back.xml"
+    assert xml.main(["to-toon", str(src), "-o", str(toon)]) == 0
+    assert xml.main(["from-toon", str(toon), "-o", str(back)]) == 0
+    assert xml.xml_to_structure(back.read_bytes()) == xml.xml_to_structure(source.encode())
+
+
+def test_from_toon_refuses_a_tree_that_would_not_round_trip(tmp_path, capsys):
+    from ironlib.json_structure import dump_toon
+
+    tree = {"schema": xml.SCHEMA, "children": [{"kind": "element", "name": "a", "attributes": {},
+            "children": [{"kind": "text", "text": "x"}, {"kind": "text", "text": "y"}]}]}
+    src = tmp_path / "split.toon"
+    src.write_text(dump_toon(tree), encoding="utf-8")
+    assert xml.main(["from-toon", str(src), "-o", str(tmp_path / "out.xml")]) == 2
+    assert "round-trip" in capsys.readouterr().err and not (tmp_path / "out.xml").exists()

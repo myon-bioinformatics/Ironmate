@@ -4,7 +4,9 @@ from io import BytesIO, StringIO
 
 import pytest
 
-from ironlib.json_structure import iter_jsonl, parse_json
+import random
+
+from ironlib.json_structure import dump_toon, iter_jsonl, parse_json, parse_toon
 
 
 def test_native_and_exact_numbers_have_distinct_contracts():
@@ -61,3 +63,31 @@ def test_text_and_binary_lines_preserve_unicode_and_final_record():
 def test_only_physical_lines_and_explicit_blank_policy(bad):
     with pytest.raises(ValueError):
         list(iter_jsonl(bad, skip_blank=True))
+
+
+# 📜 TOON originals: one reader and one writer for every studio.
+def test_toon_round_trips_the_json_model_and_reads_tables():
+    value = {"schema": "ironmate-slide-deck/1", "title": "表と、記号: a,b", "rows": [{"id": 1, "name": "Ada"}, {"id": 2, "name": "Bob"}],
+             "empty": [], "none": None, "flags": [True, False], "nested": {"a": {"b": [1, "x", None]}}}
+    text = dump_toon(value)
+    assert "rows[2]{id,name}:" in text and text.endswith("\n")
+    assert parse_toon(text) == value == parse_toon(text.encode("utf-8"))
+
+
+def test_toon_keeps_random_small_numbers():
+    # A×10^-N with A and N drawn at random, not a hand-picked 1e-3 ladder.
+    rng = random.Random()
+    values = [round(rng.uniform(1, 10), rng.randint(0, 6)) * 10 ** -rng.randint(1, 12) for _ in range(32)]
+    assert parse_toon(dump_toon({"values": values}))["values"] == values
+
+
+@pytest.mark.parametrize("source", ["a: 1\na: 2", "x[3]: 1,2", "\tx: 1", "a:\n   b: 1", b"a: \xff", None])
+def test_toon_strict_reading_fails_with_a_value_error(source):
+    with pytest.raises(ValueError):
+        parse_toon(source)
+
+
+@pytest.mark.parametrize("value", [{"x": math.nan}, {"x": math.inf}, {1: "a"}, {"x": ("1",)}, {"x": {1, 2}}, {"x": "\udfff"}])
+def test_toon_writer_refuses_what_would_not_read_back(value):
+    with pytest.raises(ValueError):
+        dump_toon(value)

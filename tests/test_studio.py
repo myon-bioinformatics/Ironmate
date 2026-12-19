@@ -47,3 +47,16 @@ def test_editor_workspace_history_is_owned_by_pswb():
     assert 'ironmate-studio-workspace/1' not in source
     assert node("console.log(JSON.stringify([typeof C.History, typeof C.workspaceText, typeof C.workspaceHistory, typeof C.WORKSPACE_MAX_BYTES, typeof D.exportPptx]))") == [
         'undefined', 'undefined', 'undefined', 'undefined', 'function']
+
+
+def test_studio_originals_round_trip_through_toon():
+    # 📜 A slide deck saved as a TOON original reads back as the same checked deck.
+    from ironlib.json_structure import dump_toon, parse_toon
+
+    deck = node("const t=D.template(1280,720,'題名: A,B','本文');"
+                "console.log(D.deckText({schema:D.SCHEMA,title:'資料',slides:[t,D.edit({schema:D.SCHEMA,slides:[t]},'add').deck.slides[1]]}))")
+    text = dump_toon(deck)
+    assert text.startswith("schema: ironmate-slide-deck/1\n")
+    back = parse_toon(text)
+    assert back == deck
+    assert node("console.log(D.deckText(input))", back) == deck

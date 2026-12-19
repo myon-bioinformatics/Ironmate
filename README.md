@@ -64,6 +64,8 @@ python -S ironmate.py xml inventory slides.pptx --part ppt/presentation.xml
 python -S ironmate.py xml extract slides.pptx --part ppt/presentation.xml -o presentation.xml
 python -S ironmate.py xml to-json input.xml -o tree.json
 python -S ironmate.py xml from-json tree.json -o restored.xml
+python -S ironmate.py xml to-toon input.xml -o tree.toon      # 📜 the same tree as a TOON original
+python -S ironmate.py xml from-toon tree.toon -o restored.xml # refused unless it comes back unchanged
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
 ```
 
@@ -283,6 +285,17 @@ and nonstandard constants. Native numbers use integers and finite floats,
 including in workbook specs and matrix inputs. The typed XML bridge passes
 `preserve_numbers=True` to receive a one-element tuple for each original
 number token, so values such as `-0` and `1e999` survive exchange exactly.
+
+### 📜 TOON originals
+
+`parse_toon(source)` and `dump_toon(value)` in the same module are the one TOON
+reader and writer for studio originals (slide decks, image scenes, tables,
+tracks) and for the XML tree (`xml to-toon` / `from-toon`). Reading is strict
+(declared lengths, unique keys, even indentation) and fails with a
+`ValueError` naming the line. Writing accepts only the JSON data model and
+refuses a value that would not read back as the same value. The codec is
+`toon-format/toon-python`, pinned in `vendor.lock.json` under
+`vendor/toon_format/`; consumers vendor that package beside `ironlib`.
 
 ### In-memory typed XML ↔ JSON / JSONL
 

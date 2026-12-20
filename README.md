@@ -298,6 +298,21 @@ refuses a value that would not read back as the same value. The codec is
 `toon-format/toon-python`, pinned in `vendor.lock.json` under
 `vendor/toon_format/`; consumers vendor that package beside `ironlib`.
 
+### Final Cut Pro XML interchange
+
+```sh
+python -S ironmate.py xml to-toon edit.fcpxml --fcpxml -o edit.toon
+python -S ironmate.py xml from-toon edit.toon --fcpxml -o restored.fcpxml
+```
+
+The flag also works with `to-json` / `from-json`. It accepts or writes the
+plain FCPXML header without loading a DTD. The ordered XML tree retains
+asset references, frame fractions and clip order. For Markdown, place the
+TOON payload in a fenced block and extract that payload before using the
+CLI. A bundle's extracted `Info.fcpxml` can be converted separately; the
+bundle and its media are not copied. This does not validate a Final Cut Pro
+version's schema, open linked media, or encode a movie.
+
 ### In-memory typed XML ↔ JSON / JSONL
 
 The native XML structure projection above preserves XML names, attributes and

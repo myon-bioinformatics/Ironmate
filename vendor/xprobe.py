@@ -314,6 +314,7 @@ def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_ord
     """
     from hashlib import sha256
     from itertools import combinations
+    from math import comb
 
     if (not isinstance(factor_ids, (list, tuple)) or not 1 <= len(factor_ids) <= 12
             or any(not isinstance(name, str)
@@ -328,20 +329,23 @@ def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_ord
     if type(max_order) is not int or not 1 <= max_order <= 12:
         raise ValueError("max_order must be an integer in 1..12")
     names = sorted(factor_ids)
-    combos = [group for size in range(2, min(max_order, len(names)) + 1)
-              for group in combinations(names, size)]
+    sizes = range(2, min(max_order, len(names)) + 1)
+    combo_total = sum(comb(len(names), size) for size in sizes)
     def order(group):
         # Rank a stable serialization, not an interpreter-specific shuffle.
         encoded = json.dumps([seed, *group], separators=(",", ":")).encode("ascii")
         return sha256(encoded).digest(), group
 
-    selected = sorted(combos, key=order)[:combination_count]
+    selected = []
+    if combination_count:
+        combos = (group for size in sizes for group in combinations(names, size))
+        selected = sorted(combos, key=order)[:combination_count]
     cases = [(name,) for name in names] + selected
     return {"schema": "xprobe-relocation-factors/1", "seed": seed,
             "max_order": max_order, "combination_count": combination_count,
-            "candidate_total": len(names) + len(combos),
+            "candidate_total": len(names) + combo_total,
             "selected_count": len(cases),
-            "all_candidates_selected": len(selected) == len(combos),
+            "all_candidates_selected": len(selected) == combo_total,
             "cases": [{"id": "+".join(group), "factors": list(group)} for group in cases]}
 
 
@@ -2331,24 +2335,36 @@ def _reference_mutation_plan(source, *, replacements, seed, count,
     if not isinstance(replacements, (list, tuple)) or not replacements:
         raise ValueError("expected explicit nonempty replacement pairs")
     rules = []
+    seen = set()
     candidates = []
     missing = []
     for index, pair in enumerate(replacements):
         if (not isinstance(pair, (list, tuple)) or len(pair) != 2
                 or any(not isinstance(x, str) or not x for x in pair)
-                or pair[0] == pair[1] or tuple(pair) in rules):
+                or pair[0] == pair[1]):
             raise ValueError("invalid or duplicate replacement pair")
+        key = tuple(pair)
+        # Preserve equality semantics for accepted str subclasses.
+        if seen is not None and (type(key[0]) is not str or type(key[1]) is not str):
+            seen = None
+        if key in (rules if seen is None else seen):
+            raise ValueError("invalid or duplicate replacement pair")
+        rules.append(key)
+        if seen is not None:
+            seen.add(key)
         current, replacement = pair
-        rules.append(tuple(pair))
-        if max(len(current.encode("utf-8")), len(replacement.encode("utf-8"))) > max_bytes:
+        current_bytes = len(current.encode("utf-8"))
+        replacement_bytes = len(replacement.encode("utf-8"))
+        if max(current_bytes, replacement_bytes) > max_bytes:
             raise ValueError("replacement exceeds byte limit")
+        mutant_bytes = len(raw) - current_bytes + replacement_bytes
         pos = source.find(current)
         if pos < 0:
             missing.append(index)
         while pos >= 0:
             if len(candidates) >= max_candidates:
                 raise ValueError("mutation candidate limit exceeded")
-            if len(raw) - len(current.encode("utf-8")) + len(replacement.encode("utf-8")) > max_bytes:
+            if mutant_bytes > max_bytes:
                 raise ValueError("mutant exceeds byte limit")
             candidates.append((index, pos))
             # Each start offset is an independent single-site hypothesis, even

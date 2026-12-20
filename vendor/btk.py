@@ -1677,8 +1677,10 @@ def step_token(step: dict) -> str:
     if not isinstance(step, dict):
         raise InspectError("step is not an object", "pass a btk-page-observe-run/1 file")
     action = step.get("action")
-    if action not in STEP_ACTIONS:
+    if not isinstance(action, str) or action not in STEP_ACTIONS:
         raise InspectError(f"unknown recorded action {action}", "the run must come from observe --step")
+    if action not in VALUE_ACTIONS and step.get("locator") is not None and not isinstance(step["locator"], str):
+        raise InspectError("recorded locator is not text", "re-run observe --step")
     if action in {"back", "forward", "reload", "settle"}:
         return action
     if action == "goto":
@@ -1687,7 +1689,9 @@ def step_token(step: dict) -> str:
             raise InspectError("goto step has no recorded URL", "re-run observe --step so the destination is stored")
         return f"goto:{url}"
     if action == "resize":
-        viewport = step.get("viewport") or {}
+        viewport = step.get("viewport")
+        if not isinstance(viewport, dict):
+            raise InspectError("resize step has no recorded viewport", "re-run observe --step so the destination is stored")
         width, height = viewport.get("width"), viewport.get("height")
         if type(width) is not int or type(height) is not int:
             raise InspectError("resize step has no recorded viewport", "re-run observe --step")
@@ -1698,27 +1702,33 @@ def step_token(step: dict) -> str:
             raise InspectError("scroll step has no recorded delta", "re-run observe --step")
         return f"scroll:{target}"
     if action == "wait":
-        wait = step.get("wait") or {}
+        wait = step.get("wait")
+        if not isinstance(wait, dict):
+            raise InspectError("wait step cannot be reduced", "re-run observe --step")
         kind = wait.get("kind")
         if kind == "timeout" and type(wait.get("timeout_ms")) is int:
             return f"wait:timeout:{wait['timeout_ms']}"
-        if kind == "load" and isinstance(wait.get("state"), str):
+        if kind == "load" and isinstance(wait.get("state"), str) and wait["state"] in PAGE_LOAD_STATES:
             return f"wait:{wait['state']}"
         if kind == "locator" and step.get("locator"):
-            state = wait.get("state") or "visible"
-            if state == "visible":
-                return f"wait:{step['locator']}"
-            return f"wait:{step['locator']}={state}"
+            state = wait.get("state")
+            if not isinstance(state, str) or state not in LOCATOR_STATES:
+                raise InspectError("wait step has no valid recorded state", "re-run observe --step")
+            locator = _require_locator(step["locator"])
+            # An attribute selector can contain "="; give the parser an explicit state.
+            if state == "visible" and "=" not in locator:
+                return f"wait:{locator}"
+            return f"wait:{locator}={state}"
         raise InspectError("wait step cannot be reduced", "re-run observe --step")
     if action in {"press", "shortcut"}:
-        key = step.get("key_requested") or step.get("key")
+        key = step.get("key_requested", step.get("key"))
         if not isinstance(key, str) or not key:
             raise InspectError(f"{action} step has no recorded key", "re-run observe --step")
         if step.get("locator"):
             return f"{action}:{step['locator']}={key}"
         return f"{action}:{key}"
     if action == "drag":
-        if not step.get("locator") or not step.get("to"):
+        if not step.get("locator") or not isinstance(step.get("to"), str) or not step["to"]:
             raise InspectError("drag step is missing a locator", "re-run observe --step")
         return f"drag:{step['locator']}={step['to']}"
     if action in VALUE_ACTIONS:
@@ -1727,10 +1737,19 @@ def step_token(step: dict) -> str:
                 f"{action} value was not kept",
                 "replay needs =env:NAME. A literal or file value is redacted and cannot be reduced",
             )
+        locator, name = step.get("locator"), step.get("value_name")
+        if not isinstance(locator, str) or not locator.strip():
+            raise InspectError(f"{action} step has no recorded locator", "re-run observe --step")
+        if not isinstance(name, str) or not ENV_NAME.fullmatch(name):
+            raise InspectError("environment variable name is not valid", "use env:NAME with a shell-style name")
+        locator = _require_locator(locator)
         prefix = ""
         if action == "select":
-            prefix = "value:" if step.get("select_by") == "value" else "label:"
-        return f"{action}:{step['locator']}={prefix}env:{step['value_name']}"
+            mode = step.get("select_by")
+            if mode not in ("value", "label"):
+                raise InspectError("select step has no valid recorded mode", "re-run observe --step")
+            prefix = f"{mode}:"
+        return f"{action}:{locator}={prefix}env:{name}"
     if action == "set-files":
         raise InspectError(
             "set-files path was not kept",
@@ -1743,9 +1762,9 @@ def step_token(step: dict) -> str:
     if action in TOUCH_GESTURES:
         if not step.get("locator"):
             raise InspectError(f"{action} step has no locator", "re-run observe --step")
-        if type(step.get("dx")) is int and type(step.get("dy")) is int:
-            return f"{action}:{step['locator']}={step['dx']},{step['dy']}"
-        return f"{action}:{step['locator']}"
+        if type(step.get("dx")) is not int or type(step.get("dy")) is not int:
+            raise InspectError(f"{action} step has no recorded delta", "re-run observe --step")
+        return f"{action}:{step['locator']}={step['dx']},{step['dy']}"
     if not step.get("locator"):
         raise InspectError(f"{action} step has no locator", "re-run observe --step")
     return f"{action}:{step['locator']}"
@@ -1753,13 +1772,33 @@ def step_token(step: dict) -> str:
 
 def reduce_run(data: dict) -> dict:
     """Reduce a recorded observe run to the step tokens and log that can replay it."""
-    observations = data.get("observations") or []
+    steps = data.get("steps")
+    observations = data.get("observations")
+    comparisons = data.get("comparisons")
+    steps = steps if isinstance(steps, list) else []
+    observations = observations if isinstance(observations, list) else []
     first = observations[0] if observations and isinstance(observations[0], dict) else {}
     environment = first.get("environment") if isinstance(first.get("environment"), dict) else {}
     tokens: list[str] = []
     log: list[str] = []
     blocked: list[dict] = []
-    for step in data.get("steps") or []:
+    # build_run records one initial snapshot, one per step and one comparison per pair.
+    # Reducing tokens does not prove that the recorded run was complete.
+    if data.get("schema") != SCHEMA_RUN or data.get("ok") is not True:
+        blocked.append({"index": None, "action": None, "reason": "source run did not complete"})
+    if not steps:
+        blocked.append({"index": None, "action": None, "reason": "no recorded steps"})
+    if len(observations) != len(steps) + 1 or any(
+        not isinstance(item, dict) or item.get("schema") != SCHEMA_OBSERVE or item.get("ok") is not True
+        for item in observations
+    ):
+        blocked.append({"index": None, "action": None, "reason": "missing or invalid observations"})
+    if not isinstance(comparisons, list) or len(comparisons) != len(steps) or any(
+        not isinstance(item, dict) or item.get("schema") != SCHEMA_COMPARE or item.get("ok") is not True
+        for item in comparisons
+    ):
+        blocked.append({"index": None, "action": None, "reason": "missing or invalid comparisons"})
+    for position, step in enumerate(steps, start=1):
         index = step.get("index") if isinstance(step, dict) else None
         press = step.get("press") if isinstance(step, dict) else None
         point = ""
@@ -1768,7 +1807,16 @@ def reduce_run(data: dict) -> dict:
         elif isinstance(press, dict) and press.get("event"):
             point = f" press={press.get('event')}"
         try:
+            if isinstance(step, dict):
+                if type(index) is not int or index != position:
+                    raise InspectError("recorded step index is missing or out of order", "record the complete run again")
+                if step.get("status") != "done":
+                    raise InspectError("recorded step was not completed", "record the complete run again")
             token = step_token(step)
+            # The ordinary grammar already validates non-value actions without I/O.
+            # Environment-backed actions were checked above without reading secrets.
+            if step["action"] not in VALUE_ACTIONS:
+                parse_step(token)
         except InspectError as exc:
             blocked.append({"index": index, "action": step.get("action") if isinstance(step, dict) else None, "reason": exc.error})
             log.append(f"{index} {(step.get('action') if isinstance(step, dict) else '?')} unreproducible: {exc.error}")
@@ -1776,12 +1824,9 @@ def reduce_run(data: dict) -> dict:
         tokens.append(token)
         status = step.get("status") if isinstance(step, dict) else "?"
         log.append(f"{index} {token} {status}{point}")
-    ok = not blocked and bool(tokens or not (data.get("steps") or []))
-    if data.get("steps") and not tokens and blocked:
-        ok = False
     payload = {
         "schema": SCHEMA_REPLAY,
-        "ok": ok and not blocked,
+        "ok": bool(tokens) and not blocked,
         "source_schema": SCHEMA_RUN,
         "url": first.get("url"),
         "browser": environment.get("browser"),
@@ -1795,12 +1840,10 @@ def reduce_run(data: dict) -> dict:
         "unreproducible": blocked,
         "hint": (
             "steps are the --step tokens reduced from the recorded run. "
-            "press keeps the event and integer point that was sent. "
+            "press describes the requested event and, when available, the estimated locator box centre. "
             "A redacted literal or file value is unreproducible and is not guessed"
         ),
     }
-    if blocked:
-        payload["ok"] = False
     return payload
 
 
@@ -4277,7 +4320,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
         reduced["ok"] = bool(reduced["replay"]["ok"])
         reduced["hint"] = (
             "replay re-runs the reduced --step tokens. "
-            "steps_match compares action, locator, and status. "
+            "steps_match compares action, locator, and status; ok reports execution, not state equivalence. "
             "final_relation reuses compare and stays unknown when a section is missing"
         )
         return reduced, replay_text(reduced), 0 if reduced.get("ok") else 2

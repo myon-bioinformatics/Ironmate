@@ -176,3 +176,69 @@ def test_from_toon_refuses_a_tree_that_would_not_round_trip(tmp_path, capsys):
     src.write_text(dump_toon(tree), encoding="utf-8")
     assert xml.main(["from-toon", str(src), "-o", str(tmp_path / "out.xml")]) == 2
     assert "round-trip" in capsys.readouterr().err and not (tmp_path / "out.xml").exists()
+
+
+_FCPXML_FIXTURE = b'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+ <resources>
+  <format id="r1" frameDuration="1001/30000s" width="1920" height="1080"/>
+  <asset id="r2" name="A" start="0s" duration="1001/100s" hasVideo="1" format="r1">
+   <media-rep kind="original-media" src="file:///media/Source%20A.mov"/>
+  </asset>
+  <asset id="r3" name="B" start="0s" duration="1001/100s" hasVideo="1" format="r1">
+   <media-rep kind="original-media" src="file:///media/Source%20B.mov"/>
+  </asset>
+ </resources>
+ <project name="Round trip">
+  <sequence format="r1" duration="11011/30000s" tcStart="0s" tcFormat="NDF">
+   <spine>
+    <asset-clip ref="r2" offset="0s" start="2002/30000s" duration="5005/30000s">
+     <asset-clip ref="r3" lane="1" offset="3003/30000s" start="1001/30000s" duration="1001/30000s"/>
+    </asset-clip>
+    <gap offset="5005/30000s" duration="2002/30000s"/>
+    <asset-clip ref="r3" offset="7007/30000s" start="3003/30000s" duration="4004/30000s"/>
+   </spine>
+  </sequence>
+ </project>
+</fcpxml>
+'''
+
+
+@pytest.mark.parametrize("encoding", ["toon", "json"])
+def test_fcpxml_cli_preserves_edit_tree_and_exact_time(tmp_path, encoding):
+    import xml.etree.ElementTree as ET
+
+    source = tmp_path / "input.fcpxml"
+    source.write_bytes(_FCPXML_FIXTURE)
+    assert xml.main([f"to-{encoding}", str(source), "-o", str(tmp_path / "generic")]) == 2
+    model, returned = tmp_path / f"plan.{encoding}", tmp_path / "roundtrip.fcpxml"
+    assert xml.main([f"to-{encoding}", str(source), "--fcpxml", "-o", str(model)]) == 0
+    if encoding == "toon":
+        # A Markdown document can carry the same original; the CLI reads the fenced payload, not Markdown.
+        fenced = "# Timeline\n\n```toon\n" + model.read_text(encoding="utf-8") + "```\n"
+        payload = fenced.split("```toon\n", 1)[1].removesuffix("```\n")
+        model = tmp_path / "from-markdown.toon"
+        model.write_text(payload, encoding="utf-8")
+    assert xml.main([f"from-{encoding}", str(model), "--fcpxml", "-o", str(returned)]) == 0
+    assert returned.read_bytes().startswith(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n')
+    assert ET.canonicalize(from_file=returned) == ET.canonicalize(_FCPXML_FIXTURE)
+    root = ET.parse(returned).getroot()
+    assert root.find("resources/format").get("frameDuration") == "1001/30000s"
+    spine = root.find("project/sequence/spine")
+    assert [node.tag for node in spine] == ["asset-clip", "gap", "asset-clip"]
+    assert spine[0].find("asset-clip").get("lane") == "1"
+    assert spine[2].get("offset") == "7007/30000s"
+
+
+@pytest.mark.parametrize("payload", [
+    b'<!DOCTYPE fcpxml SYSTEM "example.dtd"><fcpxml/>',
+    b'<!DOCTYPE fcpxml []><fcpxml/>',
+    b'<!DOCTYPE fcpxml><other/>',
+    b'<fcpxml xmlns="urn:other"/>',
+])
+def test_fcpxml_cli_refuses_other_headers_and_roots(tmp_path, payload):
+    source, dest = tmp_path / "rejected.fcpxml", tmp_path / "output.toon"
+    source.write_bytes(payload)
+    assert xml.main(["to-toon", str(source), "--fcpxml", "-o", str(dest)]) == 2
+    assert not dest.exists()

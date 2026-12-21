@@ -14,7 +14,8 @@ pages, Markdown or a browser:
 * ``pptx`` — a title slide, then a slide at each heading of the first two levels (a long one goes on over the next),
   each slide written by ``pptx_mapping.write_slide_xml`` into the package shell (``slide_shell.json``).
 
-A scene editor's deck (text boxes, shapes, arrows, pictures) is written by ``deck_pptx`` into a shell the caller gives.
+A scene editor's deck (text boxes, shapes, arrows, pictures) is written by ``deck_pptx`` into a shell the caller gives
+(``deck_file`` for a page that measured it: the slide editors' one PPTX writer).
 
 Standard library only, so the same file is made by the CLI, by Node (``py_launch``) and in a Pyodide room. The same
 blocks give the same bytes. A Word file is opened again by ``file_blocks`` (this module's own, or one Word wrote:
@@ -307,12 +308,16 @@ def page_bytes(kind, blocks, title="", saved="2000-01-01T00:00:00Z"):
     return _docx(blocks, title, saved, bool(named)) if kind == "docx" else _xlsx(blocks, title) if kind == "xlsx" else _pptx(blocks, title, saved)
 
 
+def _file(kind, data, title, fallback):
+    """``{name, type, base64}``: ``name`` the title as a file name any system takes."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\s]+', " ", title if isinstance(title, str) else "").strip()[:80].strip() or fallback
+    return {"name": f"{name}.{kind}", "type": KINDS[kind], "base64": base64.b64encode(data).decode("ascii")}
+
+
 def page_file(kind, blocks, title="", saved="2000-01-01T00:00:00Z"):
     """``page_bytes`` as JSON, for a caller that cannot take bytes (a Pyodide room, Node): ``{name, type, base64}``,
     ``name`` the title as a file name any system takes."""
-    data = page_bytes(kind, blocks, title, saved)
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\s]+', " ", title if isinstance(title, str) else "").strip()[:80].strip() or "page"
-    return {"name": f"{name}.{kind}", "type": KINDS[kind], "base64": base64.b64encode(data).decode("ascii")}
+    return _file(kind, page_bytes(kind, blocks, title, saved), title, "page")
 
 
 def file_blocks(kind, data):
@@ -618,3 +623,32 @@ def deck_pptx(deck, shell, picture=None, *, text_lines, arrow_points):
     files["docProps/app.xml"] = (declaration + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Ironmate</Application>'
                                  f"<Slides>{len(deck['slides'])}</Slides><Notes>0</Notes><HiddenSlides>0</HiddenSlides></Properties>")
     return {"data": zip_stored(files), "native": native, "images": images, "slides": len(deck["slides"])}
+
+
+def deck_file(deck, shell):
+    """📽 ``deck_pptx`` as JSON, for a page that measured its deck itself (studio_model.cjs ``pptxRequest``, in a Pyodide room):
+    each text box carries its ``lines`` (lists of strings, one a paragraph), each arrow its head's ``points`` and each layer that
+    goes in as a picture its ``png`` (base64). ``{name, type, base64, native, images, slides}``, ``name`` from the deck's title."""
+    def lines(layer):
+        value = layer.get("lines")
+        if not (isinstance(value, list) and all(isinstance(p, list) and all(isinstance(t, str) for t in p) for p in value)):
+            raise ValueError("文字の行が不正です。ページから書き出し直してください。")
+        return value
+
+    def points(layer):
+        value = layer.get("points")
+        if not (isinstance(value, list) and len(value) == 3 and all(
+                isinstance(p, list) and len(p) == 2 and all(isinstance(n, (int, float)) and math.isfinite(n) for n in p) for p in value)):
+            raise ValueError("矢印の形が不正です。ページから書き出し直してください。")
+        return value
+
+    def picture(layer, scene):
+        value = layer.get("png")
+        if not isinstance(value, str):
+            raise ValueError("画像化が必要なレイヤーがあります。ブラウザから書き出してください。")
+        return base64.b64decode(value, validate=True)
+
+    if not (isinstance(deck, dict) and isinstance(deck.get("slides"), list) and deck["slides"] and isinstance(shell, dict)):
+        raise ValueError("スライドは1〜20枚です。")
+    made = deck_pptx(deck, shell, picture, text_lines=lines, arrow_points=points)
+    return {**_file("pptx", made["data"], deck.get("title"), "Ironmate"), **{k: made[k] for k in ("native", "images", "slides")}}

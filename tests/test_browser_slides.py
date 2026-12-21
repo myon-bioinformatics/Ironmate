@@ -1,4 +1,6 @@
-"""PPTX ZIP, relationship, native-object and serialization contracts."""
+"""PPTX ZIP, relationship, native-object and serialization contracts: the page's half in Node (D.pptxRequest checks the deck,
+measures the text, gives the arrow heads and the pictures) and Ironmate's one writer in Python (page_ooxml.deck_file)."""
+import base64
 import json
 import posixpath
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
@@ -13,11 +15,24 @@ from ironlib.vendor_loader import load_vendored
 
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 from ironlib.xml_structure import inspect_openxml
+from ironlib.page_ooxml import deck_file
 
 ROOT = Path(__file__).resolve().parents[1]
 NS = {'p':'http://schemas.openxmlformats.org/presentationml/2006/main',
       'a':'http://schemas.openxmlformats.org/drawingml/2006/main',
       'r':'http://schemas.openxmlformats.org/package/2006/relationships'}
+
+
+def export(script, data=None, output=None):
+    """📽 Run ``script`` (it prints ``await D.pptxRequest(...)`` as JSON) and write its PPTX with deck_file; the file goes to ``output``."""
+    request = node(script, data)
+    made = deck_file(request["deck"], request["shell"])
+    if output is not None:
+        output.write_bytes(base64.b64decode(made["base64"]))
+    return made
+
+
+ASK = "const ask=(deck,picture)=>D.pptxRequest(deck,picture).then(r=>console.log(JSON.stringify(r)));"
 
 
 def verify_package(path, expected_slides):
@@ -40,10 +55,11 @@ def verify_package(path, expected_slides):
 
 def test_native_multiple_slides_text_format_geometry_and_package_relationships(tmp_path):
     output=tmp_path/'native.pptx'
-    node("""const first=D.template(1280,720,'Title <>&','本文\\nSecond line');
+    made=export(ASK+"""const first=D.template(1280,720,'Title <>&','本文\\nSecond line');
     first.layers[0].opacity=.5;
     first.layers.push({id:'arrow',kind:'arrow',name:'Arrow',x:200,y:400,w:600,h:100,rotation:30,opacity:1,fill:'#000000',stroke:'#000000',strokeWidth:4,headStyle:'triangle',headPlacement:'middle',headSize:28});
-    D.exportPptx({schema:D.SCHEMA,title:'My deck',slides:[first,D.template(1280,720,'Second','Editable')]}).then(r=>require('fs').writeFileSync(process.argv[1],r.data));""",None,output)
+    ask({schema:D.SCHEMA,title:'My deck',slides:[first,D.template(1280,720,'Second','Editable')]});""",None,output)
+    assert made['name']=='My deck.pptx' and (made['native'],made['images'],made['slides'])==(6,0,2)
     slides=verify_package(output,2)
     assert [n.text for n in slides[0].findall('.//a:t',NS)]==['Title <>&','本文','Second line']
     title=slides[0].find('.//p:sp/p:txBody/a:p/a:r/a:rPr',NS)
@@ -68,20 +84,16 @@ def test_repeated_pngs_share_media_and_raw_deck_inspection(tmp_path):
         "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da6358d9fad10d0006600266eb00dcc70000000049454e44ae426082",
     )]
     assert len(colors[0]) == len(colors[1]) and crc32(colors[0]) == crc32(colors[1])
-    result = node("""
+    result = export(ASK + """
         const scene = D.template();
         for (const layer of scene.layers) layer.mono = true;
         const other = D.template();
         other.layers[0].mono = true;
         other.layers[0].x += 20;
         const images = [input[0], input[1], input[0]];
-        D.exportPptx({schema:D.SCHEMA, slides:[scene, other]},
-          () => Uint8Array.from(images.shift())).then(result => {
-            require('fs').writeFileSync(process.argv[1], result.data);
-            console.log(JSON.stringify(result.images));
-          });
+        ask({schema:D.SCHEMA, slides:[scene, other]}, () => Uint8Array.from(images.shift()));
     """, [list(color) for color in colors], output)
-    assert result == 3
+    assert result["images"] == 3
     slides = verify_package(output, 2)
     assert [len(slide.findall('.//p:pic', NS)) for slide in slides] == [2, 1]
     with ZipFile(output) as package:
@@ -107,8 +119,15 @@ def test_repeated_pngs_share_media_and_raw_deck_inspection(tmp_path):
 def test_invalid_decks_and_xml_control_characters_fail_without_a_pptx(tmp_path):
     cases=node("""const base={schema:D.SCHEMA,slides:[D.template()]};const failures=[];
     for(const value of [{...base,slides:[]},{...base,slides:Array(21).fill(D.template())},{...base,slides:[D.template(),D.template(640,480)]}]){try{D.validate(value);failures.push(false)}catch{failures.push(true)}}
-    base.slides[0].layers[0].text='bad\\0text';D.exportPptx(base).then(()=>failures.push(false)).catch(()=>failures.push(true)).finally(()=>console.log(JSON.stringify(failures)));""")
-    assert cases==[True]*4
+    base.slides[0].layers[0].text='bad\\0text';D.pptxRequest(base).then(r=>console.log(JSON.stringify({failures,request:r})));""")
+    assert cases['failures']==[True]*3
+    with pytest.raises(ValueError, match='制御文字'):
+        deck_file(cases['request']['deck'], cases['request']['shell'])
+    for broken in ({'lines': 'text'}, {'lines': [[1]]}, {'png': None}):
+        deck = json.loads(json.dumps(cases['request']['deck']))
+        deck['slides'][0]['layers'][0].update(broken, **({'mono': True} if 'png' in broken else {}))
+        with pytest.raises(ValueError):
+            deck_file(deck, cases['request']['shell'])
 
 
 def test_deck_roundtrip_does_not_mutate_sources_and_preserves_bold():
@@ -124,8 +143,10 @@ def test_generated_shell_matches_the_existing_locked_js_writer():
 
 
 def test_rejects_fonts_outside_office_xml_range():
-    result=node("""(async()=>{const results=[];for(const [w,h,fontSize] of [[4096,1024,4],[64,64,512]]){const scene=D.template(w,h);scene.layers[0].fontSize=fontSize;try{await D.exportPptx({schema:D.SCHEMA,slides:[scene]});results.push(false)}catch{results.push(true)}}console.log(JSON.stringify(results));})();""")
-    assert result==[True,True]
+    requests=node("""(async()=>{const out=[];for(const [w,h,fontSize] of [[4096,1024,4],[64,64,512]]){const scene=D.template(w,h);scene.layers[0].fontSize=fontSize;out.push(await D.pptxRequest({schema:D.SCHEMA,slides:[scene]}))}console.log(JSON.stringify(out));})();""")
+    for request in requests:
+        with pytest.raises(ValueError, match='文字サイズ'):
+            deck_file(request['deck'], request['shell'])
 
 
 def test_wrapping_words_graphemes_explicit_breaks_and_legacy_behavior():
@@ -150,14 +171,13 @@ def test_wrapping_words_graphemes_explicit_breaks_and_legacy_behavior():
 
 def test_wrapping_pptx_uses_shared_layout_and_preserves_native_properties(tmp_path):
     output = tmp_path / 'wrapped.pptx'
-    result = node(r"""
+    expected = node(r"""
     (async()=>{const scene=D.template();
     Object.assign(scene.layers[0],{text:'日本語の長い文章と English words repeat here.\n\nLast line\n',w:200,h:60,fontSize:32,bold:true,rotation:23});
     Object.assign(scene.layers[1],{text:'https://example.test/'+ 'longurl'.repeat(8),w:250,font:'mono',fontSize:24});
-    const source=JSON.stringify(scene), data=await D.exportPptx({schema:D.SCHEMA,slides:[scene,D.template()]});
-    require('fs').writeFileSync(process.argv[1],data.data);
-    console.log(JSON.stringify({layouts:scene.layers.map(l=>C.textLayout(l)),unchanged:source===JSON.stringify(scene)}));})();""", None, output)
-    expected = result
+    const source=JSON.stringify(scene), request=await D.pptxRequest({schema:D.SCHEMA,slides:[scene,D.template()]});
+    console.log(JSON.stringify({request,layouts:scene.layers.map(l=>C.textLayout(l)),unchanged:source===JSON.stringify(scene)}));})();""")
+    output.write_bytes(base64.b64decode(deck_file(expected['request']['deck'], expected['request']['shell'])['base64']))
     assert expected['unchanged']
     slides = verify_package(output, 2)
     shapes = slides[0].findall('.//p:sp', NS)
@@ -187,10 +207,11 @@ def test_legacy_decks_default_to_wrap_without_mutation_and_false_is_preserved():
                                         'originalMissing': True}
 
 
-def test_python_deck_writer_writes_what_the_js_writer_writes():
-    """🐍 page_ooxml.deck_pptx (the canonical writer) against D.exportPptx on random decks: the same PPTX byte for byte,
-    the same counts and the same refusals. JS checks the deck, measures the text and gives the arrow heads."""
-    import base64, hashlib, random
+def test_deck_file_writes_what_the_page_measured_on_random_decks():
+    """🐍 page_ooxml.deck_file against deck_pptx on random decks the page checked and measured (D.pptxRequest): the same PPTX
+    byte for byte, every text box with the page's lines (C.textLayout), every arrow with its head, pictures for the rest, and
+    the same refusals."""
+    import random
     from ironlib.page_ooxml import deck_layer_native, deck_pptx
 
     # Fixed seed keeps the valid/refused deck mix reproducible while the generated decks remain varied.
@@ -216,38 +237,43 @@ def test_python_deck_writer_writes_what_the_js_writer_writes():
     decks = [{"schema": "ironmate-slide-deck/1", "title": rng.choice(["My deck", "資料 <1> & $& $$", "bad\x01"]),
               "slides": [{"schema": "ironmate-image-studio/1", "width": 1280, "height": 720, "background": rng.choice(["#FFFFFF", "none"]),
                           "layers": [layer(i) for i in range(rng.randint(0, 5))]} for _ in range(rng.randint(1, 3))]} for _ in range(12)]
-    shell = json.loads((ROOT / "ironlib/slide_shell.json").read_text(encoding="utf-8"))
-    made = node("""(async()=>{const crypto=require('node:crypto'),png=Uint8Array.from(Buffer.from(input.png,'base64')),out=[];
-      for(const deck of input.decks){try{const checked=D.validate(deck),layers=checked.slides.flatMap(s=>s.layers),
-        r=await D.exportPptx(deck,()=>png);
-        out.push({checked,sha:crypto.createHash('sha256').update(r.data).digest('hex'),native:r.native,images:r.images,
-          lines:layers.filter(l=>l.kind==='text').map(l=>C.textLayout(l)),
-          points:layers.filter(l=>l.kind==='arrow').map(l=>C.arrowGeometry(l.w,l.h,l.headSize??28,l.headPlacement??'tip').points)});}
+    made = node("""(async()=>{const png=Uint8Array.from(Buffer.from(input.png,'base64')),out=[];
+      for(const deck of input.decks){try{const checked=D.validate(deck),r=await D.pptxRequest(deck,()=>png);
+        out.push({checked,request:r,lines:checked.slides.flatMap(s=>s.layers).filter(l=>l.kind==='text'&&!l.mono).map(l=>C.textLayout(l))});}
       catch(e){out.push({error:e.message})}}console.log(JSON.stringify(out));})();""",
                {"decks": decks, "png": base64.b64encode(png).decode()})
-    for deck, js in zip(decks, made):
+    written = 0
+    for js in made:
         if "error" in js:
             continue
-        layers = [l for s in js["checked"]["slides"] for l in s["layers"]]
-        lines = iter(js["lines"][[l for l in layers if l["kind"] == "text"].index(l)] for l in layers if l["kind"] == "text" and deck_layer_native(l))
-        points = iter(js["points"][[l for l in layers if l["kind"] == "arrow"].index(l)] for l in layers if l["kind"] == "arrow" and deck_layer_native(l))
-        ours = deck_pptx(js["checked"], shell, lambda l, s: png, text_lines=lambda l: next(lines), arrow_points=lambda l: next(points))
-        assert (hashlib.sha256(ours["data"]).hexdigest(), ours["native"], ours["images"]) == (js["sha"], js["native"], js["images"])
-    refused = [deck for deck, js in zip(decks, made) if "error" in js and "制御文字" in js["error"]]
-    for deck in refused:
-        with pytest.raises(ValueError, match="制御文字"):
-            deck_pptx({**deck, "slides": [{**deck["slides"][0], "layers": []}]}, shell, text_lines=list, arrow_points=list)
-    assert sum("sha" in js for js in made) >= 6, made
+        request = js["request"]
+        measured = [l for s in request["deck"]["slides"] for l in s["layers"]]
+        assert [l["lines"] for l in measured if "lines" in l] == js["lines"]
+        assert all(("png" in l) == (not deck_layer_native(l)) for l in measured)
+        try:
+            ours = deck_file(request["deck"], request["shell"])
+        except ValueError as error:
+            assert "制御文字" in str(error)
+            with pytest.raises(ValueError, match="制御文字"):
+                deck_pptx(js["checked"], request["shell"], lambda l, s: png,
+                          text_lines=lambda l: next(l2["lines"] for l2 in measured if l2["id"] == l["id"]),
+                          arrow_points=lambda l: next(l2["points"] for l2 in measured if l2["id"] == l["id"]))
+            continue
+        lines = iter(l["lines"] for l in measured if "lines" in l)
+        points = iter(l["points"] for l in measured if "points" in l)
+        canonical = deck_pptx(js["checked"], request["shell"], lambda l, s: png, text_lines=lambda l: next(lines), arrow_points=lambda l: next(points))
+        assert base64.b64decode(ours["base64"]) == canonical["data"] and (ours["native"], ours["images"]) == (canonical["native"], canonical["images"])
+        written += 1
+    assert written >= 6, made
 
 
 def test_pptx_records_layer_typeface_for_latin_and_ja(tmp_path):
     output = tmp_path / "typefaces.pptx"
     faces = ["sans-serif", "serif", "Times New Roman", "sans", "mono"]
-    node("""
+    export(ASK + """
       const slide=D.template();
       slide.layers=input.map((font,i)=>({...slide.layers[0],id:"txt-"+i,text:"Text 和文",font}));
-      D.exportPptx({schema:D.SCHEMA,slides:[slide]}).then(
-        r=>fs.writeFileSync(process.argv[1],r.data));
+      ask({schema:D.SCHEMA,slides:[slide]});
     """, faces, output)
     slide, = verify_package(output, 1)
     runs = slide.findall(".//p:txBody/a:p/a:r/a:rPr", NS)

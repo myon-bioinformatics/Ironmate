@@ -296,3 +296,10 @@ def test_bad_stroke_linecap_or_linejoin_is_rejected(body):
     assert not result.ok
     with pytest.raises(SvgDslError):
         canonicalize(wrap(body))
+
+
+def test_meiryo_stack_is_accepted_with_its_noto_fallback():
+    out = canonicalize(wrap('<text x="0" y="8" font-family="Meiryo, \'Noto Sans CJK JP\', sans-serif">図</text>'))
+    assert 'font-family="Meiryo, Noto Sans CJK JP, sans-serif"' in out
+    with pytest.raises(SvgDslError):
+        canonicalize(wrap('<text x="0" y="8" font-family="Meiryo">図</text>'))

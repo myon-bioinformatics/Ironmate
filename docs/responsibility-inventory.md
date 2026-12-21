@@ -70,7 +70,7 @@ No compatibility alias.
 
 ## 2026-12-04 — retire duplicate scene workspace history
 
-The canonical owner is [PySaiyanWeBoo's pinned implementation](https://github.com/myon-bioinformatics/PySaiyanWeBoo/blob/b4a6c4b25edfb3f6c28e02d3671abb60b33530c1/pysaiyanweboo.py): `StudioHistory`, `studio_workspace_text`, `studio_workspace_history`, and the generated browser `workspaceText` / `workspaceHistory`. Portfolio's workbench at the same pin does not consume Ironmate's scene-history exports. Remove the copied class, workspace codec and constants from the Office model; the deck writer and active browser image/raster functions remain intact. Regression: the removed exports are absent and `D.exportPptx` is present. No aliases, new dependencies or replacement history engine.
+The canonical owner is [PySaiyanWeBoo's pinned implementation](https://github.com/myon-bioinformatics/PySaiyanWeBoo/blob/b4a6c4b25edfb3f6c28e02d3671abb60b33530c1/pysaiyanweboo.py): `StudioHistory`, `studio_workspace_text`, `studio_workspace_history`, and the generated browser `workspaceText` / `workspaceHistory`. Portfolio's workbench at the same pin does not consume Ironmate's scene-history exports. Remove the copied class, workspace codec and constants from the Office model; the deck writer and active browser image/raster functions remain intact. Regression: the removed exports are absent and `D.pptxRequest` is present (the PPTX itself is `page_ooxml.deck_file`). No aliases, new dependencies or replacement history engine.
 
 ## 2026-12-04 — retire unconsumed environment diagnostics copy
 

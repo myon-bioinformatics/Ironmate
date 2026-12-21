@@ -59,9 +59,9 @@ COLOR_ATTRS = {"fill", "stroke"}
 TEXT_ANCHORS = {"start", "middle", "end"}
 STROKE_LINECAPS = {"butt", "round", "square"}
 STROKE_LINEJOINS = {"miter", "round", "bevel"}
-# Font families allowed for text. Noto Sans CJK JP (OFL) is the family that
-# fontconfig resolves here; "Noto Sans JP" falls back to a font without kana/kanji.
-FONT_STACKS = {"Noto Sans CJK JP": "Noto Sans CJK JP", "Noto Sans CJK JP, sans-serif": "Noto Sans CJK JP, sans-serif"}
+# Font families allowed for text. Meiryo first (the fleet's text face) with Noto Sans CJK JP (OFL), the family that
+# fontconfig resolves where Meiryo is absent; "Noto Sans JP" falls back to a font without kana/kanji.
+FONT_STACKS = {stack: stack for stack in ("Meiryo, Noto Sans CJK JP, sans-serif", "Noto Sans CJK JP", "Noto Sans CJK JP, sans-serif")}
 DECIMALS = Decimal("0.01")
 MAX_INTEGER_DIGITS = 1024
 RECOMMENDED_MULTIPLE = 8

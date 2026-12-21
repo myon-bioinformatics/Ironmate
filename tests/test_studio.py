@@ -32,8 +32,9 @@ def test_only_the_office_slide_model_remains_here():
             'ironlib/grid_output.py', 'ironlib/size_estimate.py', 'ironlib/svg_raster.py',
             'ironlib/dragowing_heatmap.py', 'vendor/workbench', 'vendor/pysaiyanweboo.py', 'vendor/pillow_min.py')
     assert not [name for name in gone if (ROOT / name).exists()]
-    assert node("console.log(JSON.stringify([typeof D.exportPptx, typeof C.tools, typeof C.composition]))") == [
-        'function', 'undefined', 'undefined']
+    # 📽 The page measures its deck (pptxRequest); the PPTX is written in Python only (page_ooxml.deck_file).
+    assert node("console.log(JSON.stringify([typeof D.pptxRequest, typeof D.exportPptx, typeof D.zip, typeof C.tools, typeof C.composition]))") == [
+        'function', 'undefined', 'undefined', 'undefined', 'undefined']
     source = (ROOT / 'ironlib/studio_model.cjs').read_text(encoding='utf-8')
     assert all(name not in source for name in ('IronmateTools', 'pixelGridValidate',
                                                 'pixelGridResize', 'pixelGridSvg', 'pixelGridHeader'))
@@ -45,7 +46,7 @@ def test_editor_workspace_history_is_owned_by_pswb():
     # Portfolio's pinned PSWB editor uses deck state, not the retired scene history.
     source = (ROOT / 'ironlib/studio_model.cjs').read_text(encoding='utf-8')
     assert 'ironmate-studio-workspace/1' not in source
-    assert node("console.log(JSON.stringify([typeof C.History, typeof C.workspaceText, typeof C.workspaceHistory, typeof C.WORKSPACE_MAX_BYTES, typeof D.exportPptx]))") == [
+    assert node("console.log(JSON.stringify([typeof C.History, typeof C.workspaceText, typeof C.workspaceHistory, typeof C.WORKSPACE_MAX_BYTES, typeof D.pptxRequest]))") == [
         'undefined', 'undefined', 'undefined', 'undefined', 'function']
 
 

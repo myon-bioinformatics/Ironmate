@@ -2235,6 +2235,7 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
     Source and every emitted candidate must compile without execution. An
     invalid source raises SyntaxError; an invalid candidate rejects the entire
     catalog with its site ID, not a partially successful mutation inventory.
+    The reparsed AST must equal the intended single-site mutation.
     Limits fail closed; callers own execution, scoring and test isolation.
     """
     if not isinstance(source, str):
@@ -2299,6 +2300,7 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
     for index, (kind, owner, key, node, replacement) in enumerate(sites):
         put(owner, key, replacement)
         try:
+            intended = ast.dump(tree, include_attributes=False)
             changed = ast.unparse(tree) + "\n"
         finally:
             put(owner, key, node)
@@ -2310,7 +2312,10 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
             compile(reparsed, "<xprobe-ast-candidate>", "exec", dont_inherit=True)
         except SyntaxError as exc:
             raise ValueError(f"mutation {kind}-{index} does not compile") from exc
-        if ast.dump(reparsed, include_attributes=False) == original:
+        actual = ast.dump(reparsed, include_attributes=False)
+        if actual != intended:
+            raise ValueError(f"mutation {kind}-{index} changed AST during unparsing")
+        if actual == original:
             equivalent += 1
         else:
             mutants.append({"name": f"{kind}-{index}", "kind": kind,

@@ -210,7 +210,8 @@ file output when requested. For Markdown authoring, the existing
 `math:` TOON entry uses the same formula data model. A TOON fence may also
 hold one formula line, with no `math:` key: bare letters are italic,
 quoted text is upright, `_` and `^` are scripts, `/` is a fraction, and
-`sqrt(...)` is a root. `formula_line` reads that line into the same data
+`sqrt(...)` is a root, and `~~...~~` draws a line through a cancelled
+expression. `formula_line` reads that line into the same data
 model. LaTeX conversion belongs to MAKIMONO's existing Temml integration,
 not another XML engine.
 

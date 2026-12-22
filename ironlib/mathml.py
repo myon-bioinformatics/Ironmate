@@ -13,6 +13,9 @@ _TABLE_CHILD = {"mtable": "mtr", "mtr": "mtd"}
 _MAX_BYTES = 16384
 _MAX_NODES = 256
 _MAX_DEPTH = 24
+# The one presentation attribute a token may carry. Chrome draws this
+# text decoration; menclose is in the MathML vocabulary and is not drawn.
+_STRIKE = "text-decoration:line-through"
 
 
 def mathml_fence_html(source: str) -> str:
@@ -66,11 +69,15 @@ def mathml_text(source: str) -> str:
 
     def walk(node):
         name, kids = tag(node), list(node)
-        if name in ("mi", "mn", "mtext"):
-            return node.text.strip()
-        if name == "mo":
+        if name in ("mi", "mn", "mtext", "mo"):
+            text = node.text.strip()
+            if node.attrib.get("style") == _STRIKE:
+                text = "~~" + text + "~~"
+            if name != "mo":
+                return text
             symbol = node.text.strip()
-            return f" {symbol} " if symbol in _SPACED else symbol
+            shown = f" {symbol} " if symbol in _SPACED else symbol
+            return "~~" + shown.strip() + "~~" if node.attrib.get("style") == _STRIKE else shown
         parts = [walk(child) for child in kids]
         if name in ("math", "mrow", "mtd"):
             return "".join(parts)
@@ -177,7 +184,10 @@ def _render_math(root: ET.Element, *, extra_nodes=0, extra_depth=0) -> str:
         if node.tag != namespace + tag or (tag not in _TOKENS and
                 tag not in _ARITY and tag not in _GROUPS):
             raise ValueError("unsupported MathML element")
-        if depth and (tag == "math" or node.attrib):
+        if depth and tag == "math":
+            raise ValueError("unsupported nested MathML attributes or root")
+        if depth and node.attrib and not (
+                tag in _TOKENS and node.attrib == {"style": _STRIKE}):
             raise ValueError("unsupported nested MathML attributes or root")
         if (tag in ("mtr", "mtd") and _TABLE_CHILD.get(parent) != tag
                 or parent in _TABLE_CHILD and tag != _TABLE_CHILD[parent]):
@@ -190,6 +200,8 @@ def _render_math(root: ET.Element, *, extra_nodes=0, extra_depth=0) -> str:
             if children or not (node.text or "").strip():
                 raise ValueError("MathML token requires text only")
             result.text = node.text
+            if node.attrib:
+                result.set("style", _STRIKE)
         else:
             if (node.text or "").strip() or not children:
                 raise ValueError("MathML container requires child elements")
@@ -325,6 +337,14 @@ def math(*children) -> str:
     return result
 
 
+def _strike(node: ET.Element) -> None:
+    """Mark every token under node so the browser draws a line through it."""
+    if node.tag in _TOKENS:
+        node.set("style", _STRIKE)
+    for child in node:
+        _strike(child)
+
+
 def formula(spec) -> str:
     """Render a plain-data expression, including one decoded from TOON.
 
@@ -332,7 +352,9 @@ def formula(spec) -> str:
     is a single-key dictionary: frac/sub/sup/root/under/over take two children,
     subsup/underover take three, row takes a nonempty list, and sqrt takes one
     expression. op/text contain scalar tokens; matrix contains rectangular
-    rows whose cells are expressions. No source code or markup is evaluated.
+    rows whose cells are expressions. strike marks every token under one
+    expression with a line through it, for a cancelled unit. No source code
+    or markup is evaluated.
     """
     constructors = {
         "frac": mfrac, "sub": msub, "sup": msup, "root": mroot,
@@ -369,6 +391,10 @@ def formula(spec) -> str:
             return (mo if name == "op" else mtext)(scalar(argument))
         if name == "sqrt":
             return msqrt(build(argument, depth + 1))
+        if name == "strike":
+            child = build(argument, depth + 1)
+            _strike(child)
+            return child
         if name == "matrix":
             if (type(argument) not in (list, tuple) or not argument
                     or type(argument[0]) not in (list, tuple) or not argument[0]):
@@ -413,7 +439,9 @@ def parse_formula_line(source):
 
     Bare letters are italic identifiers, quoted text is upright, ``_`` and
     ``^`` attach scripts, ``/`` is a fraction, and ``sqrt(...)`` is a root.
-    Adjacent pieces with no operator stay in one row. This is not TeX.
+    ``~~...~~`` draws a line through the enclosed expression, the same
+    mark Markdown uses for strikethrough. Adjacent pieces with no operator
+    stay in one row. This is not TeX.
     """
     if not isinstance(source, str):
         raise ValueError("formula line requires text")
@@ -555,6 +583,8 @@ class _LineParser:
         if self.index >= len(self.text):
             raise ValueError("formula line ended early")
         char = self.text[self.index]
+        if self.text.startswith("~~", self.index):
+            return self.struck()
         if char == "(":
             self.index += 1
             node = self.relation()
@@ -576,6 +606,15 @@ class _LineParser:
                 return {"sqrt": self.primary()}
             return name
         raise ValueError("formula line has an unexpected character")
+
+    def struck(self):
+        self.index += 2
+        end = self.text.find("~~", self.index)
+        if end < 0 or end == self.index:
+            raise ValueError("formula line has an unclosed or empty strikethrough")
+        inner = self.text[self.index:end]
+        self.index = end + 2
+        return {"strike": parse_formula_line(inner)}
 
     def quoted(self):
         self.index += 1
@@ -603,4 +642,6 @@ class _LineParser:
 
     def _starts_primary(self):
         char = self.peek()
+        if self.text.startswith("~~", self.index):
+            return True
         return bool(char) and (char in "(\"" or char.isdigit() or char.isalpha() or char == ".")

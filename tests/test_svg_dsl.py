@@ -1,6 +1,6 @@
 import pytest
 
-from ironlib.svg_dsl import SvgDslError, analyze, canonicalize, fmt_num, is_idempotent
+from ironlib.svg_dsl import SvgDslError, analyze, canonicalize, fmt_num, is_idempotent, rasterize
 
 HEAD = 'xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"'
 
@@ -303,3 +303,69 @@ def test_meiryo_stack_is_accepted_with_its_noto_fallback():
     assert 'font-family="Meiryo, Noto Sans CJK JP, sans-serif"' in out
     with pytest.raises(SvgDslError):
         canonicalize(wrap('<text x="0" y="8" font-family="Meiryo">図</text>'))
+
+
+def test_raster_profile_draws_a_small_safe_part_and_refuses_the_rest():
+    """🖨️ rasterize (moved from PySaiyanWeBoo's svg_rasterize): rectangles by exact area, round shapes by 4 x 4 samples."""
+    svg = lambda body, box="0 0 4 2", more="": f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}"{more}>{body}</svg>'
+    px = lambda image, x, y: tuple(image[2][(y * image[0] + x) * 4:(y * image[0] + x) * 4 + 4])
+    image = rasterize(svg('<rect x="1" y="1" width="2" height="1" fill="#f00"/>'))
+    assert image[:2] == (4, 2)
+    assert [px(image, x, 1) for x in range(4)] == [(0, 0, 0, 0), (255, 0, 0, 255), (255, 0, 0, 255), (0, 0, 0, 0)]
+    assert image[2][:16] == bytes(16)                                                     # nothing drawn: clear, not white
+    half = rasterize(svg('<rect x="0.5" y="0" width="1" height="2" fill="#0f0"/>'))      # half of pixel 0 and half of pixel 1
+    assert (px(half, 0, 0), px(half, 1, 0)) == ((0, 255, 0, 128), (0, 255, 0, 128))
+    assert px(rasterize(svg('<rect width="4" height="2"/>')), 0, 0) == (0, 0, 0, 255)    # no fill is black, as in SVG
+    over = rasterize(svg('<rect width="4" height="2" fill="#fff"/><rect width="4" height="2" fill="#000" fill-opacity="0.5"/>'))
+    assert px(over, 0, 0) == (128, 128, 128, 255)                                        # later shapes lie over earlier ones
+    group = rasterize(svg('<g transform="translate(2,1)" fill="#00f"><rect width="1" height="1"/></g><title>t</title>'))
+    assert (px(group, 2, 1), px(group, 1, 1)) == ((0, 0, 255, 255), (0, 0, 0, 0))       # a group moves and lends its fill
+    wide = rasterize(svg('<rect width="2" height="2" fill="#abc"/>'), 8)                 # twice the size: the shape keeps its half
+    assert (wide[:2], px(wide, 3, 3), px(wide, 4, 3)) == ((8, 4), (170, 187, 204, 255), (0, 0, 0, 0))
+    sized = rasterize('<svg xmlns="http://www.w3.org/2000/svg" width="2px" height="1"><rect width="1" height="1" fill="#fff"/></svg>')
+    assert sized[:2] == (2, 1) and px(sized, 0, 0) == (255, 255, 255, 255)             # width and height stand in for a viewBox
+    disc = rasterize(svg('<circle cx="4" cy="4" r="4" fill="#f00"/>', "0 0 8 8"))
+    assert (px(disc, 4, 4), px(disc, 0, 0)[3] < 64, px(disc, 3, 0)[3] > 128) == ((255, 0, 0, 255), True, True)
+    assert disc == rasterize(svg('<ellipse cx="4" cy="4" rx="4" ry="4" fill="#f00"/>', "0 0 8 8"))
+    corner = rasterize(svg('<polygon points="0,0 4,0 0,4" fill="#f00"/>', "0 0 4 4"))
+    assert (px(corner, 0, 0), px(corner, 3, 3)) == ((255, 0, 0, 255), (0, 0, 0, 0))
+
+
+@pytest.mark.parametrize(("body", "word"), [
+    ('<path d="M0 0"/>', "path"), ('<rect width="1" height="1" stroke="#000"/>', "stroke"), ("<text>a</text>", "text"),
+    ('<rect width="1" height="1" style="fill:red"/>', "CSS"), ('<rect width="1" height="1" fill="red"/>', "fill"),
+    ('<rect width="1" height="1" fill="url(#g)"/>', "gradient"), ('<rect width="1" height="1" rx="1"/>', "rounded"),
+    ("<script/>", "script"), ('<image href="x.png"/>', "image"), ('<g transform="rotate(3)"/>', "translate"),
+    ('<rect width="-1" height="1"/>', "negative"), ('<polygon points="0,0 1,1"/>', "3"), ('<rect width="1" height="1" opacity="2"/>', "between"),
+    ('<rect width="1e2000" height="1"/>', "integer digits"), ('<rect width="1em" height="1"/>', "unsupported number"),
+    ('<x:rect xmlns:x="urn:x"/>', "foreign"), ('<rect xmlns:x="urn:x" x:y="1"/>', "namespaced"), ("<marquee/>", "unsupported SVG element"),
+])
+def test_raster_profile_names_what_it_refuses(body, word):
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2">{body}</svg>'
+    with pytest.raises(SvgDslError, match=word):
+        rasterize(svg)
+
+
+@pytest.mark.parametrize(("text", "word"), [
+    ('<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2"/>', "DOCTYPE"), ("<svg", "XML"), ("<html/>", "root"),
+    ('<svg xmlns="http://www.w3.org/2000/svg"/>', "viewBox"), ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 2"/>', "positive"),
+    ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4"/>', "4 numbers"),
+])
+def test_raster_profile_refuses_bad_documents(text, word):
+    with pytest.raises(SvgDslError, match=word):
+        rasterize(text)
+
+
+def test_raster_profile_is_bounded():
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2"></svg>'
+    with pytest.raises(SvgDslError, match="bytes"):
+        rasterize(svg, max_bytes=16)
+    with pytest.raises(SvgDslError, match="pixels"):
+        rasterize(svg, 64, max_pixels=1024)
+    with pytest.raises(SvgDslError, match="width must be"):
+        rasterize(svg, 0)
+    deep = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2">' + "<g>" * 8 + "</g>" * 8 + "</svg>"
+    assert rasterize(deep, max_depth=9)[:2] == (4, 2)
+    with pytest.raises(SvgDslError, match="nested too deeply"):
+        rasterize(deep, max_depth=8)
+    assert issubclass(SvgDslError, ValueError)

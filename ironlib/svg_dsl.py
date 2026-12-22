@@ -31,6 +31,14 @@ attribute not listed above.
 Warning only (not an error): width or height not a multiple of 8. This is the
 recommended default, not a requirement.
 
+Raster profile: ``rasterize`` draws a second, separate subset to pixels,
+``(width, height, RGBA bytes)``, with the same number, color and namespace
+rules: ``<svg>`` (viewBox, or width and height), ``<g>`` (translate only;
+fill and fill-opacity inherited), ``<rect>`` (exact area), ``<circle>``,
+``<ellipse>`` and ``<polygon>`` (4 x 4 samples a pixel), solid fills with
+fill-opacity and opacity, ``<title>`` and ``<desc>``. Anything else raises
+SvgDslError naming the element or attribute.
+
 CLI::
 
     python ironlib/svg_dsl.py drawing.svg          # print canonical form
@@ -344,6 +352,210 @@ def is_idempotent(source: str) -> bool:
     first = canonicalize(source)
     return canonicalize(first) == first
 
+
+
+# 🖨️ Raster profile: a small, safe part of SVG drawn to pixels (moved from PySaiyanWeBoo's svg_rasterize, #451).
+_RASTER_REASONS = {
+    "path": "path data (lines/curves/arcs) is not supported",
+    "line": "strokes are not supported", "polyline": "strokes are not supported",
+    "linearGradient": "gradients are not supported", "radialGradient": "gradients are not supported",
+    "pattern": "patterns are not supported", "style": "CSS is not supported",
+    "script": "scripts are not allowed", "image": "embedded/external images are not supported",
+    "use": "references (<use>) are not supported", "text": "text needs fonts and is not supported",
+    "foreignObject": "foreign content is not supported", "filter": "filters are not supported",
+    "mask": "masks are not supported", "clipPath": "clip paths are not supported",
+    "defs": "definitions are not supported", "symbol": "symbols are not supported",
+}
+RASTER_ATTRS: dict[str, set[str]] = {
+    "svg": {"width", "height", "viewBox", "version", "shape-rendering", "preserveAspectRatio"},
+    "g": {"transform", "fill", "fill-opacity", "id"},
+    **{name: attrs | {"fill", "fill-opacity", "opacity", "id", "stroke"} for name, attrs in (
+        ("rect", {"x", "y", "width", "height", "rx", "ry"}), ("circle", {"cx", "cy", "r"}),
+        ("ellipse", {"cx", "cy", "rx", "ry"}), ("polygon", {"points"}))},
+}
+
+
+def _raster_num(value: str | None, what: str) -> float:
+    """A number by the DSL's own rule (``_NUM``, bounded by ``_number``), with an optional ``px``."""
+    match = re.fullmatch(r"\s*(" + _NUM + r")(?:px)?\s*", value or "", re.ASCII)
+    if not match:
+        raise SvgDslError(f"{what}: unsupported number {value!r} (plain numbers or px only)")
+    return float(_number(match.group(1)))
+
+
+def _raster_rgb(value: str | None) -> tuple[int, int, int] | None:
+    if value is None:
+        return (0, 0, 0)  # SVG default fill is black
+    value = value.strip()
+    if value.startswith("url("):
+        raise SvgDslError("gradient/pattern fills (url(...)) are not supported")
+    try:
+        color = _color(value)
+    except SvgDslError as exc:
+        raise SvgDslError(f"unsupported fill: {exc}") from None
+    return None if color == "none" else tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _raster_opacity(value: str | None, what: str) -> float:
+    number = 1.0 if value is None else _raster_num(value, what)
+    if not 0 <= number <= 1:
+        raise SvgDslError(f"{what} must be between 0 and 1")
+    return number
+
+
+def _raster_name(tag: str) -> str:
+    name = _local(tag)
+    if name.startswith("!"):
+        raise SvgDslError(f"foreign namespace element {tag!r} is not supported")
+    return name
+
+
+def _raster_check(name: str, el: ET.Element) -> None:
+    for key, value in el.attrib.items():
+        if key.startswith("{"):
+            raise SvgDslError(f"namespaced attribute {key!r} on <{name}> is not supported")
+        if key not in RASTER_ATTRS[name]:
+            reason = "CSS is not supported" if key in ("style", "class") else "not supported"
+            raise SvgDslError(f"attribute {key!r} on <{name}>: {reason}")
+        if key == "stroke" and value.strip() != "none":
+            raise SvgDslError("strokes are not supported (stroke must be none)")
+        if key in ("rx", "ry") and name == "rect" and _raster_num(value, key):
+            raise SvgDslError("rounded rect corners (rx/ry) are not supported")
+
+
+def _raster_shapes(el: ET.Element, dx: float, dy: float, fill, fill_opacity, out: list, depth: int) -> None:
+    if depth <= 0:
+        raise SvgDslError("groups are nested too deeply")
+    for child in el:
+        name = _raster_name(child.tag)
+        if name in ("title", "desc"):
+            continue
+        if name in _RASTER_REASONS:
+            raise SvgDslError(f"<{name}>: {_RASTER_REASONS[name]}")
+        if name not in RASTER_ATTRS or name == "svg":
+            raise SvgDslError(f"unsupported SVG element <{name}>")
+        _raster_check(name, child)
+        a = child.attrib
+        if name == "g":
+            tx = ty = 0.0
+            if "transform" in a:
+                match = re.fullmatch(r"\s*translate\(\s*([^,\s)]+)(?:[\s,]+([^,\s)]+))?\s*\)\s*", a["transform"], re.ASCII)
+                if not match:
+                    raise SvgDslError('only transform="translate(x[,y])" is supported on <g>')
+                tx, ty = _raster_num(match.group(1), "translate"), _raster_num(match.group(2) or "0", "translate")
+            _raster_shapes(child, dx + tx, dy + ty, a.get("fill", fill), a.get("fill-opacity", fill_opacity), out, depth - 1)
+            continue
+        rgb = _raster_rgb(a.get("fill", fill))
+        alpha = (_raster_opacity(a.get("fill-opacity", fill_opacity), "fill-opacity")
+                 * _raster_opacity(a.get("opacity"), "opacity"))
+        if name == "rect":
+            geom = ("rect", _raster_num(a.get("x", "0"), "x") + dx, _raster_num(a.get("y", "0"), "y") + dy,
+                    _raster_num(a.get("width"), "width"), _raster_num(a.get("height"), "height"))
+            if geom[3] < 0 or geom[4] < 0:
+                raise SvgDslError("negative rect size")
+        elif name == "circle":
+            r = _raster_num(a.get("r"), "r")
+            geom = ("ellipse", _raster_num(a.get("cx", "0"), "cx") + dx, _raster_num(a.get("cy", "0"), "cy") + dy, r, r)
+        elif name == "ellipse":
+            geom = ("ellipse", _raster_num(a.get("cx", "0"), "cx") + dx, _raster_num(a.get("cy", "0"), "cy") + dy,
+                    _raster_num(a.get("rx"), "rx"), _raster_num(a.get("ry"), "ry"))
+        else:
+            values = [_raster_num(v, "points") for v in re.split(r"[\s,]+", a.get("points", "").strip()) if v]
+            if len(values) < 6 or len(values) % 2:
+                raise SvgDslError("polygon needs at least 3 x,y points")
+            geom = ("polygon", [(values[i] + dx, values[i + 1] + dy) for i in range(0, len(values), 2)])
+        if rgb is not None and alpha > 0:
+            out.append((geom, rgb, alpha))
+
+
+def _raster_inside(geom, x: float, y: float) -> bool:
+    if geom[0] == "ellipse":
+        _, cx, cy, rx, ry = geom
+        return rx > 0 and ry > 0 and ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
+    points, hit = geom[1], False  # even-odd ray casting
+    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            hit = not hit
+    return hit
+
+
+def _raster_coverage(geom, width: int, height: int, sx: float, sy: float, ox: float, oy: float) -> dict:
+    """{(px, py): fraction} for one shape in pixel space: rectangles by exact area, the rest by 4 x 4 samples."""
+    cov = {}
+    if geom[0] == "rect":
+        _, x, y, w, h = geom
+        x0, x1, y0, y1 = (x - ox) * sx, (x + w - ox) * sx, (y - oy) * sy, (y + h - oy) * sy
+        for py in range(max(0, int(y0)), min(height, int(y1) + 1)):
+            fy = min(y1, py + 1) - max(y0, py)
+            for px in range(max(0, int(x0)), min(width, int(x1) + 1)):
+                fx = min(x1, px + 1) - max(x0, px)
+                if fx > 0 and fy > 0:
+                    cov[(px, py)] = fx * fy
+        return cov
+    for py in range(height):
+        for px in range(width):
+            hits = sum(_raster_inside(geom, (px + (i + 0.5) / 4) / sx + ox, (py + (j + 0.5) / 4) / sy + oy)
+                       for j in range(4) for i in range(4))
+            if hits:
+                cov[(px, py)] = hits / 16
+    return cov
+
+
+def rasterize(data: str | bytes, width: int | None = None, *, max_bytes: int = 1024 * 1024,
+              max_pixels: int = 1024 * 1024, max_depth: int = 256) -> tuple[int, int, bytes]:
+    """Draw the raster profile (see the module docstring) as ``(width, height, RGBA bytes)``, straight alpha.
+
+    The size is ``width`` (the height keeps the viewBox's shape) or the viewBox's own, rounded. Anything outside
+    the profile, a DOCTYPE/ENTITY, more than ``max_bytes``, ``max_pixels`` or ``max_depth`` raises SvgDslError.
+    """
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    if len(data) > max_bytes:
+        raise SvgDslError(f"SVG exceeds {max_bytes} bytes")
+    lowered = data.lower()
+    if b"<!doctype" in lowered or b"<!entity" in lowered:
+        raise SvgDslError("DOCTYPE/ENTITY declarations are not allowed")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise SvgDslError(f"invalid XML: {exc}") from None
+    if _raster_name(root.tag) != "svg":
+        raise SvgDslError("root element must be <svg>")
+    _raster_check("svg", root)
+    if "viewBox" in root.attrib:
+        parts = [_raster_num(v, "viewBox") for v in re.split(r"[\s,]+", root.attrib["viewBox"].strip())]
+        if len(parts) != 4:
+            raise SvgDslError("viewBox needs 4 numbers")
+        ox, oy, vw, vh = parts
+    else:
+        ox = oy = 0.0
+        if "width" not in root.attrib or "height" not in root.attrib:
+            raise SvgDslError("<svg> needs a viewBox or both width and height")
+        vw, vh = _raster_num(root.attrib.get("width"), "width"), _raster_num(root.attrib.get("height"), "height")
+    if vw <= 0 or vh <= 0:
+        raise SvgDslError("viewBox/width/height must be positive")
+    out_w = round(vw) if width is None else width
+    if type(out_w) is not int or out_w < 1:
+        raise SvgDslError("width must be a positive integer")
+    out_h = max(1, round(vh * out_w / vw))
+    if out_w * out_h > max_pixels:
+        raise SvgDslError(f"raster {out_w}x{out_h} exceeds {max_pixels} pixels")
+    shapes: list = []
+    _raster_shapes(root, 0.0, 0.0, None, None, shapes, max_depth)
+    sx, sy = out_w / vw, out_h / vh
+    acc = [[0.0, 0.0, 0.0, 0.0] for _ in range(out_w * out_h)]  # premultiplied RGBA, 0..1
+    for geom, rgb, alpha in shapes:
+        for (px, py), frac in _raster_coverage(geom, out_w, out_h, sx, sy, ox, oy).items():
+            a = alpha * min(1.0, frac)
+            cell = acc[py * out_w + px]
+            for k in range(3):
+                cell[k] = rgb[k] / 255 * a + cell[k] * (1 - a)
+            cell[3] = a + cell[3] * (1 - a)
+    out = bytearray()
+    for r, g, b, a in acc:
+        alpha = round(a * 255)
+        out += bytes((round(r / a * 255), round(g / a * 255), round(b / a * 255), alpha)) if alpha else bytes(4)
+    return out_w, out_h, bytes(out)
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])

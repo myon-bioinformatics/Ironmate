@@ -2,9 +2,9 @@
 
 Python-first utilities for inspecting and editing PPTX, OOXML and related document formats.
 
-🏷 Ironmate is the canonical provider of markup structure, not only Office: HTML, XML, MathML, SVG and OOXML generation, parsing, normalization, conversion, structural validation and serialization. Other repositories take these modules as fixed-SHA vendor copies: [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) `pswlib/html.py` ← `ironlib/html_structure.py`, `pswlib/mathml.py` ← `ironlib/mathml.py`; [TalkCompress](https://github.com/myon-bioinformatics/TalkCompress) `shared/svg_dsl.py` ← `ironlib/svg_dsl.py`. Structure tests live here; consumers keep UI/embedding (PSWB) or compression and rendering (TalkCompress).
+🏷 Ironmate is the canonical provider of markup structure, not only Office: HTML, XML, MathML, SVG and OOXML generation, parsing, normalization, conversion, structural validation and serialization. Other repositories take these modules as fixed-SHA vendor copies: [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) `pswlib/html.py` ← `ironlib/html_structure.py`, `pswlib/mathml.py` ← `ironlib/mathml.py`, `pswlib/svg_dsl.py` ← `ironlib/svg_dsl.py`; [TalkCompress](https://github.com/myon-bioinformatics/TalkCompress) `shared/svg_dsl.py` ← `ironlib/svg_dsl.py`. Structure tests live here; consumers keep UI/embedding (PSWB) or compression and rendering (TalkCompress).
 
-Ironmate keeps the Office formats: PPTX, XLSX and the slide model. The image, pixel-grid and clipboard tools moved to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`studio_*`, `pixel_grid_*`, `photo_grid_convert`, `image_size_*`, `studio_ingress_*`, `svg_rasterize`), and the card-flow contract is [ascii_artist](https://github.com/myon-bioinformatics/ascii_artist)'s (`flow_mermaid`, `validate_flow`, `patch_flow`). Browser UI is maintained by [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo), surfaced through the [Portfolio tools](https://myon-bioinformatics.github.io/tools/). Brand assets come from [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle).
+Ironmate keeps the Office formats: PPTX, XLSX and the slide model. The image, pixel-grid and clipboard tools moved to [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo) (`studio_*`, `pixel_grid_*`, `photo_grid_convert`, `image_size_*`, `studio_ingress_*`), and the card-flow contract is [ascii_artist](https://github.com/myon-bioinformatics/ascii_artist)'s (`flow_mermaid`, `validate_flow`, `patch_flow`). Browser UI is maintained by [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo), surfaced through the [Portfolio tools](https://myon-bioinformatics.github.io/tools/). Brand assets come from [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle).
 
 ## Document operations
 
@@ -261,8 +261,18 @@ contract, including two-decimal rounding, allowed elements/attributes and
 Unicode normalization. It is a restricted, intentionally non-byte-preserving
 profile, not general SVG conformance, a sanitizer, a renderer or a compression
 algorithm. For general namespace-preserving SVG structure use
-`xml_structure` instead. Rendering, LLM experiments and fidelity measurement
-remain in their specialist repositories.
+`xml_structure` instead. LLM experiments and fidelity measurement remain in
+their specialist repositories.
+
+🖨️ The same module owns one small raster profile (moved from PySaiyanWeBoo's
+`svg_rasterize`): `rasterize(svg, width=None)` returns `(width, height, RGBA
+bytes)` for `<rect>` (exact area), `<circle>`, `<ellipse>`, `<polygon>` (4 x 4
+samples a pixel), `<g>` with a translate and solid fills (fill-opacity,
+opacity), using the DSL's number, color and namespace rules. Paths, strokes,
+text, gradients, CSS, scripts, images, references and a DOCTYPE raise
+`SvgDslError` naming the element or attribute; `max_bytes`, `max_pixels` and
+`max_depth` bound the work. It stays stdlib-only, so PySaiyanWeBoo takes it as
+the fixed-SHA copy `pswlib/svg_dsl.py`.
 
 For read-only extraction, `xml_structure.parse_xml_element(raw)` uses the
 shared bounded XML parser and native ElementTree builder in one parse.

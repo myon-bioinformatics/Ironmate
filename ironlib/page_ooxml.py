@@ -449,16 +449,39 @@ def file_blocks(kind, data):
         else:
             blocks.append({"kind": "text", "text": text, "runs": runs})
 
+    # Content controls and tracked insertions may wrap table rows, cells or
+    # cell content. Unwrap only the same transparent containers as body();
+    # never descend through a nested table when reading the outer cell.
+    def table_children(node, tag):
+        for child in node:
+            if child.tag == w + tag:
+                yield child
+            elif child.tag in (w + "sdt", w + "sdtContent", w + "ins"):
+                yield from table_children(child, tag)
+
+    def read_table(table):
+        rows, nested = [], []
+        for row in table_children(table, "tr"):
+            cells = []
+            for cell in table_children(row, "tc"):
+                cells.append("\n".join(
+                    "".join(text for text, _, unseen in pieces(para) if not unseen)
+                    for para in table_children(cell, "p")).strip())
+                nested.extend(table_children(cell, "tbl"))
+            if cells:
+                rows.append(cells[:64])
+        rows = rows[:1000]
+        if rows:
+            blocks.append({"kind": "table", "rows": rows})
+        for inner in nested:                              # a table inside a cell stays its own table, after the frame
+            read_table(inner)
+
     def body(node):
         for child in node:
             if child.tag == w + "p":
                 paragraph(child)
             elif child.tag == w + "tbl":
-                rows = [["\n".join("".join(text for text, _, unseen in pieces(para) if not unseen) for para in cell.iter(w + "p")).strip()
-                         for cell in row.iter(w + "tc")] for row in child.iter(w + "tr")]
-                rows = [row[:64] for row in rows if row][:1000]
-                if rows:
-                    blocks.append({"kind": "table", "rows": rows})
+                read_table(child)
             elif child.tag in (w + "sdt", w + "sdtContent", w + "ins"):
                 body(child)
 

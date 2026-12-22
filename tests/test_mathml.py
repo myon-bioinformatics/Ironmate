@@ -92,6 +92,9 @@ class FormulaLineTests(unittest.TestCase):
                                         {"row": [4, {"op": "×"}, "g", {"op": "×"}, "R"]}]}}]}),
             ('"H"_2"O"', {"row": [{"sub": [{"text": "H"}, 2]}, {"text": "O"}]}),
             ('"HCO"_3^-', {"subsup": [{"text": "HCO"}, 3, {"op": "−"}]}),
+            ('500*~~"mg"~~/(250*~~"mg"~~)',
+             {"frac": [{"row": [500, {"op": "×"}, {"strike": {"text": "mg"}}]},
+                       {"row": [250, {"op": "×"}, {"strike": {"text": "mg"}}]}]}),
             ("x_1/2", {"frac": [{"sub": ["x", 1]}, 2]}),
             ("(a+b)/(c+d)", {"frac": [{"row": ["a", {"op": "+"}, "b"]},
                                       {"row": ["c", {"op": "+"}, "d"]}]}),
@@ -106,9 +109,12 @@ class FormulaLineTests(unittest.TestCase):
         tags = [node.tag.rsplit("}", 1)[-1] for node in root.iter()]
         self.assertIn("mtext", tags)
         self.assertEqual(m.mathml_text(m.formula_line('"Na"^+')), "Na⁺")
+        struck = m.formula_line('~~"mg"~~')
+        self.assertIn('style="text-decoration:line-through"', struck)
+        self.assertEqual(m.mathml_text(struck), "~~mg~~")
 
     def test_bad_lines_are_refused(self):
-        for line in ("", "sqrt x", '"H', "x_", "x__2", "1..2", "x +"):
+        for line in ("", "sqrt x", '"H', "x_", "x__2", "1..2", "x +", "~~", "~~mg", "~~~~"):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 m.formula_line(line)
 
@@ -250,6 +256,8 @@ class NativeMathMLTests(unittest.TestCase):
         self.assertEqual(root.find(".//" + ns + "msub")[1].text, "1")
         for bad in (
             '<math><mi onclick="alert(1)">x</mi></math>',
+            '<math><mtext style="color:red">mg</mtext></math>',
+            '<math><mrow style="text-decoration:line-through"><mi>x</mi></mrow></math>',
             '<math><mi href="https://example.com">x</mi></math>',
             '<math><mtext><script>alert(1)</script></mtext></math>',
             '<math><annotation-xml><svg/></annotation-xml></math>',

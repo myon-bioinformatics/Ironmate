@@ -205,8 +205,9 @@ def test_a_file_word_itself_wrote_is_read_by_what_it_shows():
                 + p(t("pre") + t(" bold", "<w:b/>"), '<w:pStyle w:val="Pre"/>') + p(t("LibreOffice's"), '<w:pStyle w:val="BQ"/>')
                 + p(t("x = 1", '<w:rFonts w:ascii="Courier New"/>')) + p(t("y = 2", '<w:rFonts w:ascii="Courier New"/>')) + p("")
                 + "<w:tbl><w:tr><w:tc>" + p(t("a")) + p(t("b")) + "</w:tc><w:tc>" + p(t("c")) + "</w:tc></w:tr></w:tbl>"
-                + "<w:tbl><w:tr><w:tc>" + p(t("枠")) + "<w:tbl><w:tr><w:tc>" + p(t("内")) + "</w:tc><w:tc>" + p(t("側"))
-                + "</w:tc></w:tr></w:tbl></w:tc></w:tr></w:tbl>"
+                + "<w:tbl><w:sdt><w:sdtContent><w:tr><w:sdt><w:sdtContent><w:tc><w:sdt><w:sdtContent>"
+                + p(t("枠")) + "<w:tbl><w:tr><w:tc>" + p(t("内")) + "</w:tc><w:tc>" + p(t("側"))
+                + "</w:tc></w:tr></w:tbl></w:sdtContent></w:sdt></w:tc></w:sdtContent></w:sdt></w:tr></w:sdtContent></w:sdt></w:tbl>"
                 + "<w:sdt><w:sdtContent>" + p(t("inside a control")) + "</w:sdtContent></w:sdt><w:sectPr/></w:body></w:document>")
     styles = (f'<w:styles {w}><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
               '<w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/></w:style>'

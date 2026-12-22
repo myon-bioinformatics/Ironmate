@@ -449,15 +449,25 @@ def file_blocks(kind, data):
         else:
             blocks.append({"kind": "text", "text": text, "runs": runs})
 
+    # Content controls and tracked insertions may wrap table rows, cells or
+    # cell content. Unwrap only the same transparent containers as body();
+    # never descend through a nested table when reading the outer cell.
+    def table_children(node, tag):
+        for child in node:
+            if child.tag == w + tag:
+                yield child
+            elif child.tag in (w + "sdt", w + "sdtContent", w + "ins"):
+                yield from table_children(child, tag)
+
     def read_table(table):
         rows, nested = [], []
-        for row in table.findall(w + "tr"):
+        for row in table_children(table, "tr"):
             cells = []
-            for cell in row.findall(w + "tc"):
+            for cell in table_children(row, "tc"):
                 cells.append("\n".join(
                     "".join(text for text, _, unseen in pieces(para) if not unseen)
-                    for para in cell.findall(w + "p")).strip())
-                nested.extend(inner for inner in cell.findall(w + "tbl"))
+                    for para in table_children(cell, "p")).strip())
+                nested.extend(table_children(cell, "tbl"))
             if cells:
                 rows.append(cells[:64])
         rows = rows[:1000]

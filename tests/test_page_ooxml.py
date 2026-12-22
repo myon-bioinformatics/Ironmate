@@ -205,6 +205,8 @@ def test_a_file_word_itself_wrote_is_read_by_what_it_shows():
                 + p(t("pre") + t(" bold", "<w:b/>"), '<w:pStyle w:val="Pre"/>') + p(t("LibreOffice's"), '<w:pStyle w:val="BQ"/>')
                 + p(t("x = 1", '<w:rFonts w:ascii="Courier New"/>')) + p(t("y = 2", '<w:rFonts w:ascii="Courier New"/>')) + p("")
                 + "<w:tbl><w:tr><w:tc>" + p(t("a")) + p(t("b")) + "</w:tc><w:tc>" + p(t("c")) + "</w:tc></w:tr></w:tbl>"
+                + "<w:tbl><w:tr><w:tc>" + p(t("枠")) + "<w:tbl><w:tr><w:tc>" + p(t("内")) + "</w:tc><w:tc>" + p(t("側"))
+                + "</w:tc></w:tr></w:tbl></w:tc></w:tr></w:tbl>"
                 + "<w:sdt><w:sdtContent>" + p(t("inside a control")) + "</w:sdtContent></w:sdt><w:sectPr/></w:body></w:document>")
     styles = (f'<w:styles {w}><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
               '<w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/></w:style>'
@@ -240,6 +242,7 @@ def test_a_file_word_itself_wrote_is_read_by_what_it_shows():
         {"kind": "quote", "text": "said so!", "runs": [{"text": "said "}, {"text": "so", "italic": True}, {"text": "!"}]}, {"kind": "heading", "level": 3, "text": "outline"},
         {"kind": "code", "lang": "", "text": "pre bold"}, {"kind": "quote", "text": "LibreOffice's"},
         {"kind": "code", "lang": "", "text": "x = 1\ny = 2"}, {"kind": "table", "rows": [["a\nb", "c"]]},
+        {"kind": "table", "rows": [["枠"]]}, {"kind": "table", "rows": [["内", "側"]]},
         {"kind": "text", "text": "inside a control"}]
     # what is not a Word file is refused in one way; a DTD is not opened; only a docx is opened again
     entity, empty, broken = (docx(**{"document.xml": '<!DOCTYPE d [<!ENTITY a "aaaa">]>' + document}), docx(**{"other.xml": "<x/>"}),

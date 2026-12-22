@@ -449,16 +449,29 @@ def file_blocks(kind, data):
         else:
             blocks.append({"kind": "text", "text": text, "runs": runs})
 
+    def read_table(table):
+        rows, nested = [], []
+        for row in table.findall(w + "tr"):
+            cells = []
+            for cell in row.findall(w + "tc"):
+                cells.append("\n".join(
+                    "".join(text for text, _, unseen in pieces(para) if not unseen)
+                    for para in cell.findall(w + "p")).strip())
+                nested.extend(inner for inner in cell.findall(w + "tbl"))
+            if cells:
+                rows.append(cells[:64])
+        rows = rows[:1000]
+        if rows:
+            blocks.append({"kind": "table", "rows": rows})
+        for inner in nested:                              # a table inside a cell stays its own table, after the frame
+            read_table(inner)
+
     def body(node):
         for child in node:
             if child.tag == w + "p":
                 paragraph(child)
             elif child.tag == w + "tbl":
-                rows = [["\n".join("".join(text for text, _, unseen in pieces(para) if not unseen) for para in cell.iter(w + "p")).strip()
-                         for cell in row.iter(w + "tc")] for row in child.iter(w + "tr")]
-                rows = [row[:64] for row in rows if row][:1000]
-                if rows:
-                    blocks.append({"kind": "table", "rows": rows})
+                read_table(child)
             elif child.tag in (w + "sdt", w + "sdtContent", w + "ins"):
                 body(child)
 

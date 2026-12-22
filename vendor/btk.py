@@ -318,7 +318,7 @@ def plan(root):
 
 def plan_cli(argv=None) -> int:
     import argparse
-    parser = argparse.ArgumentParser(description="Recommend the lightest playwright install for each workflow job.")
+    parser = argparse.ArgumentParser(prog="btk.py plan", description="Recommend the lightest playwright install for each workflow job.")
     parser.add_argument("root", nargs="?", default=".", help="checkout to inspect (default: .)")
     root = parser.parse_args(argv).root
     if not os.path.isdir(root):
@@ -6555,6 +6555,102 @@ def chrome_fonts(
         return {**resolved, "target": url, **val}
 
 
+_PROBE_KINDS = ("card-heights", "glyphs", "fetch-failure", "hash-cycle")
+
+
+def chrome_probe(
+    target: str,
+    kind: str,
+    *,
+    selector: str = ".ui-shelf-row > li",
+    glyphs: tuple[str, ...] = ("✕", "☰"),
+    fail_url: str = "",
+    text: str = "Loading...",
+    hashes: tuple[str, ...] = (),
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """🧪 Runtime regression probes from the parent audit (#737 §2); measurements only, no verdict.
+
+    - ``card-heights``: elements matching ``selector`` grouped by parent; per group the rendered heights of each
+      match's first element child (the card), and ``spread`` = max - min.
+    - ``glyphs``: each glyph drawn on a canvas in the body's computed font next to U+10FFFD (no font maps it, so it
+      is the .notdef box); ``same_as_notdef`` / ``blank`` report tofu and missing ink.
+    - ``fetch-failure``: ``window.fetch`` rejects for URLs containing ``fail_url`` (all when empty) from document
+      start; after ``budget_ms``, every element of ``selector`` whose text still contains ``text`` is listed.
+    - ``hash-cycle``: counts of script/style/canvas/img elements and duplicate ids after load and after each
+      ``location.hash`` in ``hashes`` (each followed by ``budget_ms``), with the change from the first count.
+    """
+    if kind not in _PROBE_KINDS:
+        raise ValueError(f"kind must be one of {', '.join(_PROBE_KINDS)}")
+    if kind == "hash-cycle" and not hashes:
+        raise ValueError("hash-cycle needs at least one hash")
+    url = _chromium_target(target)
+    wait = max(0, int(budget_ms or 0))
+    args = json.dumps({"selector": selector, "glyphs": list(glyphs), "text": text,
+                       "hashes": list(hashes), "wait": wait}, ensure_ascii=True)
+    js = {
+        "card-heights": (
+            "(function(a){ const groups = new Map();"
+            " for (const el of document.querySelectorAll(a.selector)) {"
+            "  const card = el.firstElementChild || el; const h = card.getBoundingClientRect().height;"
+            "  const key = el.parentElement; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(h); }"
+            " const rows = Array.from(groups.values()).map((hs, i) => ({group: i, count: hs.length,"
+            "  heights: hs.map(h => Math.round(h * 100) / 100),"
+            "  spread: Math.round((Math.max(...hs) - Math.min(...hs)) * 100) / 100}));"
+            " return {matched: rows.reduce((n, r) => n + r.count, 0), groups: rows,"
+            "  max_spread: rows.length ? Math.max(...rows.map(r => r.spread)) : null}; })"),
+        "glyphs": (
+            "(async function(a){ if (document.fonts && document.fonts.ready) { try { await document.fonts.ready } catch (e) {} }"
+            " const font = getComputedStyle(document.body || document.documentElement).font || '16px sans-serif';"
+            " const c = document.createElement('canvas'); c.width = 64; c.height = 64; const g = c.getContext('2d');"
+            " const draw = s => { g.clearRect(0, 0, 64, 64); g.font = font.replace(/\\b\\d+(\\.\\d+)?px\\b/, '32px');"
+            "  g.textBaseline = 'middle'; g.fillText(s, 8, 32); return Array.from(g.getImageData(0, 0, 64, 64).data); };"
+            " const notdef = draw(String.fromCodePoint(0x10FFFD));"
+            " return {font, glyphs: a.glyphs.map(s => { const px = draw(s); return {glyph: s,"
+            "  same_as_notdef: px.every((v, i) => v === notdef[i]), blank: px.every((v, i) => i % 4 !== 3 || v === 0),"
+            "  width: Math.round(g.measureText(s).width * 100) / 100}; })}; })"),
+        "fetch-failure": (
+            "(function(a){ const found = Array.from(document.querySelectorAll(a.selector))"
+            "  .filter(el => (el.textContent || '').includes(a.text))"
+            "  .map(el => ({tag: el.tagName.toLowerCase(), id: el.id || '', text: (el.textContent || '').trim().slice(0, 200)}));"
+            " return {injected: window.__btkFetchFailures || [], residual_count: found.length, residual: found}; })"),
+        "hash-cycle": (
+            "(async function(a){ const count = () => { const ids = Array.from(document.querySelectorAll('[id]'), e => e.id);"
+            "  const seen = new Set(); let dup = 0; for (const id of ids) { if (seen.has(id)) dup++; else seen.add(id); }"
+            "  return {script: document.scripts.length, style: document.querySelectorAll('style').length,"
+            "   canvas: document.querySelectorAll('canvas').length, img: document.images.length,"
+            "   elements: document.getElementsByTagName('*').length, duplicate_ids: dup}; };"
+            " const steps = [{hash: location.hash, counts: count()}];"
+            " for (const h of a.hashes) { location.hash = h; await new Promise(r => setTimeout(r, a.wait));"
+            "  steps.push({hash: location.hash, counts: count()}); }"
+            " const first = steps[0].counts;"
+            " for (const s of steps) s.delta = Object.fromEntries(Object.keys(first).map(k => [k, s.counts[k] - first[k]]));"
+            " return {steps, final_delta: steps[steps.length - 1].delta}; })"),
+    }[kind]
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        if kind == "fetch-failure":
+            client.call("Page.enable")
+            client.call("Page.addScriptToEvaluateOnNewDocument", {"source": (
+                "(() => { const needle = " + json.dumps(fail_url) + "; const real = window.fetch;"
+                " window.__btkFetchFailures = [];"
+                " window.fetch = function(input, init) { const u = String((input && input.url) || input);"
+                "  if (!needle || u.includes(needle)) { window.__btkFetchFailures.push(u);"
+                "   return Promise.reject(new TypeError('btk: injected fetch failure')); }"
+                "  return real.apply(this, arguments); }; })()")})
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": f"{js}({args})", "returnByValue": True,
+                                               "awaitPromise": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"{kind} failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {**resolved, "target": url, "kind": kind, **val}
+
+
 def chrome_headers(
     target: str,
     *,
@@ -7478,6 +7574,20 @@ def chrome_cli(argv: list[str]) -> int:
     p_fonts.add_argument("--no-sandbox", action="store_true")
     p_fonts.add_argument("--json", action="store_true")
 
+    p_probe = sub.add_parser("probe", help="🧪 runtime regression probes: card heights, glyph tofu, fetch-failure residue, hash-cycle DOM growth")
+    p_probe.add_argument("kind", choices=_PROBE_KINDS)
+    p_probe.add_argument("target", help="URL or local HTML file path")
+    p_probe.add_argument("--selector", default=".ui-shelf-row > li", help="card-heights cards / fetch-failure residue elements")
+    p_probe.add_argument("--glyph", action="append", help="glyphs: one glyph to draw (repeatable; default ✕ ☰)")
+    p_probe.add_argument("--fail-url", default="", help="fetch-failure: reject fetch URLs containing this (default all)")
+    p_probe.add_argument("--text", default="Loading...", help="fetch-failure: residual text to look for")
+    p_probe.add_argument("--hash", action="append", help="hash-cycle: next location.hash (repeatable, in order)")
+    p_probe.add_argument("--budget-ms", type=int, default=200)
+    p_probe.add_argument("--timeout-s", type=float, default=30.0)
+    p_probe.add_argument("--executable", type=Path)
+    p_probe.add_argument("--no-sandbox", action="store_true")
+    p_probe.add_argument("--json", action="store_true")
+
     p_hdr = sub.add_parser("headers", help="inspect main document HTTP status, protocol, and response headers via CDP")
     p_hdr.add_argument("target", help="URL or local HTML file path")
     p_hdr.add_argument("--budget-ms", type=int, default=200)
@@ -7754,6 +7864,21 @@ def chrome_cli(argv: list[str]) -> int:
                 print(json.dumps(info, ensure_ascii=False, indent=2))
             else:
                 print(f"faces={info['face_count']} loaded={info['loaded_count']} used={len(info['used_families'])}")
+            return 0
+        if args.action == "probe":
+            info = chrome_probe(args.target, args.kind, selector=args.selector,
+                                glyphs=tuple(args.glyph or ("✕", "☰")), fail_url=args.fail_url, text=args.text,
+                                hashes=tuple(args.hash or ()), budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                summary = {"card-heights": lambda: f"matched={info.get('matched')} max_spread={info.get('max_spread')}",
+                           "glyphs": lambda: " ".join(f"{g['glyph']}:{'tofu' if g['same_as_notdef'] else 'blank' if g['blank'] else 'ink'}"
+                                                      for g in info.get("glyphs", [])),
+                           "fetch-failure": lambda: f"injected={len(info.get('injected', []))} residual={info.get('residual_count')}",
+                           "hash-cycle": lambda: f"steps={len(info.get('steps', []))} final_delta={info.get('final_delta')}"}
+                print(f"{args.kind}: {summary[args.kind]()}")
             return 0
         if args.action == "headers":
             info = chrome_headers(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,

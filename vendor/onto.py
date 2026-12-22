@@ -253,7 +253,7 @@ def main(argv=None):
     versions.add_argument("--json", action="store_true", help="print JSON rather than text")
     for action in ("build", "concept-view", "concept-memberships", "focus", "slice", "rotate", "mask", "perturb", "mermaid", "cycles", "order", "dependencies", "owl", "shacl"):
         cmd = commands.add_parser(action)
-        cmd.add_argument("graph", type=Path, help="nodes/edges JSON, or RDF file for owl/shacl")
+        cmd.add_argument("graph", type=Path, help=("RDF file (.ttl, .nt, .rdf)" if action in ("owl", "shacl") else "nodes/edges JSON; - for stdin"))
         if action == "dependencies":
             cmd.add_argument("--relation", required=True, help="inspect duplicates and alternate paths for this relation")
         if action == "shacl":

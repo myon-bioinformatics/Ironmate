@@ -397,3 +397,210 @@ def formula(spec) -> str:
 
     # Reuse every existing structural, byte, Unicode and XML character check.
     return math(build(spec, 1))
+
+
+_LINE_OPS = (
+    "<=", ">=", "!=", "->",
+    "≤", "≥", "≠", "→", "←", "↔", "⇒", "⇔", "⇌",
+    "+", "-", "−", "*", "/", "=", "<", ">", "±", "×", "÷", "·", ";", ",",
+)
+_LINE_OP_TEXT = {"<=": "≤", ">=": "≥", "!=": "≠", "->": "→", "-": "−"}
+_LINE_REL = frozenset(("=", "<", ">", "≤", "≥", "≠", "→", "←", "↔", "⇒", "⇔", "⇌", ";", ","))
+
+
+def parse_formula_line(source):
+    """Read one handwritten formula line into the existing formula data.
+
+    Bare letters are italic identifiers, quoted text is upright, ``_`` and
+    ``^`` attach scripts, ``/`` is a fraction, and ``sqrt(...)`` is a root.
+    Adjacent pieces with no operator stay in one row. This is not TeX.
+    """
+    if not isinstance(source, str):
+        raise ValueError("formula line requires text")
+    text = source.strip()
+    if not text or len(text.encode("utf-8")) > _MAX_BYTES:
+        raise ValueError("formula line requires nonempty text within the MathML byte limit")
+    parser = _LineParser(text)
+    spec = parser.relation()
+    parser.skip()
+    if parser.index != len(text):
+        raise ValueError("formula line has unread text")
+    formula(spec)
+    return spec
+
+
+def formula_line(source) -> str:
+    """Render one handwritten formula line as display MathML."""
+    return formula(parse_formula_line(source))
+
+
+class _LineParser:
+    def __init__(self, text):
+        self.text = text
+        self.index = 0
+
+    def skip(self):
+        while self.index < len(self.text) and self.text[self.index].isspace():
+            self.index += 1
+
+    def peek(self):
+        self.skip()
+        return self.text[self.index] if self.index < len(self.text) else ""
+
+    def take_op(self):
+        self.skip()
+        for op in _LINE_OPS:
+            if self.text.startswith(op, self.index):
+                self.index += len(op)
+                return _LINE_OP_TEXT.get(op, op)
+        return ""
+
+    def relation(self):
+        parts = [self.sum()]
+        while True:
+            mark = self.index
+            op = self.take_op()
+            if op not in _LINE_REL:
+                self.index = mark
+                break
+            parts.extend(({"op": op}, self.sum()))
+        return parts[0] if len(parts) == 1 else {"row": parts}
+
+    def sum(self):
+        parts = [self.juxt()]
+        while True:
+            mark = self.index
+            op = self.take_op()
+            if op not in ("+", "−", "±"):
+                self.index = mark
+                break
+            parts.extend(({"op": op}, self.juxt()))
+        return parts[0] if len(parts) == 1 else {"row": parts}
+
+    def juxt(self):
+        parts = [self.product()]
+        while self._starts_primary():
+            parts.append(self.product())
+        return parts[0] if len(parts) == 1 else {"row": parts}
+
+    def product(self):
+        node = self.unary()
+        parts = None
+        while True:
+            mark = self.index
+            op = self.take_op()
+            if op not in ("*", "/", "×", "÷", "·"):
+                self.index = mark
+                break
+            right = self.unary()
+            if op == "/":
+                if parts is not None:
+                    node = {"row": parts}
+                    parts = None
+                node = {"frac": [node, right]}
+            else:
+                if parts is None:
+                    parts = [node]
+                parts.extend(({"op": "×" if op == "*" else op}, right))
+                node = right
+        return {"row": parts} if parts is not None else node
+
+    def unary(self):
+        mark = self.index
+        op = self.take_op()
+        if op == "−":
+            return {"row": [{"op": "−"}, self.unary()]}
+        self.index = mark
+        return self.postfix()
+
+    def postfix(self):
+        node = self.primary()
+        sub = sup = None
+        while True:
+            mark = self.index
+            self.skip()
+            if self.index < len(self.text) and self.text[self.index] in "_^":
+                kind = self.text[self.index]
+                self.index += 1
+                script = self.script()
+                if kind == "_" and sub is None:
+                    sub = script
+                elif kind == "^" and sup is None:
+                    sup = script
+                else:
+                    raise ValueError("formula line repeats a script")
+            else:
+                self.index = mark
+                break
+        if sub is not None and sup is not None:
+            return {"subsup": [node, sub, sup]}
+        if sub is not None:
+            return {"sub": [node, sub]}
+        if sup is not None:
+            return {"sup": [node, sup]}
+        return node
+
+    def script(self):
+        self.skip()
+        if self.index < len(self.text) and self.text[self.index] == "(":
+            return self.primary()
+        if self.index < len(self.text) and self.text[self.index] in "+-−":
+            op = "−" if self.text[self.index] in "-−" else "+"
+            self.index += 1
+            return {"op": op}
+        return self.primary()
+
+    def primary(self):
+        self.skip()
+        if self.index >= len(self.text):
+            raise ValueError("formula line ended early")
+        char = self.text[self.index]
+        if char == "(":
+            self.index += 1
+            node = self.relation()
+            self.skip()
+            if self.index >= len(self.text) or self.text[self.index] != ")":
+                raise ValueError("formula line has an unclosed parenthesis")
+            self.index += 1
+            return node
+        if char == '"':
+            return self.quoted()
+        if char.isdigit() or (char == "." and self.index + 1 < len(self.text) and self.text[self.index + 1].isdigit()):
+            return self.number()
+        if char.isalpha():
+            name = self.name()
+            if name == "sqrt":
+                self.skip()
+                if self.index >= len(self.text) or self.text[self.index] != "(":
+                    raise ValueError("sqrt requires a parenthesized radicand")
+                return {"sqrt": self.primary()}
+            return name
+        raise ValueError("formula line has an unexpected character")
+
+    def quoted(self):
+        self.index += 1
+        end = self.text.find('"', self.index)
+        if end < 0 or end == self.index:
+            raise ValueError("formula line has an unclosed or empty quote")
+        text = self.text[self.index:end]
+        self.index = end + 1
+        return {"text": text}
+
+    def number(self):
+        start = self.index
+        while self.index < len(self.text) and (self.text[self.index].isdigit() or self.text[self.index] == "."):
+            self.index += 1
+        token = self.text[start:self.index]
+        if token.count(".") > 1 or token == ".":
+            raise ValueError("formula line has an invalid number")
+        return float(token) if "." in token else int(token)
+
+    def name(self):
+        start = self.index
+        while self.index < len(self.text) and self.text[self.index].isalpha():
+            self.index += 1
+        return self.text[start:self.index]
+
+    def _starts_primary(self):
+        char = self.peek()
+        return bool(char) and (char in "(\"" or char.isdigit() or char.isalpha() or char == ".")

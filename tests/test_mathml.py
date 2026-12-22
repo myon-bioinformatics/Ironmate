@@ -83,6 +83,36 @@ class MathMLExchangeTests(unittest.TestCase):
                                           + "x" * 16384 + '</annotation>'))
 
 
+class FormulaLineTests(unittest.TestCase):
+    def test_line_matches_the_existing_formula_tree(self):
+        cases = (
+            ("v_T = sqrt(v_0^2 - 4*g*R)",
+             {"row": [{"sub": ["v", "T"]}, {"op": "="},
+                      {"sqrt": {"row": [{"subsup": ["v", 0, 2]}, {"op": "−"},
+                                        {"row": [4, {"op": "×"}, "g", {"op": "×"}, "R"]}]}}]}),
+            ('"H"_2"O"', {"row": [{"sub": [{"text": "H"}, 2]}, {"text": "O"}]}),
+            ('"HCO"_3^-', {"subsup": [{"text": "HCO"}, 3, {"op": "−"}]}),
+            ("x_1/2", {"frac": [{"sub": ["x", 1]}, 2]}),
+            ("(a+b)/(c+d)", {"frac": [{"row": ["a", {"op": "+"}, "b"]},
+                                      {"row": ["c", {"op": "+"}, "d"]}]}),
+        )
+        for line, spec in cases:
+            with self.subTest(line=line):
+                self.assertEqual(m.parse_formula_line(line), spec)
+                self.assertEqual(m.formula_line(line), m.formula(spec))
+
+    def test_line_keeps_italic_and_upright_apart(self):
+        root = ET.fromstring(m.formula_line('"pH" = pK_a'))
+        tags = [node.tag.rsplit("}", 1)[-1] for node in root.iter()]
+        self.assertIn("mtext", tags)
+        self.assertEqual(m.mathml_text(m.formula_line('"Na"^+')), "Na⁺")
+
+    def test_bad_lines_are_refused(self):
+        for line in ("", "sqrt x", '"H', "x_", "x__2", "1..2", "x +"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                m.formula_line(line)
+
+
 class FormulaInputTests(unittest.TestCase):
     def test_scalars_and_operations_match_native_constructors(self):
         cases = (

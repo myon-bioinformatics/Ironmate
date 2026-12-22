@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     p_comp = sub.add_parser("compile-tracked", help="Compile all git-tracked Python sources")
     p_comp.set_defaults(func=_cmd_compile_tracked)
 
-    p_pytest = sub.add_parser("run-default-pytest", help="Run full follow-main pytest suite")
+    p_pytest = sub.add_parser("run-default-pytest", help="Run the default follow-main pytest suite (not heavy and not network)")
     p_pytest.add_argument("--junitxml", default="build/test-results/pytest-3.15.xml")
     p_pytest.add_argument("--npm-ci", action="store_true", help="Run npm ci first (the follow-main check)")
     p_pytest.set_defaults(func=_cmd_run_default_pytest)

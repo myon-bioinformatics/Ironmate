@@ -1578,7 +1578,7 @@ def main(argv=None):
     parser = ToolParser(prog="ironmate.py xml", tool="ironmate.py xml", description=__doc__)
     parser.add_argument("mode", choices=("extract", "edit", "diff", "to-json", "from-json", "to-toon", "from-toon", "to-nested", "from-nested", "profile", "inventory", "inspect-package", "mathml"))
     parser.add_argument("source", help="input file or - for stdin")
-    parser.add_argument("--part", help="exact XML member of a package (not from-json, from-toon, from-nested or mathml)")
+    parser.add_argument("--part", help="exact XML member of a package (not from-json, from-toon, from-nested, mathml or inspect-package)")
     parser.add_argument("--package-format", choices=("ooxml", "odf", "epub"),
                         help="package family for --part (default: ooxml)")
     parser.add_argument("--external-doctype", help="profile only: expected root of an inert external DTD")

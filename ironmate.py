@@ -1,4 +1,4 @@
-"""Unified CLI entry point for Ironmate Office document tools."""
+"""Unified CLI entry point for Ironmate markup and Office document tools."""
 from __future__ import annotations
 
 import argparse

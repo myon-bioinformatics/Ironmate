@@ -102,7 +102,7 @@ def main(argv=None):
     parser = ToolParser(description=__doc__, prog="ironmate.py layout", tool="ironmate.py layout")
     parser.add_argument('source', type=Path,help="PPTX to read")
     parser.add_argument('--rules', type=Path, required=True,help="TOML file with [[rules]] for rows, columns and grids")
-    parser.add_argument('--output', type=Path,help="PPTX to write")
+    parser.add_argument('--output', type=Path,help="PPTX to write (required unless --dry-run)")
     parser.add_argument('--dry-run', action='store_true',help="report the changes without writing")
     parser.add_json_flag()
     args = parser.parse_args(argv)

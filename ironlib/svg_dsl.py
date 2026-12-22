@@ -33,8 +33,8 @@ recommended default, not a requirement.
 
 CLI::
 
-    python shared/svg_dsl.py drawing.svg          # print canonical form
-    python shared/svg_dsl.py drawing.svg --check  # exit 1 on any error
+    python ironlib/svg_dsl.py drawing.svg          # print canonical form
+    python ironlib/svg_dsl.py drawing.svg --check  # exit 1 on any error
 """
 
 from __future__ import annotations

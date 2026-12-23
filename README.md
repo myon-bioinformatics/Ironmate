@@ -313,6 +313,16 @@ refuses a value that would not read back as the same value. The codec is
 `toon-format/toon-python`, pinned in `vendor.lock.json` under
 `vendor/toon_format/`; consumers vendor that package beside `ironlib`.
 
+- 🔢 `parse_toon(source, preserve_numbers=True)` keeps each number's spelling as `(token,)`, like `parse_json`.
+- ↔️ `dump_toon(value, delimiter="\t")` writes tab (or `|`) separated tables; the reader takes the delimiter from the headers.
+- 🔀 `parse_json_or_toon(source)` is the one reader for inputs that accept both: `{` is JSON, `[3]: …` is TOON, anything else is JSON first, then TOON.
+
+```sh
+python -S ironmate.py toon from-json rows.json --delimiter tab -o rows.toon  # 📜 JSON → TOON
+python -S ironmate.py toon to-json rows.toon --keep-numbers                 # JSON or TOON → JSON, numbers as written
+python -S ironmate.py toon check rows.toon                                  # ✅ {"ok":true,"root":"object","items":1}
+```
+
 ### Final Cut Pro XML interchange
 
 ```sh

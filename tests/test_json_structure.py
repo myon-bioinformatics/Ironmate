@@ -1,4 +1,5 @@
 """Exercise the stdlib reader without involving a renderer or an Office engine."""
+import json
 import math
 from io import BytesIO, StringIO
 
@@ -6,7 +7,7 @@ import pytest
 
 import random
 
-from ironlib.json_structure import dump_toon, iter_jsonl, parse_json, parse_toon
+from ironlib.json_structure import dump_toon, iter_jsonl, parse_json, parse_json_or_toon, parse_toon
 
 
 def test_native_and_exact_numbers_have_distinct_contracts():
@@ -91,3 +92,62 @@ def test_toon_strict_reading_fails_with_a_value_error(source):
 def test_toon_writer_refuses_what_would_not_read_back(value):
     with pytest.raises(ValueError):
         dump_toon(value)
+
+
+# 📜 TOON strengthened: number spelling, delimiters, one reader for JSON-or-TOON inputs, and the toon CLI.
+def test_toon_keeps_number_spelling_like_parse_json():
+    rng = random.Random()
+    spelled = f"{rng.randint(1, 9)}.{rng.randint(0, 999):03d}e-{rng.randint(1, 30)}"
+    text = f"exact: {spelled}\nbig: 123456789012345678901234567890\nrows[1]{{id,v}}:\n  1,{spelled}\n"
+    kept = parse_toon(text, preserve_numbers=True)
+    assert kept["exact"] == (spelled,) and kept["big"] == ("123456789012345678901234567890",)
+    assert kept["rows"] == [{"id": ("1",), "v": (spelled,)}]
+    assert parse_toon(text)["big"] == 123456789012345678901234567890
+    with pytest.raises(ValueError):
+        parse_toon("x: 1", preserve_numbers="yes")
+
+
+@pytest.mark.parametrize("delimiter", [",", "\t", "|"])
+def test_toon_writes_each_delimiter_and_reads_it_back(delimiter):
+    value = {"rows": [{"id": 1, "name": "A, b"}, {"id": 2, "name": "C|d"}], "tags": ["x", "y z"]}
+    text = dump_toon(value, delimiter=delimiter)
+    assert parse_toon(text) == value
+    assert (delimiter == "," and "rows[2]{id,name}:" in text) or f"[2{delimiter}]" in text
+    with pytest.raises(ValueError):
+        dump_toon(value, delimiter=";")
+
+
+@pytest.mark.parametrize("source, expected", [
+    ('{"a": [1, 2]}', {"a": [1, 2]}), ("[1, 2]", [1, 2]), ("[1]", [1]), ('"x"', "x"), ("7", 7),
+    ("a:\n  b: 1", {"a": {"b": 1}}), ("[3]: a,b,c", ["a", "b", "c"]),
+    ("[2]{id,name}:\n  1,A\n  2,B", [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]),
+    ('\ufeff"k k": 1', {"k k": 1}), (b"n[2\t]: 1\t2", {"n": [1, 2]}),
+])
+def test_json_or_toon_reads_either_spelling_of_the_same_value(source, expected):
+    assert parse_json_or_toon(source) == expected
+
+
+@pytest.mark.parametrize("source", ['{"a": 1,}', "[1, 2", "[2]: 1", "a: 1\na: 2", None])
+def test_json_or_toon_refuses_what_neither_reader_takes(source):
+    with pytest.raises(ValueError):
+        parse_json_or_toon(source)
+
+
+def test_toon_cli_converts_both_ways_and_checks(tmp_path, capsys):
+    from ironlib.json_structure import main
+
+    source = tmp_path / "rows.json"
+    source.write_text('{"rows": [{"id": 1, "v": 1.50}, {"id": 2, "v": 2e-7}]}', encoding="utf-8")
+    assert main(["from-json", str(source), "--delimiter", "tab"]) == 0
+    toon = capsys.readouterr().out
+    assert "rows[2\t]{id\tv}:" in toon
+    (tmp_path / "rows.toon").write_text(toon, encoding="utf-8")
+    assert main(["to-json", str(tmp_path / "rows.toon")]) == 0
+    assert json.loads(capsys.readouterr().out) == {"rows": [{"id": 1, "v": 1.5}, {"id": 2, "v": 2e-7}]}
+    (tmp_path / "kept.toon").write_text("v: 1.50\n", encoding="utf-8")
+    assert main(["to-json", str(tmp_path / "kept.toon"), "--keep-numbers"]) == 0
+    assert capsys.readouterr().out == '{"v":1.50}\n'
+    assert main(["check", str(tmp_path / "rows.toon")]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "root": "object", "items": 1}
+    (tmp_path / "bad.toon").write_text("a: 1\na: 2\n", encoding="utf-8")
+    assert main(["check", str(tmp_path / "bad.toon")]) == 2

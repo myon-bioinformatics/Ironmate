@@ -342,6 +342,64 @@ jobs:
       - name: Locate browser
         id: locate_browser
         run: python -S scripts/ci_checks.py locate-browser
+      # 🐺 Err-o-RoadRunner's sentinel watches the real conversion suite, 🎭 NagoyAction gates its observation and PythDRagoras
+      # judges each condition (ONTO: graph, SakAnalytics: proportions). Own sources follow main.
+      - name: Fetch the sentinel (Err-o-RoadRunner)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/Err-o-RoadRunner
+          ref: main
+          path: build/sentinel-deps/erroroadrunner
+          persist-credentials: false
+          sparse-checkout: |
+            /erroroadrunner.py
+            /errlib/
+            /pyproject.toml
+          sparse-checkout-cone-mode: false
+      - name: Fetch the gate (NagoyAction role-report)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/NagoyAction
+          ref: main
+          path: build/sentinel-deps/nagoyaction
+          persist-credentials: false
+          sparse-checkout: |
+            /nagoyaction.py
+            /nagoyalib/__init__.py
+            /nagoyalib/role_tests.py
+            /nagoyalib/parallel.py
+            /vendor/cli_args.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the graph provider (ONTO)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/ONTO
+          ref: main
+          path: build/sentinel-deps/onto
+          persist-credentials: false
+          sparse-checkout: |
+            /onto.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the condition judge (PythDRagoras)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/PythDRagoras
+          ref: main
+          path: build/sentinel-deps/pythdragoras
+          persist-credentials: false
+          sparse-checkout: |
+            /pythlib/conditions.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the proportion provider (SakAnalytics)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/SakAnalytics
+          ref: main
+          path: build/sentinel-deps/sakanalytics
+          persist-credentials: false
+          sparse-checkout: |
+            /sakalib/metrics.py
+          sparse-checkout-cone-mode: false
       - name: Record setup JUnit before tests
         if: ${{ !cancelled() }}
         env:
@@ -378,12 +436,38 @@ jobs:
           IRONMATE_TRACKING_TC_ROOT: build/ci-tracking/talkcompress
           IRONMATE_TRACKING_DW_ROOT: build/ci-tracking/dragowing
           IRONMATE_PPTX_REVIEW_OUT: build/test-results/pptx-web-review
+        # 🐺 A hang is stopped at 300 s, before the 15-minute job limit, with its last words kept; the exit code is pytest's.
         run: >-
+          python -S build/sentinel-deps/erroroadrunner/erroroadrunner.py run --timeout 300 --summary
+          --junit build/test-results/marp.xml
+          --report-json build/sentinel/sentinel.json --facts-json build/sentinel/sentinel-facts.json
+          --require "finishes=timed_out == false" --require "not_hung=hung == false"
+          --expect "keeps_talking=longest_silence_seconds < 120" --
           uv run --locked python -m pytest -q tests/test_marp_pptx.py tests/test_uno_roundtrip.py
           tests/test_pptx_web_review_fixture.py::test_real_pptx_tracking
           tests/test_pptx_web_review_fixture.py::test_real_xlsx_tracking
           tests/test_pptx_web_review_fixture.py::test_real_docx_tracking
           --junitxml=build/test-results/marp.xml
+      # 🎭 NagoyAction gates that observation on the propositions declared above; PythDRagoras judges each condition.
+      - name: Gate the conversion observation on its declared propositions
+        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}
+        run: >-
+          python -S build/sentinel-deps/nagoyaction/nagoyaction.py role-report build/sentinel/sentinel-facts.json
+          --observation run=build/sentinel/sentinel-facts.json
+          --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/marp"
+          --onto-source build/sentinel-deps/onto/onto.py
+          --pyth-source build/sentinel-deps/pythdragoras/pythlib/conditions.py
+          --saka-source build/sentinel-deps/sakanalytics/sakalib/metrics.py
+          --report build/sentinel/role-report.json
+      # Not junit-*: the collector's expected reports and artifact pattern stay as they are.
+      - name: Preserve sentinel observation
+        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sentinel-marp
+          path: build/sentinel/
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve Marp JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

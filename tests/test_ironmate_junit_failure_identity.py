@@ -368,6 +368,64 @@ def test_workflow_uses_locked_marp_tools():
     assert 'playwright' not in tools['dependencies']
 
 
+def _assert_marp_sentinel_gate(text):
+    # 🐺 Err-o-RoadRunner watches the one real conversion run; 🎭 NagoyAction gates the declared propositions on its observation.
+    import yaml
+
+    steps = yaml.load(text, Loader=yaml.BaseLoader)['jobs']['marp-integration']['steps']
+    deps, facts = 'build/sentinel-deps', 'build/sentinel/sentinel-facts.json'
+    suite = ('uv run --locked python -m pytest -q tests/test_marp_pptx.py tests/test_uno_roundtrip.py'
+             ' tests/test_pptx_web_review_fixture.py::test_real_pptx_tracking'
+             ' tests/test_pptx_web_review_fixture.py::test_real_xlsx_tracking'
+             ' tests/test_pptx_web_review_fixture.py::test_real_docx_tracking'
+             ' --junitxml=build/test-results/marp.xml')
+    observed = "${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}"
+    run = next(i for i, s in enumerate(steps) if s.get('name') == 'Run real Markdown to Marp to PPTX and history integration')
+    assert steps[run]['run'].strip() == (  # default --exit-mode child: the step's exit code is pytest's
+        f'python -S {deps}/erroroadrunner/erroroadrunner.py run --timeout 300 --summary'
+        f' --junit build/test-results/marp.xml --report-json build/sentinel/sentinel.json --facts-json {facts}'
+        ' --require "finishes=timed_out == false" --require "not_hung=hung == false"'
+        f' --expect "keeps_talking=longest_silence_seconds < 120" -- {suite}')
+    gate, keep, junit = steps[run + 1:run + 4]
+    assert gate['if'] == keep['if'] == observed and 'continue-on-error' not in gate
+    assert gate['run'].strip() == (
+        f'python -S {deps}/nagoyaction/nagoyaction.py role-report {facts} --observation run={facts}'
+        ' --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/marp"'
+        f' --onto-source {deps}/onto/onto.py --pyth-source {deps}/pythdragoras/pythlib/conditions.py'
+        f' --saka-source {deps}/sakanalytics/sakalib/metrics.py --report build/sentinel/role-report.json')
+    # Not junit-*: the collector's expected reports and artifact pattern stay exact.
+    assert keep['uses'].startswith('actions/upload-artifact@')
+    assert keep['with'] == {'name': 'sentinel-marp', 'path': 'build/sentinel/', 'if-no-files-found': 'error', 'retention-days': '14'}
+    assert junit['name'] == 'Preserve Marp JUnit' and junit['if'] == 'always()'
+    providers = {s['with']['repository']: s['with'] for s in steps[:run]
+                 if s.get('with', {}).get('path', '').startswith(deps + '/')}
+    assert sorted(providers) == [f'myon-bioinformatics/{name}' for name in (
+        'Err-o-RoadRunner', 'NagoyAction', 'ONTO', 'PythDRagoras', 'SakAnalytics')]
+    for provider in providers.values():  # 🔁 own sources follow main; only the files the two commands load
+        assert provider['ref'] == 'main' and provider['persist-credentials'] == 'false'
+        assert provider['sparse-checkout'].strip() and provider['sparse-checkout-cone-mode'] == 'false'
+
+
+def test_marp_suite_runs_under_the_sentinel_and_its_propositions_gate_the_job():
+    text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    _assert_marp_sentinel_gate(text)
+    assert 'build/' in (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+    gate_if = ("      - name: Gate the conversion observation on its declared propositions\n"
+               "        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}")
+    for old, new in (
+            (' --require "not_hung=hung == false"', ''),
+            ('run --timeout 300 --summary', 'run --timeout 300 --summary --exit-mode signal'),
+            (gate_if, gate_if + '\n        continue-on-error: true'),
+            ('--observation run=build/sentinel/sentinel-facts.json', '--observation run=build/other.json'),
+            ('name: sentinel-marp', 'name: junit-sentinel-marp'),
+            ('          --junitxml=build/test-results/marp.xml\n', '          --junitxml=build/test-results/marp.xml || true\n'),
+            ('repository: myon-bioinformatics/PythDRagoras\n          ref: main', 'repository: myon-bioinformatics/PythDRagoras\n          ref: v1')):
+        mutated = text.replace(old, new)
+        assert mutated != text, old
+        with pytest.raises(AssertionError):
+            _assert_marp_sentinel_gate(mutated)
+
+
 def test_locked_marp_tools_keep_security_overrides_scoped():
     tools = json.loads((ROOT / 'scripts/marp-tools/package.json').read_text())
     lock = json.loads((ROOT / 'scripts/marp-tools/package-lock.json').read_text())

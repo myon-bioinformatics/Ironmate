@@ -8,10 +8,12 @@ Examples:
   python -S onto.py rotate graph.json --quarter-turns 1
   python -S onto.py mask graph.json --node food:11288 --key name
   python -S onto.py perturb graph.json --mode dangling-edge
+  python -S onto.py order graph.toon --format toon   # 📜 TOON in and out
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -227,6 +229,44 @@ def _otl(args):
     ).returncode
 
 
+def _ironmate():
+    """📜 Ironmate's JSON/TOON reader and writer (vendor/ironmate, pinned in vendor.lock.json); None without it."""
+    path = Path(__file__).resolve().parent / "vendor/ironmate/ironlib/json_structure.py"
+    module = sys.modules.get("onto_ironmate_json_structure")
+    if module is None and path.is_file():
+        spec = importlib.util.spec_from_file_location("onto_ironmate_json_structure", path)
+        module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[spec.name]
+            raise
+    return module
+
+
+def _read_graph(text: str):
+    """nodes/edges as JSON or TOON; JSON alone where the vendored reader is not shipped (installed wheel)."""
+    reader = _ironmate()
+    if reader is not None:
+        return reader.parse_json_or_toon(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{exc} (TOON input needs a source checkout with vendor/ironmate)") from exc
+
+
+def _dump(result, form: str) -> str:
+    """JSON (default) or TOON text of a JSON-shaped result; strings (Mermaid) stay as they are."""
+    if isinstance(result, str):
+        return result
+    if form == "json":
+        return json.dumps(result, ensure_ascii=False, indent=2)
+    writer = _ironmate()
+    if writer is None:
+        raise ValueError("--format toon needs a source checkout with vendor/ironmate")
+    return writer.dump_toon(json.loads(json.dumps(result))).removesuffix("\n")
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["exchange"]:
@@ -253,7 +293,9 @@ def main(argv=None):
     versions.add_argument("--json", action="store_true", help="print JSON rather than text")
     for action in ("build", "concept-view", "concept-memberships", "focus", "slice", "rotate", "mask", "perturb", "mermaid", "cycles", "order", "dependencies", "owl", "shacl"):
         cmd = commands.add_parser(action)
-        cmd.add_argument("graph", type=Path, help=("RDF file (.ttl, .nt, .rdf)" if action in ("owl", "shacl") else "nodes/edges JSON; - for stdin"))
+        cmd.add_argument("graph", type=Path, help=("RDF file (.ttl, .nt, .rdf)" if action in ("owl", "shacl") else "nodes/edges JSON or 📜 TOON; - for stdin"))
+        if action != "mermaid":
+            cmd.add_argument("--format", choices=("json", "toon"), default="json", help="📤 output: json or 📜 toon")
         if action == "dependencies":
             cmd.add_argument("--relation", required=True, help="inspect duplicates and alternate paths for this relation")
         if action == "shacl":
@@ -295,16 +337,15 @@ def main(argv=None):
             from ontolib import ontology
             rdf = ontology.read_graph(args.graph)
             if args.action == "owl":
-                result = ontology.named_axioms(rdf)
-                print(json.dumps(result, ensure_ascii=False, indent=2))
+                print(_dump(ontology.named_axioms(rdf), args.format))
                 return 0
             from ontolib import shacl
             result = shacl.check(rdf, ontology.read_graph(args.shapes), inference=args.inference)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print(_dump(result, args.format))
             return 0 if result["conforms"] else 1
         from ontolib import knowledgegraph as kg
 
-        graph = json.load(sys.stdin) if args.graph == Path("-") else json.loads(args.graph.read_text(encoding="utf-8"))
+        graph = _read_graph(sys.stdin.read() if args.graph == Path("-") else args.graph.read_text(encoding="utf-8"))
         if args.action == "build":
             result = kg.build_graph(graph["nodes"], graph["edges"], schema=graph.get("schema"))
         elif args.action == "concept-view":
@@ -332,9 +373,10 @@ def main(argv=None):
         else:
             from ontolib.graph_algorithms import topological_order
             result = topological_order(graph["edges"])
+        text = _dump(result, getattr(args, "format", "json"))
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError, json.JSONDecodeError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
-    print(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=2))
+    print(text)
     return 0
 
 

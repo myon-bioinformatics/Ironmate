@@ -91,6 +91,7 @@ __all__ = [
     "markdown_to_email",
     "markdown_to_man",
     "markdown_to_terminal",
+    "markdown_to_plain_text",
     "markdown_to_slack_mrkdwn",
     "slack_mrkdwn_to_markdown",
     "chat_messages_to_markdown",
@@ -237,7 +238,8 @@ SUPPORTED = {
         "escape-injection safe, color=False for pipes; fences drawn by the caller's "
         "fence_renderers, the same hook as markdown_to_html (e.g. ascii_artist figures as text); "
         "footnotes collected at the end, :::details as ▸ summary + indented body, "
-        "inline/display math as plain-text approximations)",
+        "inline/display math as plain-text approximations), Markdown -> plain text (markers dropped, "
+        "links as words (url), fenced code kept)",
         "dialects: Markdown <-> Slack mrkdwn / Org-mode / MediaWiki / Jira wiki on the markdown lite "
         "subset (headings, lines, fences, nested lists, quotes, rules, bold/italic/strike/code/links); "
         "LLM chat messages <-> ## Role sections (string content, known roles, ambiguity rejected)",
@@ -7219,6 +7221,56 @@ def _lite_plain(tokens: list[tuple[Any, ...]]) -> str:
         else:
             parts.append(_lite_plain(token[1]))
     return "".join(parts)
+
+
+def markdown_to_plain_text(content: str) -> str:
+    """Markdown as plain text, for a clipboard, a notification or a search index (one-way).
+
+    The public face of the lite writers' plain flattening: block markers go (``#``, ``>``, list marks and task
+    boxes, fence lines, rules), inline marks are unwrapped (bold, italic, strike, code), an image is its alt text
+    and a link is its words, followed by `` (url)`` when they differ. Fenced code is kept as written, a nested item
+    keeps two spaces per level, tables stay as their pipe lines, and lines end with ``\\n`` (none for empty input).
+    The rich counterparts are :func:`markdown_to_terminal` (``color=False`` for a decorated layout) and
+    :func:`markdown_to_html`.
+
+    >>> markdown_to_plain_text("# T\\n> **b** [l](u)\\n- [x] `c`\\n```py\\nkeep **this**\\n```")
+    'T\\nb l (u)\\nc\\nkeep **this**\\n'
+    """
+    if not isinstance(content, str):
+        raise TypeError("markdown_to_plain_text expects text")
+
+    def flat(tokens: list[tuple[Any, ...]]) -> str:
+        parts: list[str] = []
+        for token in tokens:
+            if token[0] == "link":
+                label = flat(token[1])
+                parts.append(label if _lite_plain(token[1]) == token[2] else f"{label} ({token[2]})" if label else token[2])
+            elif token[0] in {"text", "code", "image"}:
+                parts.append(token[1])
+            else:
+                parts.append(flat(token[1]))
+        return "".join(parts)
+
+    out: list[str] = []
+    for block in _lite_blocks(content):
+        kind = block[0]
+        if kind == "code":
+            out.extend(block[2].split("\n"))
+        elif kind in {"blank", "hr"}:
+            out.append("")
+        elif kind == "heading":
+            out.append(flat(_lite_inline(block[2])))
+        elif kind == "list":
+            out.append("  " * block[2] + flat(_lite_inline(re.sub(r"^\[[ xX]\][ \t]+", "", block[3]))))
+        elif kind == "quote":
+            text = block[1]
+            while (inner := _LITE_QUOTE_RE.match(text)):
+                text = inner.group(1)
+            out.append(flat(_lite_inline(text)))
+        else:
+            out.append(flat(_lite_inline(block[1])))
+    text = "\n".join(out).strip("\n")
+    return text + "\n" if text else ""
 
 
 # === SECTION: system formats ===

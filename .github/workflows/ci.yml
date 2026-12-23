@@ -298,7 +298,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             dragowing.py
-            vendor/tools/stdlib_min/plotly_min.py
+            draglib/plotly_min.py
           sparse-checkout-cone-mode: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         id: setup_uv

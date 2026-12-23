@@ -386,40 +386,43 @@ def _assert_marp_sentinel_gate(text):
         f' --junit build/test-results/marp.xml --report-json build/sentinel/sentinel.json --facts-json {facts}'
         ' --require "finishes=timed_out == false" --require "not_hung=hung == false"'
         f' --expect "keeps_talking=longest_silence_seconds < 120" -- {suite}')
-    gate, keep, junit = steps[run + 1:run + 4]
-    assert gate['if'] == keep['if'] == observed and 'continue-on-error' not in gate
-    assert gate['run'].strip() == (
-        f'python -S {deps}/nagoyaction/nagoyaction.py role-report {facts} --observation run={facts}'
-        ' --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/marp"'
-        f' --onto-source {deps}/onto/onto.py --pyth-source {deps}/pythdragoras/pythlib/conditions.py'
-        f' --saka-source {deps}/sakanalytics/sakalib/metrics.py --report build/sentinel/role-report.json')
-    # Not junit-*: the collector's expected reports and artifact pattern stay exact.
-    assert keep['uses'].startswith('actions/upload-artifact@')
-    assert keep['with'] == {'name': 'sentinel-marp', 'path': 'build/sentinel/', 'if-no-files-found': 'error', 'retention-days': '14'}
+    # 🤝 The parent's shared action fetches the five providers and runs the gate; its own contents are pinned by the parent's tests.
+    shared = 'myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main'
+    gate, junit = steps[run + 1:run + 3]
+    assert gate['name'] == 'Gate and preserve the suite observation'
+    assert gate['if'] == observed and 'continue-on-error' not in gate
+    assert gate['uses'] == shared
+    # Not junit-*: the collector's expected reports and artifact pattern stay exact. Defaults: build/sentinel-deps, build/sentinel.
+    assert gate['with'] == {'stage': 'gate', 'scope': '${{ github.run_id }}/attempt-${{ github.run_attempt }}/marp',
+                            'artifact': 'sentinel-marp'}
     assert junit['name'] == 'Preserve Marp JUnit' and junit['if'] == 'always()'
-    providers = {s['with']['repository']: s['with'] for s in steps[:run]
-                 if s.get('with', {}).get('path', '').startswith(deps + '/')}
-    assert sorted(providers) == [f'myon-bioinformatics/{name}' for name in (
-        'Err-o-RoadRunner', 'NagoyAction', 'ONTO', 'PythDRagoras', 'SakAnalytics')]
-    for provider in providers.values():  # 🔁 own sources follow main; only the files the two commands load
-        assert provider['ref'] == 'main' and provider['persist-credentials'] == 'false'
-        assert provider['sparse-checkout'].strip() and provider['sparse-checkout-cone-mode'] == 'false'
+    callers = [i for i, s in enumerate(steps) if 'actions/sentinel@' in s.get('uses', '')]
+    fetch = steps[callers[0]]
+    assert callers == [callers[0], run + 1] and callers[0] < run
+    assert fetch['name'] == 'Fetch the sentinel and its gate providers'
+    assert fetch['uses'] == shared and fetch['with'] == {'stage': 'fetch'} and 'if' not in fetch and 'continue-on-error' not in fetch
 
 
 def test_marp_suite_runs_under_the_sentinel_and_its_propositions_gate_the_job():
     text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     _assert_marp_sentinel_gate(text)
     assert 'build/' in (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
-    gate_if = ("      - name: Gate the conversion observation on its declared propositions\n"
+    gate_if = ("      - name: Gate and preserve the suite observation\n"
                "        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}")
+    shared = '        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main\n'
     for old, new in (
             (' --require "not_hung=hung == false"', ''),
             ('run --timeout 300 --summary', 'run --timeout 300 --summary --exit-mode signal'),
             (gate_if, gate_if + '\n        continue-on-error: true'),
-            ('--observation run=build/sentinel/sentinel-facts.json', '--observation run=build/other.json'),
-            ('name: sentinel-marp', 'name: junit-sentinel-marp'),
+            (gate_if, gate_if.replace('!cancelled() && ', '')),
+            ('          stage: gate\n', '          stage: gate\n          observation: build/other\n'),
+            ('/attempt-${{ github.run_attempt }}/marp\n', '/marp\n'),
+            ('artifact: sentinel-marp', 'artifact: junit-sentinel-marp'),
             ('          --junitxml=build/test-results/marp.xml\n', '          --junitxml=build/test-results/marp.xml || true\n'),
-            ('repository: myon-bioinformatics/PythDRagoras\n          ref: main', 'repository: myon-bioinformatics/PythDRagoras\n          ref: v1')):
+            (shared + '        with:\n          stage: fetch\n', shared + '        with:\n          stage: gate\n'),
+            ('          stage: fetch\n', '          stage: fetch\n          path: build/other-deps\n'),
+            (shared + '        with:\n          stage: fetch\n', shared.replace('@main', '@v1') + '        with:\n          stage: fetch\n'),
+            (shared + '        with:\n          stage: gate\n', shared.replace('@main', '@v1') + '        with:\n          stage: gate\n')):
         mutated = text.replace(old, new)
         assert mutated != text, old
         with pytest.raises(AssertionError):

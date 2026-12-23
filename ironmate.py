@@ -15,6 +15,7 @@ SUBCOMMANDS = {
     "xlsx": ("ironlib.xlsx_csv", "Convert CSV/spec to XLSX or exchange matrix JSON and XLSX"),
     "html": ("ironlib.html_document", "Inventory, reorder and remove elements in an HTML document"),
     "xml": ("ironlib.xml_structure", "Extract, edit, compare and convert native XML/OOXML structures"),
+    "toon": ("ironlib.json_structure", "Convert JSON ⇄ TOON and check TOON documents"),
     "tests": ("ironlib.ironmate_tests", "Show how to run Ironmate tests"),
 }
 

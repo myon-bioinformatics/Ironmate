@@ -75,6 +75,64 @@ def test_toon_round_trips_the_json_model_and_reads_tables():
     assert parse_toon(text) == value == parse_toon(text.encode("utf-8"))
 
 
+@pytest.mark.parametrize("first", ("draw", "nagoya"))
+@pytest.mark.parametrize("mutation", ("none", "decoder", "missing", "extra", "mixed-origin"))
+def test_two_consumers_use_only_one_identical_pinned_toon_codec(tmp_path, first, mutation):
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for name in ("draw", "nagoya"):
+        vendor = tmp_path / name / "vendor"
+        (vendor / "ironlib").mkdir(parents=True)
+        shutil.copyfile(root / "ironlib/json_structure.py", vendor / "ironlib/json_structure.py")
+        shutil.copytree(root / "vendor/toon_format", vendor / "toon_format",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    # Use isolated interpreters; never clear or register an alias for the
+    # canonical codec in the test runner's shared module registry.
+    code = r"""
+import importlib.util, sys
+from pathlib import Path
+root, first, mutation = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+second = "nagoya" if first == "draw" else "draw"
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, root / name / "vendor/ironlib/json_structure.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+a, b = load(first), load(second)
+value = {"rows": [{"x": 1, "text": "日本語"}, {"x": 2, "text": None}]}
+encoded = a.dump_toon(value)
+codec = sys.modules["toon_format"]
+family = {name: mod for name, mod in sys.modules.items() if name == "toon_format" or name.startswith("toon_format.")}
+assert a.parse_toon(encoded) == value
+other = root / second / "vendor/toon_format"
+if mutation == "decoder":
+    with (other / "_decoder.py").open("a") as out: out.write("\n# not the pinned bytes\n")
+elif mutation == "missing":
+    (other / "_decoder.py").unlink()
+elif mutation == "extra":
+    (other / "extra.py").write_text("# not part of the pinned codec")
+elif mutation == "mixed-origin":
+    sys.modules["toon_format._decoder"].__file__ = str(other / "_decoder.py")
+if mutation == "none":
+    assert b.parse_toon(encoded) == value
+    assert b.dump_toon(value) == encoded
+    assert b._toon() is codec
+else:
+    for operation in (lambda: b.parse_toon(encoded), lambda: b.dump_toon(value)):
+        try: operation()
+        except RuntimeError as exc: assert str(exc) == "unexpected TOON codec"
+        else: raise AssertionError("unverified codec accepted")
+assert {name: mod for name, mod in sys.modules.items() if name == "toon_format" or name.startswith("toon_format.")} == family
+"""
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(tmp_path), first, mutation],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def test_toon_keeps_random_small_numbers():
     # A×10^-N with A and N drawn at random, not a hand-picked 1e-3 ladder.
     rng = random.Random()

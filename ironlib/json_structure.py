@@ -92,6 +92,36 @@ def iter_jsonl(lines, *, skip_blank=False, preserve_numbers=False):
 # A studio original is one TOON document; parse_toon and dump_toon are its only reader and writer, so every
 # consumer reads the same grammar. Found beside this file's package either way it is laid out: ``vendor/toon_format``
 # from Ironmate's root, ``toon_format`` beside a vendored ``ironlib``.
+def _same_toon_source(module, package):
+    """Allow a single already-imported codec only when its complete source is identical.
+
+    Independent fixed-SHA consumers can ship the exact same codec at different
+    checkout paths (for example DRAW and NagoyAction in Aoi). Do not load two
+    copies or accept a mixed package. Keep the path fast path for one consumer.
+    """
+    try:
+        loaded = Path(module.__file__).resolve()
+        expected = package.resolve()
+        if loaded == expected:
+            return True
+        if loaded.name != "__init__.py" or [Path(p).resolve() for p in module.__path__] != [loaded.parent]:
+            return False
+        wanted = {p.name: p for p in expected.parent.glob("*.py")}
+        actual = {p.name: p for p in loaded.parent.glob("*.py")}
+        if wanted.keys() != actual.keys() or any(actual[name].read_bytes() != path.read_bytes() for name, path in wanted.items()):
+            return False
+        # The source comparison alone cannot detect a submodule imported from
+        # another checkout. Verify the origin of every loaded child as well.
+        for name, child in tuple(sys.modules.items()):
+            if name.startswith("toon_format."):
+                source = actual.get(name.removeprefix("toon_format.") + ".py")
+                if source is None or Path(child.__file__).resolve() != source.resolve():
+                    return False
+        return True
+    except (AttributeError, OSError, TypeError, ValueError):
+        return False
+
+
 def _toon():
     here = Path(__file__).resolve().parents[1]
     package = next((path for path in (here / "vendor/toon_format/__init__.py", here / "toon_format/__init__.py")
@@ -100,7 +130,7 @@ def _toon():
         raise FileNotFoundError("pinned TOON codec is missing")
     module = sys.modules.get("toon_format")
     if module is not None:
-        if Path(module.__file__).resolve() != package.resolve():
+        if not _same_toon_source(module, package):
             raise RuntimeError("unexpected TOON codec")
         return module
     spec = importlib.util.spec_from_file_location("toon_format", package, submodule_search_locations=[str(package.parent)])

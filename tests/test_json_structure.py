@@ -7,7 +7,7 @@ import pytest
 
 import random
 
-from ironlib.json_structure import dump_toon, iter_jsonl, parse_json, parse_json_or_toon, parse_toon
+from ironlib.json_structure import dump_toon, fix_toon, iter_jsonl, parse_json, parse_json_or_toon, parse_toon
 
 
 def test_native_and_exact_numbers_have_distinct_contracts():
@@ -209,3 +209,56 @@ def test_toon_cli_converts_both_ways_and_checks(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"ok": True, "root": "object", "items": 1}
     (tmp_path / "bad.toon").write_text("a: 1\na: 2\n", encoding="utf-8")
     assert main(["check", str(tmp_path / "bad.toon")]) == 2
+
+
+# 🔧 fix_toon: slips with one meaning are repaired and named; the rest stay errors with a line and a hint.
+@pytest.mark.parametrize("source, fixed, value", [
+    ('name: ""Ada""', 'name: "Ada"', {"name": "Ada"}),
+    ('name: "Ada', 'name: "Ada"', {"name": "Ada"}),
+    ("n[2]: a,b,c", "n[3]: a,b,c", {"n": ["a", "b", "c"]}),
+    ("r[3\t]{a\tb}:\n  1\t2\n  3\t4", "r[2\t]{a\tb}:\n  1\t2\n  3\t4", {"r": [{"a": 1, "b": 2}, {"a": 3, "b": 4}]}),
+])
+def test_fix_toon_repairs_one_meaning_slips_and_names_the_line(source, fixed, value):
+    text, notes = fix_toon(source)
+    assert text == fixed and parse_toon(text) == value
+    assert notes and notes[0].startswith("line 1: ")
+
+
+@pytest.mark.parametrize("source", ['x: "1"\ny: ""\nz: "  a "\nw: "true"\nv: "a: b"\nu: "-3"', 'name: "Ada"\n"k k": "x,y"'])
+def test_fix_toon_keeps_documents_that_read_and_the_quotes_that_carry_meaning(source):
+    assert fix_toon(source) == (source, [])
+    assert parse_toon(source) == parse_toon(fix_toon(source)[0])
+
+
+@pytest.mark.parametrize("source, hint", [
+    ("r[2]{a,b}:\n  1,2,3\n  3,4", "line 2"), ("a:\n   b: 1", "indent by 2"), ("a: 1\na: 2", "each key once"),
+    ('t[2]: "a,b', "close the quote"), ('k: "x"y', "one pair of quotes"),
+])
+def test_fix_toon_refuses_what_has_more_than_one_meaning(source, hint):
+    with pytest.raises(ValueError, match=hint):
+        fix_toon(source)
+
+
+def test_fix_toon_points_at_look_alikes_without_changing_them():
+    source = "title: “Hi”\nx: 'y'\nnote: a：b"
+    text, notes = fix_toon(source)
+    assert text == source and [note.split(":")[0] for note in notes] == ["line 1", "line 2"]
+    assert fix_toon("name：Ada") == ("name：Ada", [fix_toon("name：Ada")[1][0]])  # a one-line document is plain text
+
+
+def test_fix_toon_turns_a_full_width_colon_into_the_key_it_was_meant_to_be():
+    text, notes = fix_toon("id: 1\nname：Ada\ntags[1]：x")
+    assert parse_toon(text) == {"id": 1, "name": "Ada", "tags": ["x"]} and len(notes) == 2
+
+
+def test_toon_check_fix_cli_writes_the_repair_and_lists_it(tmp_path, capsys):
+    from ironlib.json_structure import main
+
+    (tmp_path / "rows.toon").write_text('rows[1]{id,name}:\n  1,Ada\n  2,Bob\nnote: ""hi""\n', encoding="utf-8")
+    assert main(["check", str(tmp_path / "rows.toon")]) == 2
+    assert "--fix can repair it" in capsys.readouterr().err
+    assert main(["check", str(tmp_path / "rows.toon"), "--fix"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == 'rows[2]{id,name}:\n  1,Ada\n  2,Bob\nnote: "hi"\n'
+    assert "🔧 line 1:" in captured.err and "🔧 line 4:" in captured.err
+    assert main(["to-json", str(tmp_path / "rows.toon"), "--fix"]) == 2

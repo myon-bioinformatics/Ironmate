@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check, and only with --install apply, plain-text apt package lists (Debian/Ubuntu).
+"""Check plain-text apt package lists (Debian/Ubuntu); apply them with --install, --download-only or --background.
 
 The list files are the single source of truth: one package per line, ``name`` or
 ``name=version``, whole-line ``#`` comments only. A Dockerfile can read the same
@@ -309,7 +309,7 @@ def main(argv=None, *, os_release=...):
     parser.add_argument("--list", action="append", required=True, metavar="FILE",
                         help="package list file (one group); repeat for several groups")
     parser.add_argument("--install", action="store_true",
-                        help="apt-get update + install what is missing (default: report only)")
+                        help="apt-get update + install what is missing (default: report only; --state may skip update)")
     parser.add_argument("--no-remove", action="store_true",
                         help="simulate first and refuse package removals during the real install")
     parser.add_argument("--download-only", action="store_true",
@@ -317,11 +317,11 @@ def main(argv=None, *, os_release=...):
     parser.add_argument("--background", action="store_true",
                         help="run --download-only detached and return at once (needs --state)")
     parser.add_argument("--state", metavar="FILE",
-                        help="state of a background download: --background creates it, --install waits on it")
+                        help="state of a download: --background creates it, --download-only writes it, --install waits on it")
     parser.add_argument("--strict", action="store_true",
                         help="exit 2 when apt-get/dpkg-query is missing or no package is listed")
     parser.add_argument("--receipt", metavar="FILE", help="write the JSON report to this new file")
-    parser.add_argument("--log", metavar="FILE", help="keep apt output in this new file (with --install)")
+    parser.add_argument("--log", metavar="FILE", help="keep apt output in this new file (with --install or --download-only)")
     parser.add_argument("--archives", metavar="DIR",
                         help="keep downloaded .deb files in DIR for a CI cache (with --install/--download-only/--background)")
     parser.add_argument("--github-output", metavar="FILE",

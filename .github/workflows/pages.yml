@@ -6,13 +6,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "docs/guide.page.json"
+      - "docs/guide.page.toon"
       - "docs/evidence/browser.gif"
       - "docs/assets/phone-slides.gif"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
-      - "docs/guide.page.json"
+      - "docs/guide.page.toon"
       - "docs/evidence/browser.gif"
       - "docs/assets/phone-slides.gif"
       - ".github/workflows/pages.yml"
@@ -35,7 +35,7 @@ jobs:
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-pages-static.yml@main
     with:
       artifact_path: _site
-      guide_page: docs/guide.page.json
+      guide_page: docs/guide.page.toon
       guide_brand: Ironmate
       guide_assets: >-
         docs/evidence/browser.gif=demos/browser.gif

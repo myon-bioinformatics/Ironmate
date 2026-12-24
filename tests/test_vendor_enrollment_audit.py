@@ -33,9 +33,10 @@ def module(monkeypatch):
 
 def run_audit(tmp_path, monkeypatch, tools):
     audit, calls = module(monkeypatch)
-    catalog = tmp_path / 'catalog.json'
+    from ironlib.json_structure import dump_toon
+    catalog = tmp_path / 'vendor-catalog.toon'  # 📜 the parent's catalog original
     lock = tmp_path / 'lock.json'
-    catalog.write_text(json.dumps(dict(schema='vendor-catalog/1', tools=[dict(reason='test recommendation', **tool) for tool in tools])))
+    catalog.write_text(dump_toon(dict(schema='vendor-catalog/1', tools=[dict(reason='test recommendation', **tool) for tool in tools])), encoding='utf-8')
     lock.write_text(json.dumps(dict(schema='vendor-lock/1', files=[])))
     original = lock.read_bytes()
     rows = audit.audit(catalog, lock, tmp_path / 'out')
@@ -128,11 +129,11 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     checkout = parent_checkouts[0]
     assert checkout['with']['path'] == '.vendor-audit-tools'
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
-    assert {'vendor-catalog.json', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
+    assert {'/vendor-catalog.*', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
             '/vendor-consumers.*'} <= set(checkout['with']['sparse-checkout'].splitlines())
     assert not any(s.get('name', '').startswith('Compare parent') for s in steps)
     audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
-    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.json'
+    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.*'
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
     assert network_step["run"] == "uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py"
     assert network_step["env"] == {

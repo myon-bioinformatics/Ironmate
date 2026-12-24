@@ -262,3 +262,26 @@ def test_toon_check_fix_cli_writes_the_repair_and_lists_it(tmp_path, capsys):
     assert captured.out == 'rows[2]{id,name}:\n  1,Ada\n  2,Bob\nnote: "hi"\n'
     assert "🔧 line 1:" in captured.err and "🔧 line 4:" in captured.err
     assert main(["to-json", str(tmp_path / "rows.toon"), "--fix"]) == 2
+
+
+@pytest.mark.parametrize("source,fixed", [
+    ('name: "Ada  ', 'name: "Ada  "'),
+    ('name: "Ada  \r\n', 'name: "Ada  "\r\n'),
+])
+def test_fix_toon_preserves_the_unterminated_strings_whitespace(source, fixed):
+    repaired, notes = fix_toon(source)
+    assert repaired == fixed and notes
+    assert parse_toon(repaired) == {"name": "Ada  "}
+
+
+@pytest.mark.parametrize("source", ['{"x":1,"x":2}', '[1,NaN]', '{"x":1e999}'])
+def test_toon_check_fix_does_not_reinterpret_invalid_json_as_toon(tmp_path, capsys, source):
+    from ironlib.json_structure import main
+
+    path = tmp_path / "bad.json"
+    path.write_text(source, encoding="utf-8")
+    for extra in ([], ["--fix"]):
+        assert main(["check", str(path), *extra]) == 2
+        captured = capsys.readouterr()
+        assert "--fix can repair" not in captured.err and not captured.out
+    assert path.read_text(encoding="utf-8") == source

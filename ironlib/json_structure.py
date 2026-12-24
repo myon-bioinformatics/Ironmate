@@ -251,7 +251,7 @@ def fix_toon(source):
     lines, notes = text.split("\n"), []
     for _ in range(len(lines) + 8):
         try:
-            _toon().loads("\n".join(lines), strict=True)
+            parse_toon("\n".join(lines))
             break
         except ValueError as exc:
             number, msg = getattr(exc, "line", None), getattr(exc, "msg", str(exc))
@@ -291,7 +291,7 @@ def _toon_fix_line(row, msg):
     if "Unterminated string" in msg:
         head, quote, rest = row.rpartition('"')
         if quote and head.count('"') % 2 == 0 and not any(mark in rest for mark in ",\t|"):
-            return row.rstrip() + '"'
+            return row.removesuffix("\r") + '"' + ("\r" if row.endswith("\r") else "")
     return None
 
 
@@ -326,6 +326,9 @@ def main(argv=None):
             if args.mode != "check":
                 raise ValueError("--fix applies to check only")
             fixed, notes = fix_toon(raw)
+            # A JSON-looking original must still pass the mixed reader's strict
+            # JSON-only boundary; the TOON parser alone can accept it as text.
+            parse_json_or_toon(fixed)
             for note in notes:
                 print("🔧 " + note, file=sys.stderr)
             result = fixed if fixed.endswith("\n") else fixed + "\n"
@@ -336,7 +339,10 @@ def main(argv=None):
                 value = parse_json_or_toon(raw, preserve_numbers=args.keep_numbers and args.mode == "to-json")
             except ValueError as exc:
                 try:
-                    fix_toon(raw)
+                    fixed, _notes = fix_toon(raw)
+                    if fixed == raw.decode("utf-8"):
+                        raise exc
+                    parse_json_or_toon(fixed)
                 except ValueError:
                     raise exc from None
                 raise ValueError(f"{exc} (🔧 check --fix can repair it)") from None

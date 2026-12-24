@@ -321,6 +321,7 @@ refuses a value that would not read back as the same value. The codec is
 python -S ironmate.py toon from-json rows.json --delimiter tab -o rows.toon  # 📜 JSON → TOON
 python -S ironmate.py toon to-json rows.toon --keep-numbers                 # JSON or TOON → JSON, numbers as written
 python -S ironmate.py toon check rows.toon                                  # ✅ {"ok":true,"root":"object","items":1}
+python -S ironmate.py toon check rows.toon --fix -o fixed.toon              # 🔧 [N] count, ""x"", open "x, name：x; each fix named on stderr
 ```
 
 ### Final Cut Pro XML interchange

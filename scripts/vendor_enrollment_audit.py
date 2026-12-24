@@ -4,15 +4,18 @@ Produces a proposed lock (never modifies vendor.lock.json) and an explicit
 per-tool enrollment/skip/error report. Run in a disposable checkout with
 the resolved parent vendor_catalog.py and vendor_sync.py on PYTHONPATH.
 """
-import argparse, json
+import argparse, json, sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ironlib.json_structure import parse_json_or_toon
 import vendor_catalog
 import vendor_sync
 
 
 def audit(catalog_path, lock_path, output):
-    catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+    # The parent's catalog original is TOON (📜); parse_json_or_toon reads either spelling of the same value.
+    catalog = parse_json_or_toon(Path(catalog_path).read_bytes())
     locked = json.loads(Path(lock_path).read_text(encoding="utf-8"))
     comparison = vendor_catalog.compare(catalog, locked, "myon-bioinformatics/Ironmate")
     existing = {(x["repository"].casefold(), x["source"]) for x in locked["files"]}

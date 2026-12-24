@@ -540,4 +540,4 @@ uv run --locked python -m pytest -q -m "not heavy and not network"
 python -S ironmate.py tests list
 ```
 
-The [usage guide](docs/guide.page.json) is published through the parent shared Pages workflow with `guide_brand: Ironmate`. No compatibility layers or migration of discarded editor/pixel formats are supplied.
+The [usage guide](docs/guide.page.toon) is published through the parent shared Pages workflow with `guide_brand: Ironmate`. No compatibility layers or migration of discarded editor/pixel formats are supplied.

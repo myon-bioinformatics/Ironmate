@@ -48,12 +48,13 @@ def run_audit(tmp_path, monkeypatch, tools):
 @pytest.mark.parametrize("source", [None, "", " tool.py"])
 def test_missing_or_invalid_source_rejected_before_lookup(tmp_path, monkeypatch, source):
     audit, calls = module(monkeypatch)
-    catalog = tmp_path / "catalog.json"
+    from ironlib.json_structure import dump_toon
+    catalog = tmp_path / "vendor-catalog.toon"
     lock = tmp_path / "lock.json"
     tool = dict(repository="example/tool", commit="a" * 40, reason="test recommendation")
     if source is not None:
         tool["source"] = source
-    catalog.write_text(json.dumps(dict(schema="vendor-catalog/1", tools=[tool])))
+    catalog.write_text(dump_toon(dict(schema="vendor-catalog/1", tools=[tool])), encoding="utf-8")
     lock.write_text(json.dumps(dict(schema="vendor-lock/1", files=[])))
     original = lock.read_bytes()
     with pytest.raises(ValueError, match="source required"):
@@ -129,11 +130,11 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     checkout = parent_checkouts[0]
     assert checkout['with']['path'] == '.vendor-audit-tools'
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
-    assert {'/vendor-catalog.*', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
+    assert {'/vendor-catalog.toon', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
             '/vendor-consumers.*'} <= set(checkout['with']['sparse-checkout'].splitlines())
     assert not any(s.get('name', '').startswith('Compare parent') for s in steps)
     audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
-    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.*'
+    assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.toon'
     network_step = next(s for s in steps if s.get('name') == 'Network enrollment audit regressions')
     assert network_step["run"] == "uv run --locked --only-group test python -m pytest -q -m network tests/test_vendor_enrollment_audit.py"
     assert network_step["env"] == {

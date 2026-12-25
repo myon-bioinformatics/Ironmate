@@ -298,6 +298,10 @@ jobs:
           sparse-checkout: |
             dragowing.py
             dragolib/static_svg.py
+            dragolib/__init__.py
+            vendor/cli_args/cli_args.py
+            vendor/ironmate/
+            vendor/markdown/markdown.py
           sparse-checkout-cone-mode: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         id: setup_uv

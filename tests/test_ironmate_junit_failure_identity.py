@@ -357,6 +357,12 @@ def test_workflow_uses_locked_marp_tools():
                 'ontautology.py', 'examples/ironmate_tracking.py', 'ontautology_shared/',
                 'tautolib/__init__.py', 'vendor/cli_args.py', 'vendor/json_structure.py',
             } <= set(checkout['with']['sparse-checkout'].splitlines())
+        if step_id == 'tracking_dw':
+            # Figure fences and history pages read through DRAgoWing's locked Ironmate readers and markdown.py.
+            assert {
+                'dragowing.py', 'dragolib/static_svg.py', 'dragolib/__init__.py',
+                'vendor/cli_args/cli_args.py', 'vendor/ironmate/', 'vendor/markdown/markdown.py',
+            } <= set(checkout['with']['sparse-checkout'].splitlines())
     for kind in ('pptx', 'xlsx', 'docx'):
         assert render['run'].count(f'tests/test_pptx_web_review_fixture.py::test_real_{kind}_tracking') == 1
     assert render['env']['IRONMATE_PPTX_REVIEW_OUT'] == 'build/test-results/pptx-web-review'

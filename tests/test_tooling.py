@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 from ironlib.vendor_loader import load_vendored
 
 
-ascii_artist = load_vendored("ironmate_ascii_artist", "vendor/ascii_artist.py")
 markdown = load_vendored("ironmate_markdown", "vendor/markdown.py")
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
@@ -606,10 +605,6 @@ def test_mermaid_opaque_source_does_not_claim_editable_pptx():
 # Integration checks for pinned vendored sibling utilities.
 
 class VendorModuleIntegrationTest(unittest.TestCase):
-    def test_vendor_ascii_artist_smoke(self):
-        self.assertEqual(ascii_artist.generate_square(2), "**\n**")
-        self.assertTrue(callable(ascii_artist.render_diagram))
-
     def test_vendor_markdown_smoke(self):
         self.assertTrue(hasattr(markdown, "markdown_to_pswb_v1"))
         html = markdown.markdown_to_pswb_v1(
@@ -625,9 +620,8 @@ class VendorModuleIntegrationTest(unittest.TestCase):
             "body",
             title="<unsafe>",
         )
-        ascii_art = ascii_artist.generate_box("<unsafe> & text", style="ascii")
         ascii_html = markdown.markdown_to_pswb_v1(
-            markdown.code_block(ascii_art, "text"),
+            markdown.code_block("<unsafe> & text", "text"),
             title="<ascii>",
         )
         self.assertIn("&lt;unsafe&gt;", markdown_html)

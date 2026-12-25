@@ -84,7 +84,7 @@ from typing import Dict
 
 import pytest
 
-from vendor.ascii_artist import generate_square
+from vendor.markdown import code_block
 from source_adapter import build_url
 ```
 
@@ -293,7 +293,6 @@ Each module should have **a clear single responsibility**.
 Examples:
 
 ```
-vendor/ascii_artist.py -> vendored ASCII art utilities
 vendor/markdown.py     -> vendored Markdown utilities
 vendor/gh_identity.py -> shared GitHub identity
 vendor.lock.json -> sole vendored source provenance (parent vendor_sync check in CI)
@@ -350,4 +349,4 @@ The goal is to keep every module **easy to understand and safe to modify**.
 
 ### 15. Vendored Module Exception
 
-Files under `vendor/` are snapshots maintained in sibling upstream repositories and are exempt from the two-English-words filename rule. Keep their upstream filenames unchanged (`vendor/markdown.py`, `vendor/ascii_artist.py`) so updates remain easy to audit and diff.
+Files under `vendor/` are snapshots maintained in sibling upstream repositories and are exempt from the two-English-words filename rule. Keep their upstream filenames unchanged (`vendor/markdown.py`, `vendor/gh_identity.py`) so updates remain easy to audit and diff.

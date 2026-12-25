@@ -131,7 +131,8 @@ def test_workflow_compares_adopted_lock_before_candidate_enrollment():
     assert checkout['with']['path'] == '.vendor-audit-tools'
     assert checkout['with']['ref'] == '${{ steps.parent-vendor-tools.outputs.sha }}'
     assert {'/vendor-catalog.toon', 'tools/vendor_catalog.py', 'tools/vendor_consumers.py',
-            '/vendor-consumers.*'} <= set(checkout['with']['sparse-checkout'].splitlines())
+            'tools/repo_cli.py', 'vendor/cli_args.py', 'vendor/json_structure.py',
+            'vendor/toon_format/', '/vendor-consumers.*'} <= set(checkout['with']['sparse-checkout'].splitlines())
     assert not any(s.get('name', '').startswith('Compare parent') for s in steps)
     audit = next(s for s in steps if s.get('name') == 'Audit all recommended source and license identities')
     assert audit['run'] == 'python -S scripts/vendor_enrollment_audit.py --catalog .vendor-audit-tools/vendor-catalog.toon'

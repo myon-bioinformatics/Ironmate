@@ -363,7 +363,8 @@ def main(argv=None):
         elif args.action == "perturb":
             result = kg.perturb_graph(graph, mode=args.mode, edge_index=args.edge_index)
         elif args.action == "mermaid":
-            result = kg.graph_mermaid(graph, focus=args.focus)
+            from ontolib import relation_mermaid  # 🕸️ DRAgoWing's, pinned in vendor.lock.json
+            result = relation_mermaid.graph_mermaid(graph, focus=args.focus)
         elif args.action == "cycles":
             from ontolib.graph_algorithms import relation_cycles
             result = relation_cycles(graph["edges"])

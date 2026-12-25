@@ -407,7 +407,10 @@ def _verify_tracking(ont, tc, dw, root, manifest, parts, tmp_path, *, replay):
     data["changes"][0]["probe"] = "OVERFLOW"
     invalid.write_text(json.dumps(data).replace('"OVERFLOW"', "1e9999"), encoding="utf-8")
     rejected = tmp_path / "rejected.json"
-    assert "nonfinite JSON" in _cli(tracking, "--document", primary, invalid, "-o", rejected, code=2).stderr
+    diagnostic = _cli(tracking, "--document", primary, invalid, "-o", rejected, code=2).stderr
+    # The temporary self-contained reader and the canonical owner both reject overflow.
+    assert any(message in diagnostic for message in ("nonfinite JSON value: 1e9999",
+                                                      "non-finite JSON number: 1e9999"))
     assert not rejected.exists()
 
 

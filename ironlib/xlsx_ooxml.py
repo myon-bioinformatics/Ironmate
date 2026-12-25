@@ -344,14 +344,21 @@ def _address_numbers(ref):
     return int(match.group(2)), column
 
 
+def _displayed_text(item):
+    """The text a string item shows: its own <t> and its rich runs' (<r><t>), in order.
+
+    Phonetic guides (<rPh>, the furigana Excel stores beside Japanese text) hold a
+    reading, not content: 木綿豆腐 with モメン/トウフ above it reads back as 木綿豆腐.
+    """
+    return ''.join(text.text or '' for child in item
+                   for text in ([child] if child.tag == _q('t') else child.findall(_q('t')) if child.tag == _q('r') else ()))
+
+
 def _shared_strings(archive):
     if 'xl/sharedStrings.xml' not in archive.namelist():
         return []
     root = parse_xml_element(read_ooxml_part(archive, 'xl/sharedStrings.xml'))
-    values = []
-    for item in root.findall(_q('si')):
-        values.append(''.join(text.text or '' for text in item.iter(_q('t'))))
-    return values
+    return [_displayed_text(item) for item in root.findall(_q('si'))]
 
 
 def _black(color):
@@ -415,7 +422,8 @@ def _cell_value(element, strings):
         return {'f': formula.text}
     kind = element.get('t')
     if kind == 'inlineStr':
-        text = ''.join(node.text or '' for node in element.iter(_q('t')))
+        inline = element.find(_q('is'))
+        text = _displayed_text(inline) if inline is not None else ''
         return {'v': text} if text != '' else {}
     value = element.find(_q('v'))
     if value is None or value.text is None:

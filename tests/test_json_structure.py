@@ -33,6 +33,12 @@ def test_invalid_in_both_modes(source, exact):
         parse_json(source, preserve_numbers=exact)
 
 
+def test_a_duplicate_key_is_named():
+    with pytest.raises(ValueError) as exc:
+        parse_json('{"edges":[],"nodes":{"id":1,"id":2}}')
+    assert str(exc.value) == "duplicate JSON key: id"
+
+
 @pytest.mark.parametrize("reader,kind,source,native,kept", [
     (parse_json, "JSON", "1", 1, ("1",)),
     (parse_toon, "TOON", "a: 1", {"a": 1}, {"a": ("1",)}),
@@ -73,7 +79,7 @@ def test_records_are_lazy_ordered_and_diagnose_physical_lines():
 
     stream = iter_jsonl(lines(), skip_blank=True)
     assert next(stream) is None and next(stream) is None
-    with pytest.raises(ValueError, match="line 4: duplicate"):
+    with pytest.raises(ValueError, match="line 4: duplicate JSON key: a$"):
         next(stream)
     with pytest.raises(ValueError, match="line 2"):
         list(iter_jsonl(BytesIO(b'[]\n"\xff"\n')))

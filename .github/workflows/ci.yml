@@ -8,10 +8,8 @@ on:
       - "vendor.lock.json"
       - "vendor/**"
       - "scripts/**"
-      - "research/**"
       - "docs/evidence/pr97-layout/source.pptx"
       - "tests/**"
-      - "pytest.ini"
       - "package.json"
       - "package-lock.json"
       - "pyproject.toml"
@@ -25,10 +23,8 @@ on:
       - "vendor.lock.json"
       - "vendor/**"
       - "scripts/**"
-      - "research/**"
       - "docs/evidence/pr97-layout/source.pptx"
       - "tests/**"
-      - "pytest.ini"
       - "package.json"
       - "package-lock.json"
       - "pyproject.toml"
@@ -52,8 +48,8 @@ jobs:
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-change-detection.yml@main
     with:
       product_paths: >-
-        *.py ironlib/* vendor.lock.json vendor/* scripts/* research/*
-        docs/evidence/pr97-layout/source.pptx tests/* pytest.ini package.json
+        *.py ironlib/* vendor.lock.json vendor/* scripts/*
+        docs/evidence/pr97-layout/source.pptx tests/* package.json
         package-lock.json pyproject.toml uv.lock .github/workflows/ci.yml
       suite_paths: >-
         {"pptx-inspect":["ironlib/pptx_inspect.py","docs/evidence/pr97-layout/source.pptx"]}

@@ -9,7 +9,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tomllib
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -23,6 +22,7 @@ from tests.fixture_pptx_layout import CASES, IDS, case_rule, make_source
 from tests.test_uno_roundtrip import CLIENT, _assert_fixture_readback
 
 
+from ironlib.json_structure import dump_toon, parse_toon
 from ironlib.vendor_loader import load_vendored
 
 
@@ -251,12 +251,11 @@ def test_foreground_is_applied_before_svg_render_not_by_marp(monkeypatch, tmp_pa
 # ═══ · openxml patterns ══════════════════════════════════════════════════════════════════════════════════
 # Contract tests for tri-state editability master registry.
 
-REGISTRY = Path(__file__).parent / "fixtures/openxml/editability_patterns.toml"
+REGISTRY = Path(__file__).parent / "fixtures/openxml/editability_patterns.toon"
 
 
 def test_registry_has_unique_ids_and_fail_closed_default():
-    with REGISTRY.open("rb") as stream:
-        data = tomllib.load(stream)
+    data = parse_toon(REGISTRY.read_text(encoding="utf-8"))
     assert data["schema_version"] == 1
     assert data["default_status"] == "unknown"
     patterns = data["patterns"]
@@ -268,8 +267,7 @@ def test_registry_has_unique_ids_and_fail_closed_default():
 
 
 def test_registry_does_not_claim_marp_image_text_is_editable():
-    with REGISTRY.open("rb") as stream:
-        patterns = tomllib.load(stream)["patterns"]
+    patterns = parse_toon(REGISTRY.read_text(encoding="utf-8"))["patterns"]
     image = next(p for p in patterns if p["id"] == "rasterized-slide-text")
     assert image["status"] == "unsupported"
     assert image["alternative"] == "regenerate_from_markdown"
@@ -656,9 +654,8 @@ def test_unequal_sizes_literal_coordinates_and_preservation(tmp_path, case):
     original_bytes = source.read_bytes()
     config = case_rule(case)
     preview = arrange(source, [config], dry_run=True)
-    rules = tmp_path / 'rules.toml'
-    rules.write_text('[[rules]]\n' + '\n'.join(
-        f'{key} = {json.dumps(value)}' for key, value in config.items()) + '\n', encoding='utf-8')
+    rules = tmp_path / 'rules.toon'
+    rules.write_text(dump_toon({'rules': [config]}), encoding='utf-8')
     process = run_cli(ROOT / 'ironmate.py', 'layout',
                       str(source), '--rules', str(rules), '--output', str(output))
     assert process.returncode == 0, process.stderr
@@ -1293,31 +1290,25 @@ def test_cli_mixed_rules_and_no_dry_run_writes(tmp_path, capsys, monkeypatch):
     source = make_source_pptx_replace_sequential(tmp_path)
     before = source.read_bytes()
     output = tmp_path / "output.pptx"
-    rules = tmp_path / "rules.toml"
-    rules.write_text('''
-[[rules]]
-operation = "replace_text"
-old = "Draft"
-new = "Final"
-[[rules]]
-operation = "text_color"
-color = "#000000"
-[[rules]]
-operation = "font_family"
-name = "Meiryo"
-[[rules]]
-operation = "slide_background"
-color = "#112233"
-[[rules]]
-operation = "font_size"
-points = 18
-[[rules]]
-operation = "bold"
-value = true
-[[rules]]
-operation = "replace_text"
-old = "Final"
-new = "Approved"
+    rules = tmp_path / "rules.toon"
+    rules.write_text('''\
+rules[7]:
+  - operation: replace_text
+    old: Draft
+    new: Final
+  - operation: text_color
+    color: "#000000"
+  - operation: font_family
+    name: Meiryo
+  - operation: slide_background
+    color: "#112233"
+  - operation: font_size
+    points: 18
+  - operation: bold
+    value: true
+  - operation: replace_text
+    old: Final
+    new: Approved
 ''', encoding="utf-8")
     arguments = [str(source), "--rules", str(rules), "--output", str(output)]
     def no_save(*args, **kwargs):
@@ -2693,12 +2684,12 @@ def test_native_xml_package_edits_xlsx_and_preserves_other_parts(tmp_path):
         edit_ooxml_part(source, output, member, [rule])
 
 
-def test_native_xml_edit_cli_reads_toml_without_json_conversion(tmp_path):
-    source, rules, output = (tmp_path / p for p in ("source.xml", "edit.toml", "out.xml"))
+def test_native_xml_edit_cli_reads_toon_rules(tmp_path):
+    source, rules, output = (tmp_path / p for p in ("source.xml", "edit.toon", "out.xml"))
     source.write_bytes(b'<r><x id="1">before</x></r>')
-    rules.write_text('[[rules]]\noperation = "set-text"\n'
-                     'path = ["r", {name = "x", attributes = {id = "1"}}]\n'
-                     'expected = "before"\nvalue = "after"\n', encoding="utf-8")
+    rules.write_text('rules[1]:\n  - operation: set-text\n    path[2]:\n      - r\n      - name: x\n'
+                     '        attributes:\n          id: "1"\n    expected: before\n    value: after\n',
+                     encoding="utf-8")
     def run(*args):
         return subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"), "xml", *args],
                               cwd=tmp_path, capture_output=True, timeout=15)
@@ -2823,12 +2814,11 @@ def test_xml_structural_diff_reports_fields_unmatched_ranges_and_bounds():
 
 def test_xml_import_and_diff_cli_uses_explicit_named_sources(tmp_path):
     source, incoming, rules, output = (tmp_path / name for name in
-                                      ("source.xml", "incoming.xml", "rules.toml", "out.xml"))
+                                      ("source.xml", "incoming.xml", "rules.toon", "out.xml"))
     source.write_bytes(b'<r><keep/></r>')
     incoming.write_bytes(b'<doc><entry>value</entry></doc>')
-    rules.write_text('[[rules]]\noperation = "import"\npath = ["r"]\n'
-                     'source = "incoming"\nsource_path = ["doc", "entry"]\n'
-                     'index = 1\n', encoding="utf-8")
+    rules.write_text('rules[1]:\n  - operation: import\n    path[1]: r\n    source: incoming\n'
+                     '    source_path[2]: doc,entry\n    index: 1\n', encoding="utf-8")
     def run(*args):
         return subprocess.run([sys.executable, "-S", str(ROOT / "ironmate.py"), "xml", *args],
                               cwd=tmp_path, capture_output=True, timeout=15)

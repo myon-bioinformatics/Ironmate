@@ -66,7 +66,7 @@ def test_enrichment_failure_leaves_no_final_output(monkeypatch,tmp_path):
     assert not output.exists()
     assert not list(tmp_path.glob('ironmate-enrich-*'))
 
-def test_cli_enrichment_resolves_csv_relative_to_toml(monkeypatch,tmp_path,capsys):
+def test_cli_enrichment_resolves_csv_relative_to_toon(monkeypatch,tmp_path,capsys):
     from tests.pptx_fixture_model import Presentation
     def fake_marp(source,output,*,marp):
         prs=Presentation();prs.slides.add_slide(prs.slide_layouts[6]);prs.save(output)
@@ -74,8 +74,8 @@ def test_cli_enrichment_resolves_csv_relative_to_toml(monkeypatch,tmp_path,capsy
     monkeypatch.setattr(pptx_pipeline,'convert',fake_marp)
     config_dir=tmp_path/'config';config_dir.mkdir()
     (config_dir/'data.csv').write_text('Key,Value\na,b\n')
-    config=config_dir/'patterns.toml'
-    config.write_text('[[patterns]]\npattern="table"\nslide=1\nx=1\ny=1\nwidth=8\nheight=3\ncsv="data.csv"\n')
+    config=config_dir/'patterns.toon'
+    config.write_text('patterns[1]{pattern,slide,x,y,width,height,csv}:\n  table,1,1,1,8,3,data.csv\n')
     output=tmp_path/'out.pptx'
     pptx_pipeline.main(['--text','# Markdown','--enrich',str(config),'-o',str(output)])
     assert Presentation(output).slides[0].shapes[-1].table.cell(1,1).text=='b'
@@ -94,7 +94,7 @@ def test_markdown_reuses_vendor_live_table_parser(tmp_path):
     path.write_text('```\n| Wrong | X |\n| --- | --- |\n| nope | x |\n```\n\n| Name | Detail |\n| --- | --- |\n| A | a\\|b |\n')
     assert pptx_pipeline.table_pattern(path)['rows']==[['Name','Detail'],['A','a|b']]
 
-def test_direct_csv_cli_needs_no_toml(monkeypatch,tmp_path,capsys):
+def test_direct_csv_cli_needs_no_pattern_file(monkeypatch,tmp_path,capsys):
     from tests.pptx_fixture_model import Presentation
     def fake_marp(source,output,*,marp):
         prs=Presentation();prs.slides.add_slide(prs.slide_layouts[6]);prs.save(output)
@@ -249,18 +249,61 @@ def test_no_overwrite_and_later_error(deck,tmp_path):
     assert not out.exists() and deck.read_bytes()==before
 
 def test_cli(deck,tmp_path,capsys):
-    config=tmp_path/'spec.toml'
-    config.write_text('[[patterns]]\npattern="agenda"\nslide=1\nx=1\ny=1\nwidth=8\nheight=3\n[[patterns.items]]\ntitle="Overview"\nbody="Description"\n')
+    config=tmp_path/'spec.toon'
+    config.write_text('patterns[1]:\n  - pattern: agenda\n    slide: 1\n    x: 1\n    y: 1\n    width: 8\n    height: 3\n'
+                      '    items[1]{title,body}:\n      Overview,Description\n')
     assert enrich(deck,load_patterns(config),dry_run=True)['added_shapes']==2
 
 def test_optional_config_roundtrip(tmp_path):
-    import tomllib
     from pathlib import Path
     prs=Presentation()
     for _ in range(4):prs.slides.add_slide(prs.slide_layouts[6])
     source=tmp_path/'blank.pptx';prs.save(source)
-    config_path=tmp_path/'patterns.toml'
-    config_path.write_text('# Existing four-slide deck; choose free regions. Agenda is deferred.\n[[patterns]]\npattern = "cards"\nslide = 1\nx = 0.5\ny = 1.2\nwidth = 9.0\nheight = 4.0\ncolumns = 3\n[[patterns.items]]\ntitle = "Observation"\nbody = "Record the current state."\n[[patterns.items]]\ntitle = "Comparison"\nbody = "Use consistent conditions."\n[[patterns.items]]\ntitle = "Decision"\nbody = "Describe the evidence."\n\n[[patterns]]\npattern = "regions"\nslide = 2\nx = 0.5\ny = 1.2\nwidth = 9.0\nheight = 4.0\naccent = "#000000"\n[[patterns.items]]\ntitle = "Input"\nbody = "Collect data."\n[[patterns.items]]\ntitle = "Process"\nbody = "Transform data."\n[[patterns.items]]\ntitle = "Output"\nbody = "Present results."\n\n[[patterns]]\npattern = "flow"\nslide = 3\nx = 0.5\ny = 1.2\nwidth = 9.0\nheight = 3.0\ngap = 0.4\n[[patterns.items]]\ntitle = "Receive"\nbody = "Validate input."\n[[patterns.items]]\ntitle = "Transform"\nbody = "Apply explicit rules."\n[[patterns.items]]\ntitle = "Check"\nbody = "Verify the output."\n[[patterns.items]]\ntitle = "Publish"\nbody = "Save a new file."\n\n[[patterns]]\npattern = "table"\nslide = 4\nx = 0.5\ny = 1.2\nwidth = 9.0\nheight = 3.0\ncsv = "comparison.csv"\n# Monochrome defaults apply without color options.\n# Optional overrides:\n# header_fill = "#222222"\n# header_text = "#FFFFFF"\n# row_fills = ["#FFFFFF", "#F2F2F2"]\n# border_color = "#B3B3B3"\n')
+    config_path=tmp_path/'patterns.toon'
+    config_path.write_text('''\
+patterns[4]:
+  - pattern: cards
+    slide: 1
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 4
+    columns: 3
+    items[3]{title,body}:
+      Observation,Record the current state.
+      Comparison,Use consistent conditions.
+      Decision,Describe the evidence.
+  - pattern: regions
+    slide: 2
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 4
+    accent: "#000000"
+    items[3]{title,body}:
+      Input,Collect data.
+      Process,Transform data.
+      Output,Present results.
+  - pattern: flow
+    slide: 3
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 3
+    gap: 0.4
+    items[4]{title,body}:
+      Receive,Validate input.
+      Transform,Apply explicit rules.
+      Check,Verify the output.
+      Publish,Save a new file.
+  - pattern: table
+    slide: 4
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 3
+    csv: comparison.csv
+''')
     (tmp_path/'comparison.csv').write_text('Criterion,Option A,Option B\nInput,Text,Image\nOutput,Report,Grid\n')
     patterns=load_patterns(config_path)
     out=tmp_path/'examples.pptx'

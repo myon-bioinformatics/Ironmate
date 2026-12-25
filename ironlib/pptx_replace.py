@@ -1,5 +1,5 @@
 """Conservative PPTX attribute replacement prototype. Python 3.12+."""
-import io, json, tomllib
+import io, json
 from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
@@ -10,6 +10,7 @@ from ironlib.xml_structure import (
     child_element, element_children, new_package_destination, parse_xml_document,
     publish_replaced_members, read_ooxml_part, serialize_xml_document, stage_new_package,
 )
+from ironlib.json_structure import parse_toon
 from ironlib.pptx_xml import _color, _rgb_element, apply_run_style, run_style_values
 from ironlib.pptx_mapping import ANS as _DRAWING, PNS as _PRESENTATION
 
@@ -256,7 +257,7 @@ def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
     parser = ToolParser(description=__doc__, prog="ironmate.py replace", tool="ironmate.py replace")
     parser.add_argument("source", type=Path,help="PPTX to read")
-    parser.add_argument("--rules", type=Path,help="TOML file with [[rules]] (not with the inline options)")
+    parser.add_argument("--rules", type=Path,help="📜 TOON file with rules[N]: (not with the inline options)")
     parser.add_argument("--replace", nargs=2, metavar=("OLD", "NEW"),help="replace text OLD with NEW")
     parser.add_argument("--text-color",help="text color #RRGGBB")
     parser.add_argument("--background",help="solid slide background #RRGGBB")
@@ -272,9 +273,8 @@ def main(argv=None):
     if args.rules and any((args.replace, args.text_color, args.background, args.font_size is not None, args.font_family is not None, args.bold is not None)):
         parser.error("--rules cannot be combined with inline operations")
     if args.rules:
-        with args.rules.open("rb") as stream:
-            config = tomllib.load(stream)
-        rules = config.get("rules")
+        config = parse_toon(args.rules.read_bytes())
+        rules = config.get("rules") if type(config) is dict else None
     else:
         rules = []
         if args.replace:

@@ -14,6 +14,7 @@ from tests.pptx_fixture_model.dml.color import RGBColor
 from tests.pptx_fixture_model.enum.shapes import MSO_SHAPE
 from tests.pptx_fixture_model.util import Inches, Pt
 
+from ironlib.json_structure import dump_toon
 from ironlib.pptx_layout import arrange
 from ironlib.xml_structure import write_replaced_members
 
@@ -71,9 +72,7 @@ def generate(directory):
     for case in CASES:
         name, mode, gx, gy, expected = case
         rule = case_rule(case)
-        rules = directory / f'{name}.toml'
-        rules.write_text('[[rules]]\n' + '\n'.join(
-            f'{k} = {json.dumps(v)}' for k, v in rule.items()) + '\n', encoding='utf-8')
+        (directory / f'{name}.toon').write_text(dump_toon({'rules': [rule]}), encoding='utf-8')
         output = directory / f'{name}.pptx'
         result = arrange(source, [rule], destination=output)
         # Independent oracle: literal coordinates applied directly to the

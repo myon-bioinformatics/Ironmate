@@ -147,8 +147,9 @@ def test_existing_cli_profiles_and_epub_parts(tmp_path):
                      "--part", "book.opf", "-o", str(tree)]) == 0
     assert json.loads(tree.read_text()) == xml.xml_to_structure(raw)
     before = package.read_bytes()
-    rules = tmp_path / "rules.toml"
-    rules.write_text('[[rules]]\noperation="set-attribute"\npath=["{http://www.idpf.org/2007/opf}package"]\nname="xml:lang"\nvalue="ja"\n')
+    rules = tmp_path / "rules.toon"
+    rules.write_text('rules[1]:\n  - operation: set-attribute\n    path[1]: "{http://www.idpf.org/2007/opf}package"\n'
+                     '    name: "xml:lang"\n    value: ja\n', encoding="utf-8")
     out = tmp_path / "new.epub"
     assert xml.main(["edit", str(package), "--package-format", "epub",
                      "--part", "book.opf", "--rules", str(rules),

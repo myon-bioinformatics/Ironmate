@@ -424,23 +424,27 @@ with ONTO, SSIS, FFSS, SakAnalytics, DRAgoWing, MAKIMONO, markdown and PSWB.
 
 ### Native XML edits before JSON conversion
 
-Use the same TOML rules convention as the PPTX replacement tool. Select one element
+Use the same 📜 TOON `rules[N]:` convention as the PPTX replacement tool. Select one element
 by an ordered root-to-child path: names use Clark notation (`{namespace-uri}local`)
 or unqualified names; a step may also have `attributes` and a zero-based `index`
 among matching siblings. Without an index every step must match exactly one element.
 
-```toml
-[[rules]]
-operation = "set-text"
-path = ["root", {name = "{urn:example}item", attributes = {id = "a"}}]
-expected = "before"
-value = "after"
+```toon
+rules[1]:
+  - operation: set-text
+    path[2]:
+      - root
+      - name: "{urn:example}item"
+        attributes:
+          id: a
+    expected: before
+    value: after
 ```
 
 ```sh
-python -S ironmate.py xml edit input.xml --rules edits.toml -o updated.xml
+python -S ironmate.py xml edit input.xml --rules edits.toon -o updated.xml
 # Edit a named existing XML part and publish a new package.
-python -S ironmate.py xml edit input.xlsx --part xl/worksheets/sheet1.xml --rules edits.toml --package-output -o updated.xlsx
+python -S ironmate.py xml edit input.xlsx --part xl/worksheets/sheet1.xml --rules edits.toon --package-output -o updated.xlsx
 python -S ironmate.py xml inspect-package updated.xlsx
 ```
 
@@ -472,17 +476,17 @@ and `index` (zero-based element position **after removal** for a move). `import`
 copies a selected subtree from a separately named XML input, not from a path
 embedded in a rule:
 
-```toml
-[[rules]]
-operation = "import"
-path = ["root"]
-source = "extra"
-source_path = ["document", "item"]
-index = 0
+```toon
+rules[1]:
+  - operation: import
+    path[1]: root
+    source: extra
+    source_path[2]: document,item
+    index: 0
 ```
 
 ```sh
-python -S ironmate.py xml edit input.xml --rules edits.toml --import-source extra=extra.xml -o combined.xml
+python -S ironmate.py xml edit input.xml --rules edits.toon --import-source extra=extra.xml -o combined.xml
 python -S ironmate.py xml diff input.xml --against combined.xml
 python -S ironmate.py xml diff before.xlsx --part xl/worksheets/sheet1.xml --against after.xlsx
 ```
@@ -512,11 +516,11 @@ byte delta. TalkCompress remains the owner of exact byte transport.
 `ironmate.py replace` accepts a native `duplicate_shapes` rule for the
 existing simple shape/connector subset. IDs are selected explicitly:
 
-```toml
-[[rules]]
-operation = "duplicate_shapes"
-slide = 1
-shape_ids = [2, 3, 4]
+```toon
+rules[1]:
+  - operation: duplicate_shapes
+    slide: 1
+    shape_ids[3]: 2,3,4
 ```
 
 Use the existing `--dry-run` to obtain the deterministic source/new-ID map;

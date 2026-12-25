@@ -1,25 +1,23 @@
 # PPTX attribute CLI — prototype contract (Issue #80)
 
-Current CLI: Python >=3.12 and standard-library native OOXML. TOML uses stdlib tomllib. Earlier milestones below are historical.
+Current CLI: Python >=3.12 and standard-library native OOXML. Rule files are 📜 TOON, read with Ironmate's `parse_toon`. Earlier milestones below are historical.
 
 ## Example
 
-```toml
-[[rules]]
-operation = "replace_text"
-old = "Draft"
-new = "Final"
-slide = 1
-
-[[rules]]
-operation = "text_color"
-color = "#000000"
-slide = 1
+```toon
+rules[2]:
+  - operation: replace_text
+    old: Draft
+    new: Final
+    slide: 1
+  - operation: text_color
+    color: "#000000"
+    slide: 1
 ```
 
 ```sh
-python ironmate.py replace input.pptx --rules rules.toml --dry-run
-python ironmate.py replace input.pptx --rules rules.toml --output updated.pptx
+python ironmate.py replace input.pptx --rules rules.toon --dry-run
+python ironmate.py replace input.pptx --rules rules.toon --output updated.pptx
 ```
 
 Rules run in declaration order (sequential/cascading). A rule's optional `slide` is a 1-based slide number. No shape filter yet. Text replacement operates **within each run**, retaining run formatting; text spanning runs is not matched. Color updates require explicit RGB runs; theme and inherited colors fail explicitly. Slide backgrounds require explicit solid RGB fill, not inherited/theme fills. Shapes in groups, tables, notes, masters and relationships are not intentionally modified. No guarantee is made for unsupported constructs; test on disposable fixture files before production use.
@@ -28,35 +26,32 @@ Dry-run applies the same declaration-ordered rules to a private in-memory presen
 
 ### Existing text frames, shape tops and line-end arrows
 
-Use a TOML rule file to address an exact, unique top-level shape name in a
+Use a TOON rule file to address an exact, unique top-level shape name in a
 1-based slide (display order). For example:
 
-```toml
-[[rules]]
-operation = "text_frame_top"
-slide = 1
-shape_name = "Title"
-expected = "ctr"  # optional old XML attribute; an absent value is ""
-
-[[rules]]
-operation = "shape_top"
-slide = 1
-shape_name = "Title"
-reference_shape = "Subtitle"
-
-[[rules]]
-operation = "arrow_color"
-slide = 1
-shape_name = "Decision connector"
-color = "#000000"
-
-[[rules]]
-operation = "arrowhead_type"
-slide = 1
-shape_name = "Decision connector"
-end = "head"  # head or tail, as stored in DrawingML
-type = "triangle"
+```toon
+rules[4]:
+  - operation: text_frame_top
+    slide: 1
+    shape_name: Title
+    expected: ctr
+  - operation: shape_top
+    slide: 1
+    shape_name: Title
+    reference_shape: Subtitle
+  - operation: arrow_color
+    slide: 1
+    shape_name: Decision connector
+    color: "#000000"
+  - operation: arrowhead_type
+    slide: 1
+    shape_name: Decision connector
+    end: head
+    type: triangle
 ```
+
+`expected` is optional: the old XML attribute, where an absent value is `""`.
+`end` is `head` or `tail`, as stored in DrawingML.
 
 Use the same `--dry-run` and `--output` commands above. `text_frame_top`
 sets the text-frame anchor without moving its shape. `shape_top` sets only
@@ -102,11 +97,11 @@ The intended pipeline is Markdown/Marp -> PPTX -> python-pptx edits -> PPTX/Open
 
 The one-liner CLI remains the primary interface; all extra stages are optional adapters. Marp and browser tooling must not become unconditional runtime dependencies. Probe existing vendor/ assets first, then evaluate pinned tools only for uncovered needs.
 
-TOML is optional for **reusable master policies** (target selectors, allowed changes, preconditions, invariants, renderer profile, comparison tolerances, expected changes, and validation matrices). Simple one-off commands should need no TOML. Store each test's intent and results as reproducible evidence, export pytest/JUnit XML, and preserve renderer logs and artifacts.
+TOON is optional for **reusable master policies** (target selectors, allowed changes, preconditions, invariants, renderer profile, comparison tolerances, expected changes, and validation matrices). Simple one-off commands should need no rule file. Store each test's intent and results as reproducible evidence, export pytest/JUnit XML, and preserve renderer logs and artifacts.
 
 Future automated repair is a **separate, gated workflow**: failed test -> structured failure classification -> proposed patch on isolated branch -> repeat deterministic tests -> review. Never mutate the original input, rewrite expectations to force green, or merge an unreviewed patch. Include a bounded attempt count and rollback; distinguish product failures, missing environment dependencies, and flaky render differences.
 
-Suggested incremental PR #83 checkpoints: A) validate current CLI and add one-liner regression tests; B) synthetic Markdown/Marp fixture with pinned environment; C) PPTX Open XML canonical structural checks and preservation manifest; D) optional render-and-diff evidence; E) reusable master-rule TOML and JUnit failure classification; F) proof-of-concept repair suggestion only, without autonomous merging.
+Suggested incremental PR #83 checkpoints: A) validate current CLI and add one-liner regression tests; B) synthetic Markdown/Marp fixture with pinned environment; C) PPTX Open XML canonical structural checks and preservation manifest; D) optional render-and-diff evidence; E) reusable master-rule TOON and JUnit failure classification; F) proof-of-concept repair suggestion only, without autonomous merging.
 
 
 ## Minimal README fixture for first integration test
@@ -195,18 +190,18 @@ For this prototype, **do not introduce LibreOffice** into the product or the def
 Use existing browser-test-kit/web-ui/Playwright/Stagehand facilities where they actually apply, without introducing redundant browser automation. App-versus-web differences are explicitly out of scope for this phase and can be investigated as separate follow-ups if concrete issues arise. Keep the Markdown→Marp→PPTX→Open XML and JUnit validation work in the same Draft PR.
 
 
-## TOML as a tri-state editability master (prototype)
+## TOON as a tri-state editability master (prototype)
 
-Use TOML for an auditable **capability/pattern registry**, not as a substitute for the Open XML DOM or test results. Classify operations and detected conditions as `editable`, `unsupported`, or `unknown`. Default to `unknown`; only `editable` entries backed by executable test evidence may be offered for automated mutation. Unsupported entries should explain why and may name a safe alternative (e.g., regenerate a rasterized Marp slide from Markdown rather than changing nonexistent text runs). Unknown cases must never silently be treated as editable.
+Use TOON for an auditable **capability/pattern registry**, not as a substitute for the Open XML DOM or test results. Classify operations and detected conditions as `editable`, `unsupported`, or `unknown`. Default to `unknown`; only `editable` entries backed by executable test evidence may be offered for automated mutation. Unsupported entries should explain why and may name a safe alternative (e.g., regenerate a rasterized Marp slide from Markdown rather than changing nonexistent text runs). Unknown cases must never silently be treated as editable.
 
-The initial registry is `tests/fixtures/openxml/editability_patterns.toml` with contract tests. It is **descriptive test data only**, not yet wired into `ironlib/pptx_replace.py`. Future work: produce stable Open XML feature observations; map observations to rules, validate coverage/precedence and evidence against JUnit; store representative successful, unsupported and unknown fixtures; and make the CLI emit explicit decisions before writing. Avoid claiming all image-based or theme-based cases have been exhaustively measured.
+The initial registry is `tests/fixtures/openxml/editability_patterns.toon` (📜 TOON original, read with `parse_toon`) with contract tests. It is a prototype capability registry, not a universal PPTX specification, and **descriptive test data only**, not yet wired into `ironlib/pptx_replace.py`. Future work: produce stable Open XML feature observations; map observations to rules, validate coverage/precedence and evidence against JUnit; store representative successful, unsupported and unknown fixtures; and make the CLI emit explicit decisions before writing. Avoid claiming all image-based or theme-based cases have been exhaustively measured.
 
 
 ## Format-neutral observations and optional rule storage
 
-Do not require TOML as the canonical source of truth. Preserve actual PPTX package/Open XML bytes and, where a real web viewer is available, raw DOM/HTML/CSS snapshots as distinct reproducible evidence. DOM generated by a viewer is not automatically equivalent to PPTX source XML. Record tool versions, origin, hashes, extraction method, and supported mapping claims; redact sensitive content before publishing CI artifacts.
+Do not require a rule file as the canonical source of truth. Preserve actual PPTX package/Open XML bytes and, where a real web viewer is available, raw DOM/HTML/CSS snapshots as distinct reproducible evidence. DOM generated by a viewer is not automatically equivalent to PPTX source XML. Record tool versions, origin, hashes, extraction method, and supported mapping claims; redact sensitive content before publishing CI artifacts.
 
-Keep three separable layers: (1) observed source data (XML/HTML/CSS/JSON and binary package), (2) feature/selector/editability decisions (editable, unsupported, unknown; fail closed), and (3) execution/JUnit/visual evidence. TOML may remain a convenient *candidate* for human-authored rules, but choose the serialization based on what can be validated and reused; do not force DOM or XML into TOML. Compare markup languages through a small common vocabulary (element, attribute, text, selector, parent/child, reference), while retaining format-specific semantics.
+Keep three separable layers: (1) observed source data (XML/HTML/CSS/JSON and binary package), (2) feature/selector/editability decisions (editable, unsupported, unknown; fail closed), and (3) execution/JUnit/visual evidence. TOON is the original for human-authored rules (`ironmate.py toon check` validates one); do not force DOM or XML into rule files. Compare markup languages through a small common vocabulary (element, attribute, text, selector, parent/child, reference), while retaining format-specific semantics.
 
 If a browser-test-kit or web-ui capture facility can extract the actual viewer DOM and styles, reuse it rather than building a parallel browser automation stack. First verify a real PPTX-capable web viewer opened the output; Marp HTML preview is a different validation lane. Store success, unsupported and unknown patterns with provenance and explicit evidence links, and promote observations into rules only after tests support the inference.
 
@@ -397,7 +392,7 @@ Creation follows **Markdown → Marp → Ironmate OOXML shapes → PPTX inspecti
 enrichment runtime module or added dependency. Use the existing vendored
 `markdown.py` table parser rather than implementing another Markdown parser.
 
-## Direct input: no TOML required
+## Direct input: no pattern file required
 
 ```sh
 python ironmate.py pipeline slides.md --table comparison.csv -o result.pptx
@@ -430,12 +425,12 @@ are dark gray (#222222) with white text; body fills alternate white/light gray
 (#F2F2F2); borders are 0.5-point gray (#B3B3B3). Region header badges are white
 text on black. Agenda work is deferred.
 
-## Optional TOML configuration
+## Optional TOON configuration
 
-Use `--enrich patterns.toml` for several patterns or explicit color
-changes instead of `--table`. TOML is a convenience, not the primary input.
+Use `--enrich patterns.toon` for several patterns or explicit color
+changes instead of `--table`. The TOON file is a convenience, not the primary input.
 Both options together are rejected. The configuration example below requires four existing Marp
-slides and uses synthetic `comparison.csv`. CSV references in TOML resolve
+slides and uses synthetic `comparison.csv`. CSV references in the TOON file resolve
 relative to its directory.
 
 Each pattern requires `pattern`, 1-based `slide`, `x`, `y`, `width`, `height`.
@@ -476,79 +471,52 @@ moving one box does not move its separate title/body objects or reroute arrows.
 
 ### Optional configuration example
 
-```toml
-# Existing four-slide deck; choose free regions. Agenda is deferred.
-[[patterns]]
-pattern = "cards"
-slide = 1
-x = 0.5
-y = 1.2
-width = 9.0
-height = 4.0
-columns = 3
-[[patterns.items]]
-title = "Observation"
-body = "Record the current state."
-[[patterns.items]]
-title = "Comparison"
-body = "Use consistent conditions."
-[[patterns.items]]
-title = "Decision"
-body = "Describe the evidence."
+An existing four-slide deck with free regions (agenda is deferred). The table uses the monochrome
+defaults; `header_fill`, `header_text`, `row_fills` and `border_color` are optional overrides.
 
-[[patterns]]
-pattern = "regions"
-slide = 2
-x = 0.5
-y = 1.2
-width = 9.0
-height = 4.0
-accent = "#000000"
-[[patterns.items]]
-title = "Input"
-body = "Collect data."
-[[patterns.items]]
-title = "Process"
-body = "Transform data."
-[[patterns.items]]
-title = "Output"
-body = "Present results."
-
-[[patterns]]
-pattern = "flow"
-slide = 3
-x = 0.5
-y = 1.2
-width = 9.0
-height = 3.0
-gap = 0.4
-[[patterns.items]]
-title = "Receive"
-body = "Validate input."
-[[patterns.items]]
-title = "Transform"
-body = "Apply explicit rules."
-[[patterns.items]]
-title = "Check"
-body = "Verify the output."
-[[patterns.items]]
-title = "Publish"
-body = "Save a new file."
-
-[[patterns]]
-pattern = "table"
-slide = 4
-x = 0.5
-y = 1.2
-width = 9.0
-height = 3.0
-csv = "comparison.csv"
-# Monochrome defaults apply without color options.
-# Optional overrides:
-# header_fill = "#222222"
-# header_text = "#FFFFFF"
-# row_fills = ["#FFFFFF", "#F2F2F2"]
-# border_color = "#B3B3B3"
+```toon
+patterns[4]:
+  - pattern: cards
+    slide: 1
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 4
+    columns: 3
+    items[3]{title,body}:
+      Observation,Record the current state.
+      Comparison,Use consistent conditions.
+      Decision,Describe the evidence.
+  - pattern: regions
+    slide: 2
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 4
+    accent: "#000000"
+    items[3]{title,body}:
+      Input,Collect data.
+      Process,Transform data.
+      Output,Present results.
+  - pattern: flow
+    slide: 3
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 3
+    gap: 0.4
+    items[4]{title,body}:
+      Receive,Validate input.
+      Transform,Apply explicit rules.
+      Check,Verify the output.
+      Publish,Save a new file.
+  - pattern: table
+    slide: 4
+    x: 0.5
+    y: 1.2
+    width: 9
+    height: 3
+    csv: comparison.csv
 ```
 
 CSV data for the example:
@@ -567,21 +535,24 @@ using existing editable native shapes. No new dependency is required: lxml is
 already a python-pptx dependency. This is a geometry prototype, not screenshot
 recognition or automatic visual enrichment. It does not copy reference text.
 
-```toml
-[[rules]]
-pattern = "grid" # row / column / grid
-slide = 1
-shape_ids = [2, 3, 4, 5] # Open XML cNvPr IDs, NOT collection indexes
-columns = 2 # required only for grid
-x = 1.0 # inches, top-left anchor
- y = 1.0
-gap_x = 0.2
-gap_y = 0.3
+```toon
+rules[1]:
+  - pattern: grid
+    slide: 1
+    shape_ids[4]: 2,3,4,5
+    columns: 2
+    x: 1
+    y: 1
+    gap_x: 0.2
+    gap_y: 0.3
 ```
 
+`pattern` is `row`, `column` or `grid`; `shape_ids` are Open XML cNvPr IDs, **not** collection indexes;
+`columns` is required only for a grid; `x` and `y` are the top-left anchor in inches.
+
 ```sh
-python ironmate.py layout input.pptx --rules layout.toml --dry-run
-python ironmate.py layout input.pptx --rules layout.toml --output arranged.pptx
+python ironmate.py layout input.pptx --rules layout.toon --dry-run
+python ironmate.py layout input.pptx --rules layout.toon --output arranged.pptx
 ```
 
 Selection order determines placement. Cells use the maximum selected width and
@@ -610,7 +581,7 @@ pixel equivalence to photographed slides.
 
 See [layout evidence](evidence/pr97-layout/README.md) for six literal-coordinate
 regressions across row/column/grid, unequal widths/heights, zero/changed gaps,
-selection order and incomplete grid rows. Actual TOML CLI output preserves all
+selection order and incomplete grid rows. Actual CLI output preserves all
 non-offset slide content and unrelated ZIP members. An optional local renderer
 check matched independent reference decks with zero pixel difference in all six
 cases; synthetic source/output PPTX and contact sheets are retained with hashes.

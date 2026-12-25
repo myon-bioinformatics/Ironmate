@@ -315,10 +315,12 @@ refuses a value that would not read back as the same value. The codec is
 
 - 🔢 `parse_toon(source, preserve_numbers=True)` keeps each number's spelling as `(token,)`, like `parse_json`.
 - ↔️ `dump_toon(value, delimiter="\t")` writes tab (or `|`) separated tables; the reader takes the delimiter from the headers.
+- 📋 `dump_toon(value, list_over=120)` writes an inline array or table whose line would pass 120 characters as a list (`- ` one item per line; a keyed table becomes plain fields). Default `None` keeps today's bytes; `0` lists every array.
 - 🔀 `parse_json_or_toon(source)` is the one reader for inputs that accept both: `{` is JSON, `[3]: …` is TOON, anything else is JSON first, then TOON.
 
 ```sh
 python -S ironmate.py toon from-json rows.json --delimiter tab -o rows.toon  # 📜 JSON → TOON
+python -S ironmate.py toon from-json notes.json --list-over 120 -o notes.toon  # 📋 long lines → one item per line
 python -S ironmate.py toon to-json rows.toon --keep-numbers                 # JSON or TOON → JSON, numbers as written
 python -S ironmate.py toon check rows.toon                                  # ✅ {"ok":true,"root":"object","items":1}
 python -S ironmate.py toon check rows.toon --fix -o fixed.toon              # 🔧 [N] count, ""x"", open "x, name：x; each fix named on stderr

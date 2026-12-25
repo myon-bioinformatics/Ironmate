@@ -215,17 +215,28 @@ def parse_json_or_toon(source, *, preserve_numbers=False):
         return parse_toon(text, preserve_numbers=preserve_numbers)
 
 
-def dump_toon(value, *, delimiter=","):
+def dump_toon(value, *, delimiter=",", list_over=None):
     """Write one JSON value as a TOON document, refusing anything that would not read back as the same value.
 
     delimiter ("," "\\t" or "|") separates array items and table cells; a tab is the most compact for tables of
     numbers and plain words, and the reader takes any of them from the document's own headers.
+    list_over (characters, default None = the codec's own forms, byte for byte) writes an inline array or a table
+    whose header or row line would be longer than that as a list instead: one "- " item per line, so long text
+    stays readable and diffs line by line (0 lists every non-empty array and table).
     """
     if delimiter not in (",", "\t", "|"):
         raise ValueError("TOON delimiter must be a comma, a tab or a pipe")
+    if list_over is not None and (type(list_over) is not int or list_over < 0):
+        raise ValueError("list_over must be None or a character count of 0 or more")
     try:
         _check_model(value)
-        text = _toon().dumps(value, delimiter=delimiter)
+        if list_over is None:
+            text = _toon().dumps(value, delimiter=delimiter)
+        else:
+            encoder = _list_form_encoder()(2, delimiter)
+            encoder.limit = list_over
+            encoder.root(value)
+            text = "\n".join(encoder.lines)
         if parse_toon(text) != value:
             raise ValueError("value does not round-trip through TOON")
     except UnicodeEncodeError as exc:
@@ -233,6 +244,40 @@ def dump_toon(value, *, delimiter=","):
     except RecursionError as exc:
         raise ValueError("TOON nesting limit exceeded") from exc
     return text if text.endswith("\n") or not text else text + "\n"
+
+
+def _list_form_encoder():
+    """The pinned codec's encoder, with inline arrays and tables over ``limit`` characters a line written as lists.
+
+    Both forms are the codec's own (§9.2 list items, plain object fields), so the pinned decoder reads them back.
+    """
+    base = sys.modules[_toon().__name__ + "._encoder"]
+
+    class ListForm(base._Encoder):
+        def _over(self, start):
+            if any(len(line) > self.limit for line in self.lines[start:]):
+                del self.lines[start:]
+                return True
+            return False
+
+        def array(self, prefix, array, depth, *, tabular):
+            start = len(self.lines)
+            super().array(prefix, array, depth, tabular=tabular)
+            compact = all(map(base._is_primitive, array)) or (tabular and base._shape(array) is not None)
+            if compact and self._over(start):
+                self.emit(depth, f"{prefix}[{len(array)}{self.symbol}]:")
+                for element in array:
+                    self.item(element, depth + 1)
+
+        def keyed(self, key, obj, shape, depth):
+            start = len(self.lines)
+            super().keyed(key, obj, shape, depth)
+            if self._over(start):
+                if key:
+                    self.emit(depth, key + ":")
+                self.fields(obj, depth + 1 if key else depth)
+
+    return ListForm
 
 
 def fix_toon(source):
@@ -306,6 +351,8 @@ def main(argv=None):
     parser.add_argument("source", help="input file or - for stdin")
     parser.add_argument("--delimiter", choices=("comma", "tab", "pipe"), default="comma",
                         help="from-json: item and table-cell separator (default: %(default)s)")
+    parser.add_argument("--list-over", type=int, metavar="CHARS",
+                        help="from-json: write an inline array or table with a line longer than CHARS as a list, one item per line")
     parser.add_argument("--fix", action="store_true",
                         help="check: 🔧 write the repaired TOON (one-meaning slips only) and list each change on stderr")
     parser.add_argument("--keep-numbers", action="store_true",
@@ -322,6 +369,8 @@ def main(argv=None):
                 raw = stream.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
             raise ValueError("input size limit exceeded")
+        if args.list_over is not None and args.mode != "from-json":
+            raise ValueError("--list-over applies to from-json only")
         if args.fix:
             if args.mode != "check":
                 raise ValueError("--fix applies to check only")
@@ -333,7 +382,8 @@ def main(argv=None):
                 print("🔧 " + note, file=sys.stderr)
             result = fixed if fixed.endswith("\n") else fixed + "\n"
         elif args.mode == "from-json":
-            result = dump_toon(parse_json(raw), delimiter={"comma": ",", "tab": "\t", "pipe": "|"}[args.delimiter])
+            result = dump_toon(parse_json(raw), delimiter={"comma": ",", "tab": "\t", "pipe": "|"}[args.delimiter],
+                               list_over=args.list_over)
         else:
             try:
                 value = parse_json_or_toon(raw, preserve_numbers=args.keep_numbers and args.mode == "to-json")

@@ -285,3 +285,51 @@ def test_toon_check_fix_does_not_reinterpret_invalid_json_as_toon(tmp_path, caps
         captured = capsys.readouterr()
         assert "--fix can repair" not in captured.err and not captured.out
     assert path.read_text(encoding="utf-8") == source
+
+
+# 📜 list_over: inline arrays and tables with a long line are written as lists; the default stays byte for byte.
+_LONG = {"meta": {"notes": ["a long note, " * 8, "short", "x|y"]},
+         "rows": [{"id": 1, "text": "t" * 90}, {"id": 2, "text": "u"}],
+         "byname": {"a": {"x": 1, "y": "long\nline " * 20}, "b": {"x": 2, "y": "s"}},
+         "nested": [[1, 2], ["w" * 100, 3]], "small": [1, 2], "empty": [], "deep": [{"k": [{"id": 1, "v": "z" * 99}]}]}
+
+
+def test_toon_list_over_default_is_the_codecs_own_output():
+    from ironlib.json_structure import _toon
+
+    codec = _toon()
+    for delimiter in (",", "\t", "|"):
+        assert dump_toon(_LONG, delimiter=delimiter) == dump_toon(_LONG, delimiter=delimiter, list_over=None) \
+            == codec.dumps(_LONG, delimiter=delimiter) + "\n"
+    assert dump_toon(_LONG, list_over=10_000) == dump_toon(_LONG)  # nothing long: the same compact forms
+
+
+@pytest.mark.parametrize("delimiter", [",", "\t", "|"])
+@pytest.mark.parametrize("limit", [0, 1, 40, 80, 200])
+def test_toon_list_over_round_trips_and_lists_only_long_lines(delimiter, limit):
+    text = dump_toon(_LONG, delimiter=delimiter, list_over=limit)
+    assert parse_toon(text) == _LONG
+    if limit == 80:
+        assert "  notes[3" in text and '\n    - "a long note,' in text  # one note per line
+        assert "rows[2" in text and "\n  - id: 1\n    text: ttt" in text  # long row → list items
+        assert "byname:\n  a:\n    x: 1\n" in text  # long keyed row → plain fields
+        assert f"small[2{'' if delimiter == ',' else delimiter}]: 1{delimiter}2" in text  # short stays inline
+        assert "  - [2" in text and "\n    - www" in text
+
+
+def test_toon_list_over_refuses_a_bad_count():
+    for bad in (-1, 1.5, True, "80"):
+        with pytest.raises(ValueError):
+            dump_toon({"a": [1]}, list_over=bad)
+
+
+def test_toon_cli_lists_long_lines(tmp_path, capsys):
+    from ironlib.json_structure import main
+
+    source = tmp_path / "notes.json"
+    source.write_text(json.dumps({"notes": ["n" * 50, "m" * 50]}), encoding="utf-8")
+    assert main(["from-json", str(source), "--list-over", "60"]) == 0
+    assert capsys.readouterr().out == "notes[2]:\n  - " + "n" * 50 + "\n  - " + "m" * 50 + "\n"
+    assert main(["from-json", str(source)]) == 0
+    assert capsys.readouterr().out.count("\n") == 1
+    assert main(["to-json", str(source), "--list-over", "60"]) == 2

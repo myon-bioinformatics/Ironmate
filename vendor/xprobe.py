@@ -665,6 +665,66 @@ def _limit(value, name):
         raise ValueError(name + " must be a positive integer")
 
 
+_SCAN_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "build", "dist", ".tox"}
+
+
+def _scan_roots(roots, **limits):
+    """One root or several as a list, after checking each positive-integer limit."""
+    roots = [roots] if isinstance(roots, (str, os.PathLike)) else list(roots)
+    for label, value in limits.items():
+        _limit(value, label)
+    return roots
+
+
+def _scan_files(roots, tally, *, max_files, max_bytes, decode):
+    """Yield ``(label, decode(bytes))`` per file under ``roots`` (vendored/build trees skipped).
+
+    ``tally`` counts ``files``, ``skipped`` (unreadable, over ``max_bytes`` or refused by
+    ``decode`` with ValueError) and sets ``truncated`` once ``max_files`` files were read.
+    """
+    for root in roots:
+        base = Path(root)
+        paths = [base] if base.is_file() else sorted(
+            p for p in base.rglob("*") if p.is_file()
+            and not any(part in _SCAN_SKIP for part in p.relative_to(base).parts))
+        for path in paths:
+            if tally["files"] == max_files:
+                tally["truncated"] = True
+                break
+            label = path.name if base.is_file() else path.relative_to(base).as_posix()
+            if len(roots) > 1:
+                label = os.fspath(root).rstrip("/") + "/" + label
+            try:
+                with path.open("rb") as stream:
+                    data = stream.read(max_bytes + 1)  # never load more than the cap
+                if len(data) > max_bytes:
+                    raise ValueError
+                value = decode(data)
+            except (OSError, ValueError):
+                tally["skipped"] += 1
+                continue
+            tally["files"] += 1
+            yield label, value
+
+
+def _utf8_text(data):
+    """UTF-8 text, refusing NUL in the first 4 KiB (binary) like every scanner here."""
+    if b"\0" in data[:4096]:
+        raise ValueError
+    return data.decode("utf-8")
+
+
+def _add_finding(report, row, label, number, max_findings):
+    """Count ``row`` by kind; keep it with path/line/column until ``max_findings`` (then truncate)."""
+    report["counts"][row["kind"]] = report["counts"].get(row["kind"], 0) + 1
+    if len(report["findings"]) == max_findings:
+        report["truncated"] = True
+        return
+    row = {"path": label, "line": number, "column": row.pop("start") + 1, **row}
+    row.pop("end")
+    report["findings"].append(row)
+
+
 # Named regexes gathered from sibling repositories (Err-o-RoadRunner triage /
 # junit_redact, gh_identity, browser-test-kit). Line-local: ^ and $ are a line.
 _PRESETS = {
@@ -1070,46 +1130,16 @@ def readable_text(data):
 
 def mojibake_scan(roots=(".",), *, max_files=5000, max_bytes=1_000_000, max_findings=1000):
     """Auto-decode text files, then report mojibake with decoding diagnostics."""
-    if isinstance(roots, (str, os.PathLike)):
-        roots = [roots]
-    roots = list(roots)
-    for value, label in ((max_files, "max_files"), (max_bytes, "max_bytes"), (max_findings, "max_findings")):
-        _limit(value, label)
-    findings, counts, scanned, skipped, truncated = [], {}, 0, 0, False
-    decodings = []
-    for root in roots:
-        base = Path(root)
-        paths = [base] if base.is_file() else sorted(p for p in base.rglob("*") if p.is_file() and not any(part in _EMOJI_SKIP for part in p.relative_to(base).parts))
-        for path in paths:
-            if scanned == max_files:
-                truncated = True
-                break
-            label = path.name if base.is_file() else path.relative_to(base).as_posix()
-            if len(roots) > 1:
-                label = os.fspath(root).rstrip("/") + "/" + label
-            try:
-                with path.open("rb") as stream:
-                    data = stream.read(max_bytes + 1)
-                if len(data) > max_bytes:
-                    raise ValueError
-                decoding = decode_text(data)
-                text = decoding.pop("text")
-            except (OSError, ValueError):
-                skipped += 1
-                continue
-            scanned += 1
-            decodings.append({"path": label, **decoding})
-            for number, line in enumerate(text.split("\n"), 1):
-                for row in mojibake_text(line):
-                    counts[row["kind"]] = counts.get(row["kind"], 0) + 1
-                    if len(findings) == max_findings:
-                        truncated = True
-                        continue
-                    row = {"path": label, "line": number, "column": row.pop("start") + 1, **row}
-                    row.pop("end")
-                    findings.append(row)
-    return {"schema": "xprobe.mojibake.v1", "files": scanned, "skipped": skipped,
-            "truncated": truncated, "counts": counts, "findings": findings, "decodings": decodings}
+    roots = _scan_roots(roots, max_files=max_files, max_bytes=max_bytes, max_findings=max_findings)
+    report = {"schema": "xprobe.mojibake.v1", "files": 0, "skipped": 0, "truncated": False,
+              "counts": {}, "findings": [], "decodings": []}
+    for label, decoding in _scan_files(roots, report, max_files=max_files, max_bytes=max_bytes, decode=decode_text):
+        text = decoding.pop("text")
+        report["decodings"].append({"path": label, **decoding})
+        for number, line in enumerate(text.split("\n"), 1):
+            for row in mojibake_text(line):
+                _add_finding(report, row, label, number, max_findings)
+    return report
 
 
 def _combining(char):
@@ -1335,6 +1365,27 @@ def search_text(text, pattern=None, *, regex=False, ignore_case=False,
     return result
 
 
+def _walk_files(root, directory_root, include_hidden, exclude_dirs, errors):
+    """``root`` itself, or every file under it in sorted order without following symlinks.
+
+    Hidden entries only with ``include_hidden``; directories matching ``exclude_dirs``
+    by name or root-relative path are pruned; walk errors are appended to ``errors``.
+    """
+    if not directory_root:
+        yield root
+        return
+    def onerror(error):
+        errors.append({"path": str(error.filename), "reason": type(error).__name__})
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=onerror):
+        dirs[:] = sorted(d for d in dirs if (include_hidden or not d.startswith("."))
+                         and not (Path(directory) / d).is_symlink()
+                         and not any(fnmatch.fnmatchcase(d, g) or fnmatch.fnmatchcase(
+                             (Path(directory) / d).relative_to(root).as_posix(), g) for g in exclude_dirs))
+        for name in sorted(files):
+            if include_hidden or not name.startswith("."):
+                yield Path(directory) / name
+
+
 def search_files(root, pattern=None, *, regex=False, ignore_case=False,
                  include_hidden=False, max_bytes=1_000_000,
                  max_matches=1000, encoding=None, include=("*",),
@@ -1371,26 +1422,7 @@ def search_files(root, pattern=None, *, regex=False, ignore_case=False,
     def label(path):
         return path.relative_to(root).as_posix() if root.is_dir() else path.name
 
-    def candidates():
-        if stat.S_ISREG(mode):
-            yield root
-            return
-        def walk_error(error):
-            report["errors"].append({"path": str(error.filename),
-                                     "reason": type(error).__name__})
-        for directory, dirs, files in os.walk(root, followlinks=False,
-                                              onerror=walk_error):
-            dirs[:] = sorted(d for d in dirs if
-                             (include_hidden or not d.startswith(".")) and
-                             not (Path(directory) / d).is_symlink() and
-                             not any(fnmatch.fnmatchcase(d, g) or
-                                     fnmatch.fnmatchcase((Path(directory) / d).relative_to(root).as_posix(), g)
-                                     for g in exclude_dirs))
-            for filename in sorted(files):
-                if include_hidden or not filename.startswith("."):
-                    yield Path(directory) / filename
-
-    for path in candidates():
+    for path in _walk_files(root, stat.S_ISDIR(mode), include_hidden, exclude_dirs, report["errors"]):
         name = label(path)
         if not any(fnmatch.fnmatchcase(name, g) or fnmatch.fnmatchcase(path.name, g)
                    for g in include):
@@ -2543,22 +2575,7 @@ def discover_files(root=".", *, include=("*",), exclude_dirs=_DEFAULT_EXCLUDE,
     directory_root = stat.S_ISDIR(mode)
     report = {"path": str(root), "files": [], "skipped": [], "errors": [], "truncated": False}
 
-    def candidates():
-        if not directory_root:
-            yield root
-            return
-        def onerror(error):
-            report["errors"].append({"path": str(error.filename), "reason": type(error).__name__})
-        for directory, dirs, files in os.walk(root, followlinks=False, onerror=onerror):
-            dirs[:] = sorted(d for d in dirs if (include_hidden or not d.startswith("."))
-                             and not (Path(directory) / d).is_symlink()
-                             and not any(fnmatch.fnmatchcase(d, g) or fnmatch.fnmatchcase(
-                                 (Path(directory) / d).relative_to(root).as_posix(), g) for g in exclude_dirs))
-            for name in sorted(files):
-                if include_hidden or not name.startswith("."):
-                    yield Path(directory) / name
-
-    for path in candidates():
+    for path in _walk_files(root, directory_root, include_hidden, exclude_dirs, report["errors"]):
         label = path.relative_to(root).as_posix() if directory_root else path.name
         if not any(fnmatch.fnmatchcase(label, g) or fnmatch.fnmatchcase(path.name, g) for g in include):
             continue
@@ -3042,18 +3059,21 @@ def corpus_to_json(cases, *, jsonl=False):
                       allow_nan=False) + '\n'
 
 
+def _unique_object(pairs):
+    """``object_pairs_hook`` refusing a repeated key."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key: ' + key)
+        result[key] = value
+    return result
+
+
 def corpus_from_json(text, *, jsonl=False):
     """Load and validate a recorded corpus without executing anything."""
     def invalid_constant(value):
         raise ValueError('non-finite JSON constant: ' + value)
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError('duplicate JSON key: ' + key)
-            result[key] = value
-        return result
-    options = {'parse_constant': invalid_constant, 'object_pairs_hook': unique_object}
+    options = {'parse_constant': invalid_constant, 'object_pairs_hook': _unique_object}
     rows = ([json.loads(line, **options) for line in text.splitlines() if line.strip()]
             if jsonl else json.loads(text, **options))
     if not isinstance(rows, list):
@@ -3073,14 +3093,7 @@ def pytest_receipt(cases, *, expected_context=None):
     for unmeasured identity. Never infer environment SHA.
     """
     if isinstance(cases, str):
-        def unique_object(pairs):
-            result = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ValueError('duplicate JSON key: ' + key)
-                result[key] = value
-            return result
-        original = [json.loads(line, object_pairs_hook=unique_object)
+        original = [json.loads(line, object_pairs_hook=_unique_object)
                     for line in cases.splitlines() if line.strip()]
     else:
         original = list(cases)
@@ -3677,9 +3690,24 @@ def emoji_identity(sequence):
     return sequence.replace("\ufe0f", "")
 
 
+def _toon_provider():
+    """Ironmate's pinned json_structure beside this file (vendor/ here, or a sibling when xprobe is vendored)."""
+    from runpy import run_path
+
+    here = Path(__file__).resolve().parent
+    source = next((p for p in (here / "vendor/json_structure.py", here / "json_structure.py") if p.is_file()), None)
+    if source is None:
+        raise RuntimeError("TOON needs Ironmate's pinned json_structure.py (and toon_format) beside xprobe")
+    return run_path(str(source))
+
+
 def load_emoji_names(path):
-    """identity -> name from a QueRyu ``emoji_names.json`` (``queryu.emoji-names/1``) or a plain JSON object."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    """identity -> name from QueRyu's 📜 ``emoji_names.toon`` (``queryu.emoji-names/1``) or a plain object.
+
+    ``.toon`` is read by Ironmate's ``parse_toon`` vendored beside xprobe; any other file is stdlib JSON.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    data = _toon_provider()["parse_toon"](text) if Path(path).suffix == ".toon" else json.loads(text)
     names = data.get("names") if isinstance(data, dict) and data.get("schema") == "queryu.emoji-names/1" else data
     if not isinstance(names, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in names.items()):
         raise ValueError(f"{path}: expected queryu.emoji-names/1 or an object of emoji -> name")
@@ -3698,7 +3726,7 @@ def emoji_name(sequence, names=None):
     Flags become ``FLAG JP``, keycaps ``KEYCAP #``, subdivision flags ``FLAG gbsct``.
     unicodedata only names single code points (its version is ``unicodedata.unidata_version``),
     so a ZWJ sequence such as woman technologist reads ``WOMAN + PERSONAL COMPUTER``.
-    ``names`` (identity -> name, e.g. ``load_emoji_names("emoji_names.json")`` from QueRyu)
+    ``names`` (identity -> name, e.g. ``load_emoji_names("emoji_names.toon")`` from QueRyu)
     is tried first, with skin-tone/hair variants named from their base (CLDR pattern).
     """
     if names:
@@ -3772,9 +3800,6 @@ def emoji_find(query, *, limit=20):
     return rows[:limit]
 
 
-_EMOJI_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "build", "dist", ".tox"}
-
-
 def emoji_inventory(roots=(".",), *, max_files=5000, max_bytes=1_000_000, max_examples=3, names=None):
     """Which emoji appear where: counts per identity across one or more roots.
 
@@ -3783,48 +3808,24 @@ def emoji_inventory(roots=(".",), *, max_files=5000, max_bytes=1_000_000, max_ex
     ``name`` and the first ``max_examples`` ``path:line``. UTF-8 text files only;
     binary or undecodable files are skipped and counted.
     """
-    if isinstance(roots, (str, os.PathLike)):
-        roots = [roots]
-    for value, label in ((max_files, "max_files"), (max_bytes, "max_bytes"), (max_examples, "max_examples")):
-        _limit(value, label)
-    stats, scanned, skipped, truncated = {}, 0, 0, False
-    for root in roots:
-        base = Path(root)
-        paths = [base] if base.is_file() else sorted(
-            p for p in base.rglob("*") if p.is_file()
-            and not any(part in _EMOJI_SKIP for part in p.relative_to(base).parts))
-        for path in paths:
-            if scanned == max_files:
-                truncated = True
-                break
-            label = (path.name if base.is_file() else path.relative_to(base).as_posix())
-            if len(roots) > 1:
-                label = os.fspath(root).rstrip("/") + "/" + label
-            try:
-                with path.open("rb") as stream:
-                    data = stream.read(max_bytes + 1)  # never load more than the cap
-                if len(data) > max_bytes or b"\0" in data[:4096]:
-                    raise ValueError
-                text = data.decode("utf-8")
-            except (OSError, ValueError):
-                skipped += 1
-                continue
-            scanned += 1
-            for number, line in enumerate(text.splitlines(), 1):
-                for row in emoji_sequences(line, names):
-                    entry = stats.setdefault(row["identity"], {"identity": row["identity"], "count": 0,
-                                                              "files": set(), "forms": {}, "name": row["name"],
-                                                              "kind": row["kind"], "examples": []})
-                    entry["count"] += 1
-                    entry["files"].add(label)
-                    entry["forms"][row["emoji"]] = entry["forms"].get(row["emoji"], 0) + 1
-                    if len(entry["examples"]) < max_examples:
-                        entry["examples"].append(f"{label}:{number}")
+    roots = _scan_roots(roots, max_files=max_files, max_bytes=max_bytes, max_examples=max_examples)
+    stats, tally = {}, {"files": 0, "skipped": 0, "truncated": False}
+    for label, text in _scan_files(roots, tally, max_files=max_files, max_bytes=max_bytes, decode=_utf8_text):
+        for number, line in enumerate(text.splitlines(), 1):
+            for row in emoji_sequences(line, names):
+                entry = stats.setdefault(row["identity"], {"identity": row["identity"], "count": 0,
+                                                          "files": set(), "forms": {}, "name": row["name"],
+                                                          "kind": row["kind"], "examples": []})
+                entry["count"] += 1
+                entry["files"].add(label)
+                entry["forms"][row["emoji"]] = entry["forms"].get(row["emoji"], 0) + 1
+                if len(entry["examples"]) < max_examples:
+                    entry["examples"].append(f"{label}:{number}")
     rows = sorted(stats.values(), key=lambda e: (-e["count"], e["identity"]))
     for row in rows:
         row["files"] = len(row["files"])
     return {"schema": "xprobe.emoji-inventory.v1", "unicodedata": unicodedata.unidata_version,
-            "files": scanned, "skipped": skipped, "truncated": truncated, "emoji": rows}
+            "files": tally["files"], "skipped": tally["skipped"], "truncated": tally["truncated"], "emoji": rows}
 
 
 # Hidden text: characters that change what a reader, a reviewer or a model
@@ -4099,44 +4100,14 @@ def hidden_text_scan(roots=(".",), *, kinds=None, min_severity="medium", max_fil
     (``truncated`` is then true).
     """
     rules = _hidden_rules(kinds, min_severity)
-    if isinstance(roots, (str, os.PathLike)):
-        roots = [roots]
-    for value, label in ((max_files, "max_files"), (max_bytes, "max_bytes"), (max_findings, "max_findings")):
-        _limit(value, label)
-    findings, counts, scanned, skipped, truncated = [], {}, 0, 0, False
-    for root in roots:
-        base = Path(root)
-        paths = [base] if base.is_file() else sorted(
-            p for p in base.rglob("*") if p.is_file()
-            and not any(part in _EMOJI_SKIP for part in p.relative_to(base).parts))
-        for path in paths:
-            if scanned == max_files:
-                truncated = True
-                break
-            label = path.name if base.is_file() else path.relative_to(base).as_posix()
-            if len(roots) > 1:
-                label = os.fspath(root).rstrip("/") + "/" + label
-            try:
-                with path.open("rb") as stream:
-                    data = stream.read(max_bytes + 1)
-                if len(data) > max_bytes or b"\0" in data[:4096]:
-                    raise ValueError
-                text = data.decode("utf-8")
-            except (OSError, ValueError):
-                skipped += 1
-                continue
-            scanned += 1
-            for number, line in enumerate(text.split("\n"), 1):
-                for row in _hidden(line, rules, bom=number == 1, end="line", min_severity=min_severity):
-                    counts[row["kind"]] = counts.get(row["kind"], 0) + 1
-                    if len(findings) == max_findings:
-                        truncated = True
-                        continue
-                    row = {"path": label, "line": number, "column": row.pop("start") + 1, **row}
-                    row.pop("end")
-                    findings.append(row)
-    return {"schema": "xprobe.hidden-text.v1", "min_severity": min_severity, "files": scanned,
-            "skipped": skipped, "truncated": truncated, "counts": counts, "findings": findings}
+    roots = _scan_roots(roots, max_files=max_files, max_bytes=max_bytes, max_findings=max_findings)
+    report = {"schema": "xprobe.hidden-text.v1", "min_severity": min_severity, "files": 0,
+              "skipped": 0, "truncated": False, "counts": {}, "findings": []}
+    for label, text in _scan_files(roots, report, max_files=max_files, max_bytes=max_bytes, decode=_utf8_text):
+        for number, line in enumerate(text.split("\n"), 1):
+            for row in _hidden(line, rules, bom=number == 1, end="line", min_severity=min_severity):
+                _add_finding(report, row, label, number, max_findings)
+    return report
 
 
 def _read_junit_root(path, *, max_bytes, xml_source=None):
@@ -4279,7 +4250,7 @@ def main(argv=None):
     modes.add_argument("--emoji", action="store_true", help="Emoji used under --root: counts, spellings, files")
     modes.add_argument("--emoji-find", metavar="WORDS", help="Emoji whose Unicode name has these words (e.g. 'house', 'flag jp')")
     modes.add_argument("--emoji-explain", metavar="TEXT", help="Split TEXT into emoji sequences with names and code points")
-    parser.add_argument("--emoji-names", metavar="FILE", help="Names table for --emoji/--emoji-explain (QueRyu emoji_names.json)")
+    parser.add_argument("--emoji-names", metavar="FILE", help="Names table for --emoji/--emoji-explain (QueRyu emoji_names.toon)")
     modes.add_argument("--mojibake", action="store_true", help="Scan --root for Japanese mojibake findings; 1 if any")
     modes.add_argument("--read-text", dest="read_text_file", metavar="FILE",
                        help="Auto-decode FILE ('-' = stdin), repair known mojibake, and print readable UTF-8")

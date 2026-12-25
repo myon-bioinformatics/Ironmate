@@ -358,10 +358,6 @@ STEP_ACTIONS = {
 }
 ACT_ACTIONS = set(STEP_ACTIONS) | {"wait_for_timeout"}
 VALUE_ACTIONS = {"type", "fill", "select"}
-LOCATOR_ACTIONS = {
-    "click", "dblclick", "rightclick", "hover", "scroll-into-view", "clear",
-    "focus", "blur", "check", "uncheck", "submit", "tap", "long-press", "swipe", "touch-scroll",
-}
 TAP_NEEDS_TOUCH = "tap needs a hasTouch context; a mouse click was not substituted"
 KEY_MODIFIERS = {"Primary", "Control", "Ctrl", "Meta", "Command", "Alt", "Shift", "ControlOrMeta"}
 PAGE_LOAD_STATES = {"load", "domcontentloaded", "networkidle", "commit"}
@@ -369,7 +365,6 @@ LOCATOR_STATES = {"attached", "detached", "visible", "hidden"}
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 VIEWPORT_RE = re.compile(r"^([1-9][0-9]{0,4})x([1-9][0-9]{0,4})$")
 MAX_STEPS = 64
-ACT_TEXT_ACTIONS = {"fill", "press", "select", "goto"}
 MAX_VALUE_CHARS = 65536
 # Stagehand quietWait (packages/integrations/core/src/facade/runtime.ts): past "loading",
 # then 400 ms with no DOM mutation, polled every 100 ms. A timeout is quiet:false.
@@ -3718,19 +3713,6 @@ def dumps(payload: dict) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
-# Ported from Stagehand's sanitizeErrorMessage (packages/integrations/core/src/harness/redact.ts).
-# Playwright exception text can carry URLs with keys, bearer tokens, or provider keys.
-REDACTIONS = (
-    (re.compile(r"([?&](?:signingKey|apiKey|api_key|token|key)=)[^&\s\"']+", re.IGNORECASE), r"\1[redacted]"),
-    (re.compile(r"\b(sk-[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+"), r"\1[redacted]"),
-    (re.compile(r"\b(bb_(?:live|test)_[A-Za-z0-9]{4})[A-Za-z0-9_-]+"), r"\1[redacted]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), "AIza[redacted]"),
-    (re.compile(r"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[redacted]"),
-)
-
-
-
-
 # Ported from Playwright's resolveSmartModifierString (packages/playwright-core/src/server/input.ts).
 # ControlOrMeta is Meta on macOS and Control elsewhere. Chords are split on "+" and each part resolved.
 def resolve_smart_key(key: str, platform_name: str | None = None) -> str:
@@ -5386,6 +5368,47 @@ class _CdpLiteClient:
             self._sock.settimeout(prev_timeout)
 
 
+def _devtools_ws(profile_dir: str, proc, timeout_s: float, *, stderr=None, browser: bool = False) -> str:
+    """The DevTools WebSocket URL of a Chromium started with ``--remote-debugging-port=0`` on ``profile_dir``: its first
+    page target, or the browser itself with ``browser``. An early exit raises with the captured ``stderr`` text, if any."""
+    port_file = Path(profile_dir) / "DevToolsActivePort"
+    deadline = time.monotonic() + min(timeout_s, 15.0)
+    port = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            err = ""
+            if stderr is not None:
+                stderr.seek(0)
+                err = stderr.read()
+            raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
+        if port_file.is_file():
+            lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            if lines and lines[0].strip().isdigit():
+                port = int(lines[0].strip())
+                break
+        time.sleep(0.05)
+    if port is None:
+        raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
+    ws_url = None
+    while time.monotonic() < deadline and ws_url is None:
+        with contextlib.suppress(OSError):
+            endpoint = "version" if browser else "list"
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2.0) as resp:
+                targets = json.loads(resp.read().decode("utf-8"))
+                if browser:
+                    ws_url = targets.get("webSocketDebuggerUrl")
+                else:
+                    for item in targets:
+                        if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
+                            ws_url = item["webSocketDebuggerUrl"]
+                            break
+        if ws_url is None:
+            time.sleep(0.05)
+    if ws_url is None:
+        raise RuntimeError("no page target found on Chromium DevTools endpoint")
+    return ws_url
+
+
 @contextlib.contextmanager
 def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0,
                    browser: bool = False):
@@ -5403,40 +5426,8 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
                                     start_new_session=os.name == "posix")
             client = None
             try:
-                port_file = Path(profile_dir) / "DevToolsActivePort"
-                deadline = time.monotonic() + min(timeout_s, 15.0)
-                port = None
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        stderr.seek(0)
-                        err = stderr.read()
-                        raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
-                    if port_file.is_file():
-                        lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                        if lines and lines[0].strip().isdigit():
-                            port = int(lines[0].strip())
-                            break
-                    time.sleep(0.05)
-                if port is None:
-                    raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
-                ws_url = None
-                while time.monotonic() < deadline and ws_url is None:
-                    with contextlib.suppress(OSError):
-                        endpoint = "version" if browser else "list"
-                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2.0) as resp:
-                            targets = json.loads(resp.read().decode("utf-8"))
-                            if browser:
-                                ws_url = targets.get("webSocketDebuggerUrl")
-                            else:
-                                for item in targets:
-                                    if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
-                                        ws_url = item["webSocketDebuggerUrl"]
-                                        break
-                    if ws_url is None:
-                        time.sleep(0.05)
-                if ws_url is None:
-                    raise RuntimeError("no page target found on Chromium DevTools endpoint")
-                client = _CdpLiteClient(ws_url, timeout_s=timeout_s)
+                client = _CdpLiteClient(_devtools_ws(profile_dir, proc, timeout_s, stderr=stderr, browser=browser),
+                                        timeout_s=timeout_s)
                 yield resolved, client
             finally:
                 if client is not None:
@@ -5665,7 +5656,7 @@ def _observe_storage(resolved, client, url) -> dict:
     }
 
 
-def _cdp_eval(client, expression):
+def _cdp_eval(client, expression, label="JS exception"):
     res = client.call("Runtime.evaluate", {
         "expression": expression,
         "returnByValue": True,
@@ -5673,7 +5664,7 @@ def _cdp_eval(client, expression):
     })
     if "exceptionDetails" in res:
         desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-        raise RuntimeError(f"JS exception: {desc}")
+        raise RuntimeError(f"{label}: {desc}")
     return res.get("result", {}).get("value")
 
 
@@ -6186,16 +6177,10 @@ def chrome_query(
         f"}})({json.dumps(selector)}, {int(limit)})"
     )
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
-        })
+        _cdp_viewport(client, width, height)
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"query failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "query failed") or {}
         return {
             **resolved,
             "target": url,
@@ -6249,16 +6234,10 @@ def chrome_style(
         f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
     )
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
-        })
+        _cdp_viewport(client, width, height)
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"style failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "style failed") or {}
         return {
             **resolved,
             "target": url,
@@ -6300,8 +6279,7 @@ def chrome_perf(
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
         metrics_raw = client.call("Performance.getMetrics").get("metrics", [])
         metrics = {m["name"]: m["value"] for m in metrics_raw if "name" in m and "value" in m}
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        timing = res.get("result", {}).get("value") or {}
+        timing = _cdp_eval(client, js, "perf failed") or {}
         return {
             **resolved,
             "target": url,
@@ -6352,11 +6330,7 @@ def chrome_links(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"links failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "links failed") or {}
         items = val.get("items", [])
         return {
             **resolved,
@@ -6414,11 +6388,7 @@ def chrome_forms(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"forms failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "forms failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6455,11 +6425,7 @@ def chrome_meta(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"meta failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "meta failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6507,11 +6473,7 @@ def chrome_media(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"media failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "media failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6547,11 +6509,7 @@ def chrome_fonts(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True, "awaitPromise": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"fonts failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "fonts failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6642,12 +6600,7 @@ def chrome_probe(
                 "   return Promise.reject(new TypeError('btk: injected fetch failure')); }"
                 "  return real.apply(this, arguments); }; })()")})
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": f"{js}({args})", "returnByValue": True,
-                                               "awaitPromise": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"{kind} failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, f"{js}({args})", f"{kind} failed") or {}
         return {**resolved, "target": url, "kind": kind, **val}
 
 
@@ -7008,6 +6961,25 @@ def _emulate_document(
     }
 
 
+def _emulate_features(color_scheme, reduced_motion, contrast, media, budget_ms, timeout_s) -> list[dict[str, str]]:
+    """Validate the shared emulation options and return the CSS media features they set."""
+    if color_scheme not in ("", "light", "dark"):
+        raise ValueError("color-scheme must be light or dark")
+    if reduced_motion not in ("", "no-preference", "reduce"):
+        raise ValueError("reduced-motion must be no-preference or reduce")
+    if contrast not in ("", "no-preference", "more", "less"):
+        raise ValueError("contrast must be no-preference, more, or less")
+    if media not in ("", "screen", "print"):
+        raise ValueError("media must be screen or print")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+    return [{"name": f"prefers-{name}", "value": value}
+            for name, value in (("color-scheme", color_scheme), ("reduced-motion", reduced_motion), ("contrast", contrast))
+            if value]
+
+
 def chrome_emulate(
     target: str,
     *,
@@ -7029,30 +7001,12 @@ def chrome_emulate(
     no_sandbox: bool = False,
 ) -> dict:
     """Test CSS media features, preset devices, color-scheme, motion, print, and mobile metrics via CDP."""
-    if color_scheme not in ("", "light", "dark"):
-        raise ValueError("color-scheme must be light or dark")
-    if reduced_motion not in ("", "no-preference", "reduce"):
-        raise ValueError("reduced-motion must be no-preference or reduce")
-    if contrast not in ("", "no-preference", "more", "less"):
-        raise ValueError("contrast must be no-preference, more, or less")
-    if media not in ("", "screen", "print"):
-        raise ValueError("media must be screen or print")
-    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
-        raise ValueError("timeout-s must be finite and positive")
-    if budget_ms is not None and budget_ms < 0:
-        raise ValueError("budget-ms must be nonnegative")
+    features = _emulate_features(color_scheme, reduced_motion, contrast, media, budget_ms, timeout_s)
 
     dev_name, eff_w, eff_h, eff_scale, eff_mobile, eff_ua = _resolve_emulate_profile(
         device, width, height, scale, mobile, user_agent
     )
     url = _chromium_target(target)
-    features: list[dict[str, str]] = []
-    if color_scheme:
-        features.append({"name": "prefers-color-scheme", "value": color_scheme})
-    if reduced_motion:
-        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
-    if contrast:
-        features.append({"name": "prefers-contrast", "value": contrast})
 
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         return _emulate_document(
@@ -7081,30 +7035,12 @@ def chrome_emulate_batch(
     no_sandbox: bool = False,
 ) -> dict:
     """Compare multiple device presets (e.g. desktop and pixel) in one Chromium launch."""
-    if color_scheme not in ("", "light", "dark"):
-        raise ValueError("color-scheme must be light or dark")
-    if reduced_motion not in ("", "no-preference", "reduce"):
-        raise ValueError("reduced-motion must be no-preference or reduce")
-    if contrast not in ("", "no-preference", "more", "less"):
-        raise ValueError("contrast must be no-preference, more, or less")
-    if media not in ("", "screen", "print"):
-        raise ValueError("media must be screen or print")
-    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
-        raise ValueError("timeout-s must be finite and positive")
-    if budget_ms is not None and budget_ms < 0:
-        raise ValueError("budget-ms must be nonnegative")
+    features = _emulate_features(color_scheme, reduced_motion, contrast, media, budget_ms, timeout_s)
     if isinstance(devices, (str, bytes)) or not isinstance(devices, (list, tuple)) or not devices:
         raise ValueError("devices must be a nonempty sequence of preset names")
 
     profiles = [_resolve_emulate_profile(d) for d in devices]
     url = _chromium_target(target)
-    features: list[dict[str, str]] = []
-    if color_scheme:
-        features.append({"name": "prefers-color-scheme", "value": color_scheme})
-    if reduced_motion:
-        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
-    if contrast:
-        features.append({"name": "prefers-contrast", "value": contrast})
 
     rows: list[dict] = []
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s, browser=True) as (resolved, browser):

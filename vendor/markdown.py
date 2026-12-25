@@ -263,7 +263,7 @@ UNSUPPORTED = {
         "title-less lowercase five-kind markers parse as Obsidian, not a separate GitLab flavor)",
         "nested alert/callout containers (Obsidian > > [!type], Zenn ::::details, Qiita nested :::)",
         "nested emphasis edge cases (asymmetric delimiter runs, whitespace-adjacent "
-        "delimiters -- see fixtures/benchmark/commonmark_examples.yaml)",
+        "delimiters -- see fixtures/benchmark/commonmark_examples.toon)",
         "GFM tables without a delimiter row of 3+ hyphens (header-only pipe lines "
         "stay paragraphs; alignment colons are accepted but not emitted as HTML attributes "
         "unless markdown_to_html(table_alignment=True))",
@@ -464,6 +464,17 @@ def _scan_lines(lines: list[str]) -> list[_ScannedLine]:
         )
         active_fence = next_fence
     return scanned
+
+
+def _fenced_block(lines: list[str], scanned: list[_ScannedLine], start: int) -> tuple[str, str, list[str], int]:
+    """The fence that opens at ``scanned[start]``: its info string, language (the info's first word), the ``lines``
+    inside it and the index of its closing line (``len(lines)`` when it never closes)."""
+    match = _FENCE_RE.match(scanned[start].text)
+    info = match.group(2).strip() if match else ""
+    close = start + 1
+    while close < len(lines) and not scanned[close].is_fence_close:
+        close += 1
+    return info, (info.split()[0] if info else ""), lines[start + 1:close], close
 
 
 def _mask_inline_code(text: str) -> str:
@@ -918,29 +929,18 @@ def extract_code_blocks(content: str, *, line_numbers: bool = False) -> list[dic
         if not scanned[i].is_fence_open:
             i += 1
             continue
-        match = _FENCE_RE.match(lines[i])
-        assert match is not None  # guaranteed by _scan_lines
-        fence = match.group(1)
-        info = match.group(2).strip()
-        lang = info.split()[0] if info else ""
-        body: list[str] = []
-        opened = i + 1
-        i += 1
-        while i < len(lines) and not scanned[i].is_fence_close:
-            body.append(lines[i])
-            i += 1
+        info, lang, body, close = _fenced_block(lines, scanned, i)
         block: dict[str, Any] = {
             "language": lang,
             "info": info,
             "code": "\n".join(body),
         }
         if line_numbers:
-            block["line"] = opened
-            block["end_line"] = min(i + 1, len(lines))
-            block["closed"] = i < len(lines)
+            block["line"] = i + 1
+            block["end_line"] = min(close + 1, len(lines))
+            block["closed"] = close < len(lines)
         blocks.append(block)
-        if i < len(lines):
-            i += 1
+        i = close + 1
     return blocks
 
 
@@ -1534,7 +1534,6 @@ def strip_prose_keep_structure(content: str) -> str:
     extraction heuristic, not a summarizer.
     """
     kept: list[str] = []
-    active_fence: str | None = None
     lines = content.splitlines()
     live = _live_text(content).splitlines()
     structural = {i for block in extract_display_math(content)
@@ -1552,20 +1551,9 @@ def strip_prose_keep_structure(content: str) -> str:
         else:
             i += 1
 
-    for index, line in enumerate(lines):
-        fence = _FENCE_RE.match(line)
-        if active_fence is not None:
-            kept.append(line)
-            if fence and line.startswith(active_fence):
-                active_fence = None
-            continue
-
-        if fence:
-            kept.append(line)
-            active_fence = fence.group(1)
-            continue
-
-        if index in structural:
+    for index, item in enumerate(_scan_lines(lines)):
+        line = item.text
+        if item.in_fenced_code or index in structural:
             kept.append(line)
             continue
 
@@ -1618,14 +1606,7 @@ def safe_truncate(content: str, max_chars: int) -> str:
     prefix = content[:max_chars]
     active_fence: str | None = None
     for line in prefix.splitlines():
-        match = _FENCE_RE.match(line)
-        if not match:
-            continue
-        marker = match.group(1)
-        if active_fence is None:
-            active_fence = marker
-        elif line.startswith(active_fence):
-            active_fence = None
+        active_fence, _opened, _closed = _advance_fence(active_fence, line)
 
     if active_fence is None:
         return prefix
@@ -1663,6 +1644,11 @@ def html_image_to_markdown(html: str) -> str:
     return make_image(attrs.get("alt", ""), attrs.get("src", ""), attrs.get("title") or None)
 
 
+def _html_attr(name: str, value: str) -> str:
+    """One quoted, escaped HTML attribute."""
+    return f'{name}="{html_module.escape(value, quote=True)}"'
+
+
 def markdown_image_to_html(
     markdown: str,
     *,
@@ -1680,15 +1666,15 @@ def markdown_image_to_html(
     if not safe_url:
         return html_module.escape(alt)
     attrs = [
-        f'src="{html_module.escape(safe_url, quote=True)}"',
-        f'alt="{html_module.escape(alt, quote=True)}"',
+        _html_attr("src", safe_url),
+        _html_attr("alt", alt),
     ]
     if title:
-        attrs.append(f'title="{html_module.escape(title, quote=True)}"')
+        attrs.append(_html_attr("title", title))
     if width:
-        attrs.append(f'width="{html_module.escape(width, quote=True)}"')
+        attrs.append(_html_attr("width", width))
     if height:
-        attrs.append(f'height="{html_module.escape(height, quote=True)}"')
+        attrs.append(_html_attr("height", height))
     return "<img " + " ".join(attrs) + " />"
 
 
@@ -1726,9 +1712,9 @@ def markdown_link_to_html(markdown: str) -> str:
     safe_url = _sanitize_url_scheme(url)
     if not safe_url:
         return html_module.escape(text)
-    attrs = [f'href="{html_module.escape(safe_url, quote=True)}"']
+    attrs = [_html_attr("href", safe_url)]
     if title:
-        attrs.append(f'title="{html_module.escape(title, quote=True)}"')
+        attrs.append(_html_attr("title", title))
     return f"<a {' '.join(attrs)}>{html_module.escape(text)}</a>"
 
 
@@ -2877,28 +2863,19 @@ def markdown_to_ipynb(content: str, *, indent: int | None = 2) -> str:
     prose: list[str] = []
     index = 0
     while index < len(lines):
-        item = scanned[index]
-        match = _FENCE_RE.match(item.text)
-        info = match.group(2).strip() if match else ""
-        language = info.split()[0].lower() if info else ""
-        if item.is_fence_open and language in {"python", "py", "python3"}:
+        fence = _fenced_block(lines, scanned, index) if scanned[index].is_fence_open else None
+        if fence is not None and fence[1].lower() in {"python", "py", "python3"}:
             if prose:
                 cells.append({"cell_type": "markdown", "metadata": {}, "source": prose})
                 prose = []
-            index += 1
-            code: list[str] = []
-            while index < len(lines) and not scanned[index].is_fence_close:
-                code.append(lines[index])
-                index += 1
-            if index < len(lines):
-                index += 1
             cells.append({
                 "cell_type": "code",
                 "execution_count": None,
                 "metadata": {},
                 "outputs": [],
-                "source": code,
+                "source": fence[2],
             })
+            index = fence[3] + 1
             continue
         prose.append(lines[index])
         index += 1
@@ -4055,20 +4032,10 @@ def markdown_to_kramdown(content: str) -> str:
     >>> markdown_to_kramdown("# Title {#intro .hero}").splitlines()
     ['# Title', '{: #intro .hero}']
     """
-    lines = content.splitlines()
     out: list[str] = []
-    in_fence: str | None = None
-    for line in lines:
-        fence = _FENCE_RE.match(line)
-        if fence:
-            mark = fence.group(1)
-            if in_fence is None:
-                in_fence = mark
-            elif line.startswith(in_fence):
-                in_fence = None
-            out.append(line)
-            continue
-        if in_fence:
+    for item in _scan_lines(content.splitlines()):
+        line = item.text
+        if item.in_fenced_code:
             out.append(line)
             continue
         standalone = _STANDALONE_IAL_RE.match(line)
@@ -4122,20 +4089,10 @@ def kramdown_to_markdown(content: str) -> str:
     >>> kramdown_to_markdown("# Title\\n{: #intro .hero}\\n").splitlines()
     ['# Title']
     """
-    lines = content.splitlines()
     out: list[str] = []
-    in_fence: str | None = None
-    for line in lines:
-        fence = _FENCE_RE.match(line)
-        if fence:
-            mark = fence.group(1)
-            if in_fence is None:
-                in_fence = mark
-            elif line.startswith(in_fence):
-                in_fence = None
-            out.append(line)
-            continue
-        if in_fence:
+    for item in _scan_lines(content.splitlines()):
+        line = item.text
+        if item.in_fenced_code:
             out.append(line)
             continue
         standalone = _STANDALONE_IAL_RE.match(line)
@@ -5213,21 +5170,10 @@ def _collect_footnote_definitions(lines: list[str], kept_indices: list[int]) -> 
     defs: dict[str, str] = {}
     kept: list[str] = []
     i = 0
-    in_fence: str | None = None
+    scanned = _scan_lines(lines)
     while i < len(lines):
         line = lines[i]
-        fence = _FENCE_RE.match(line)
-        if fence:
-            mark = fence.group(1)
-            if in_fence is None:
-                in_fence = mark
-            elif line.startswith(in_fence):
-                in_fence = None
-            kept.append(line)
-            kept_indices.append(i)
-            i += 1
-            continue
-        if in_fence:
+        if scanned[i].in_fenced_code:
             kept.append(line)
             kept_indices.append(i)
             i += 1
@@ -5975,114 +5921,36 @@ def markdown_to_html(content: str, *, raw_html: bool = False, attr_list: bool = 
         raise ValueError("heading_ids cannot be combined with attr_list")
     if caption_labels is not None and not captions:
         raise ValueError("caption_labels requires captions=True")
-    if link_label_escapes:
-        # One flag for the whole document, like definition_lists below.
-        token = _LINK_LABEL_ESCAPES.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment,
-                                    bracketed_spans=bracketed_spans, inline_marks=inline_marks,
-                                    abbreviations=abbreviations, image_figures=image_figures, ruby=ruby,
-                                    captions=captions, caption_labels=caption_labels)
-        finally:
-            _LINK_LABEL_ESCAPES.reset(token)
+    # One setting per option for the whole document: alert bodies and the Markdown runs between raw HTML blocks
+    # render again under the same settings.
+    settings: list[tuple[contextvars.ContextVar, Any]] = [
+        (var, True) for var, on in ((_LINK_LABEL_ESCAPES, link_label_escapes), (_RUBY, ruby),
+                                    (_IMAGE_FIGURES, image_figures), (_INLINE_MARKS, inline_marks),
+                                    (_BRACKETED_SPANS, bracketed_spans), (_TABLE_ALIGNMENT, table_alignment),
+                                    (_DEFINITION_LISTS, definition_lists)) if on]
     if captions:
         labels = dict(_CAPTION_LABELS)
         for kind, label in dict(caption_labels or {}).items():
             if kind not in labels or not isinstance(label, str) or not label.strip():
                 raise ValueError('caption_labels takes non-empty "table" / "figure" labels')
             labels[kind] = label.strip()
-        # One numbering for the whole document, like definition_lists below.
-        token = _CAPTIONS.set({kind: [label, 0] for kind, label in labels.items()})
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment,
-                                    bracketed_spans=bracketed_spans,
-                                    ruby=ruby, inline_marks=inline_marks, abbreviations=abbreviations,
-                                    image_figures=image_figures)
-        finally:
-            _CAPTIONS.reset(token)
-    if ruby:
-        # One flag for the whole document, like definition_lists below.
-        token = _RUBY.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment,
-                                    bracketed_spans=bracketed_spans,
-                                    inline_marks=inline_marks, abbreviations=abbreviations,
-                                    image_figures=image_figures,
-                                    captions=captions, caption_labels=caption_labels)
-        finally:
-            _RUBY.reset(token)
-    if image_figures:
-        # One flag for the whole document, like definition_lists below.
-        token = _IMAGE_FIGURES.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment,
-                                    bracketed_spans=bracketed_spans,
-                                    inline_marks=inline_marks, abbreviations=abbreviations)
-        finally:
-            _IMAGE_FIGURES.reset(token)
+        settings.append((_CAPTIONS, {kind: [label, 0] for kind, label in labels.items()}))
     if abbreviations:
-        # One set of definitions for the whole document, like definition_lists below.
         content, found = _take_abbreviations(content)
-        token = _ABBREVIATIONS.set((_abbreviation_pattern(found), found) if found else None)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment,
-                                    bracketed_spans=bracketed_spans, inline_marks=inline_marks)
-        finally:
-            _ABBREVIATIONS.reset(token)
-    if inline_marks:
-        # One flag for the whole document, like definition_lists below.
-        token = _INLINE_MARKS.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment,
-                                    bracketed_spans=bracketed_spans)
-        finally:
-            _INLINE_MARKS.reset(token)
-    if bracketed_spans:
-        # One flag for the whole document, like definition_lists below.
-        token = _BRACKETED_SPANS.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists, table_alignment=table_alignment)
-        finally:
-            _BRACKETED_SPANS.reset(token)
-    if table_alignment:
-        # One flag for the whole document, like definition_lists below.
-        token = _TABLE_ALIGNMENT.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids,
-                                    definition_lists=definition_lists)
-        finally:
-            _TABLE_ALIGNMENT.reset(token)
-    if definition_lists:
-        # One flag for the whole document: alert bodies and the Markdown runs between raw HTML blocks render it again.
-        token = _DEFINITION_LISTS.set(True)
-        try:
-            return markdown_to_html(content, raw_html=raw_html, attr_list=attr_list, fence_renderers=fence_renderers,
-                                    heading_ids=heading_ids, reserved_ids=reserved_ids)
-        finally:
-            _DEFINITION_LISTS.reset(token)
-    heading_slugs = ({position: slug for position, _level, _title, slug in
-                      _heading_anchors(content, raw_html=raw_html, reserved_ids=reserved_ids)}
-                     if heading_ids else None)
-    if raw_html or attr_list:
-        return _markdown_to_html_blocks(content, raw_html=raw_html, attr_list=attr_list,
-                                        fence_renderers=renderers, heading_slugs=heading_slugs)
-    context = None if heading_slugs is None else (heading_slugs, list(range(len(content.splitlines()))))
-    return _markdown_to_html_run(content, renderers, context)
+        settings.append((_ABBREVIATIONS, (_abbreviation_pattern(found), found) if found else None))
+    tokens = [(var, var.set(value)) for var, value in settings]
+    try:
+        heading_slugs = ({position: slug for position, _level, _title, slug in
+                          _heading_anchors(content, raw_html=raw_html, reserved_ids=reserved_ids)}
+                         if heading_ids else None)
+        if raw_html or attr_list:
+            return _markdown_to_html_blocks(content, raw_html=raw_html, attr_list=attr_list,
+                                            fence_renderers=renderers, heading_slugs=heading_slugs)
+        context = None if heading_slugs is None else (heading_slugs, list(range(len(content.splitlines()))))
+        return _markdown_to_html_run(content, renderers, context)
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
 
 
 def _markdown_to_html_run(content: str, renderers: Mapping[str, Callable[[str], str]],
@@ -7101,15 +6969,8 @@ def _lite_blocks(content: str) -> list[tuple[Any, ...]]:
         item = scanned[index]
         line = item.text
         if item.is_fence_open:
-            match = _FENCE_RE.match(line)
-            info = match.group(2).strip() if match else ""
-            lang = info.split()[0] if info else ""
-            body: list[str] = []
-            index += 1
-            while index < len(lines) and not scanned[index].is_fence_close:
-                body.append(lines[index])
-                index += 1
-            index += 1
+            _info, lang, body, close = _fenced_block(lines, scanned, index)
+            index = close + 1
             blocks.append(("code", lang, "\n".join(body)))
             list_indents = []
             continue
@@ -8689,16 +8550,9 @@ def _truncate_code_blocks(text: str, max_code_lines: int) -> str:
             out.append(lines[index])
             index += 1
             continue
-        match = _FENCE_RE.match(lines[index])
-        fence_char = match.group(1)[0] if match else "`"
-        info = match.group(2).strip() if match else ""
-        body: list[str] = []
-        index += 1
-        while index < total and not scanned[index].is_fence_close:
-            body.append(lines[index])
-            index += 1
-        if index < total:
-            index += 1  # consume the closing fence line itself
+        fence_char = lines[index][0]
+        info, _lang, body, close = _fenced_block(lines, scanned, index)
+        index = close + 1  # past the closing fence line itself
         marker = re.fullmatch(r"… (\d+) more lines", body[-1]) if body else None
         already_compacted = (
             marker is not None

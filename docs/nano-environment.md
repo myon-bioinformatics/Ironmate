@@ -18,7 +18,7 @@ skipped by this split.
 | Group | Packages | What uses them |
 |---|---|---|
 | `test` | pytest, PyYAML | The test runner. PyYAML is used only by the vendor and CI tests. |
-| `codecs` | NumPy, Pillow | Pillow compares rendered slide images in `tests/fixture_pptx_layout.py`. The image tools that used NumPy and the other Pillow decoders moved to PySaiyanWeBoo. |
+| `codecs` | Pillow | Pillow compares rendered slide images in `tests/fixture_pptx_layout.py`. The image tools that used NumPy and the other Pillow decoders moved to PySaiyanWeBoo, and NumPy left the group (2026-12-25); the measurements below predate that. |
 | `preview` | Playwright, pypdf | The `ironlib/pptx_preview.py` review lane and `scripts/cdn_pypdf_pages.py`. Playwright's browsers are downloaded separately and are not part of this group. |
 
 To work on one feature, install it with the test tools in its own environment.

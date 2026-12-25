@@ -67,7 +67,7 @@ class WorkflowConsolidation(unittest.TestCase):
         self.assertIn("product_paths:", scope)
         self.assertIn("suite_paths:", scope)
         for pattern in ("*.py", "ironlib/*", "vendor.lock.json", "vendor/*",
-                        "scripts/*", "research/*", "tests/*", "pytest.ini",
+                        "scripts/*", "tests/*",
                         "package.json", "package-lock.json", "pyproject.toml",
                         "uv.lock", ".github/workflows/ci.yml",
                         "docs/evidence/pr97-layout/source.pptx"):

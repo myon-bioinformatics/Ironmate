@@ -25,7 +25,6 @@ stdlib-test = [
     "pyyaml>=6",
 ]
 codecs = [
-    "numpy>=1.26",
     "pillow>=10",
 ]
 preview = [

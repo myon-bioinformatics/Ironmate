@@ -37,14 +37,10 @@ def _numbers(preserve_numbers):
     return {"parse_int": int, "parse_float": _finite_float}
 
 
-_NO_NUMBER_MODE = object()
-
-
-def _text(source, kind, preserve_numbers=_NO_NUMBER_MODE):
-    """One document as text: str, or UTF-8 bytes (a number mode, when the reader takes one, must be a boolean)."""
-    has_mode = preserve_numbers is not _NO_NUMBER_MODE
-    if not isinstance(source, (str, bytes)) or (has_mode and type(preserve_numbers) is not bool):
-        raise ValueError(f"expected {kind} text or UTF-8 bytes" + (" and a boolean number mode" if has_mode else ""))
+def _text(source, kind, *mode):
+    """One document as text: str, or UTF-8 bytes; a reader's number mode (passed through, even None) must be a boolean."""
+    if not isinstance(source, (str, bytes)) or any(type(flag) is not bool for flag in mode):
+        raise ValueError(f"expected {kind} text or UTF-8 bytes" + (" and a boolean number mode" if mode else ""))
     return source.decode("utf-8") if isinstance(source, bytes) else source
 
 

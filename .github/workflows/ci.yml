@@ -269,6 +269,9 @@ jobs:
             ontautology.py
             examples/ironmate_tracking.py
             ontautology_shared/
+            tautolib/__init__.py
+            vendor/cli_args.py
+            vendor/json_structure.py
           sparse-checkout-cone-mode: false
       - name: Checkout pinned TalkCompress transport
         id: tracking_tc

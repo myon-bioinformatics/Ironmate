@@ -2,15 +2,6 @@
   "schema": "vendor-lock/1",
   "files": [
     {
-      "repository": "myon-bioinformatics/ascii_artist",
-      "ref": "main",
-      "commit": "c616ae1db6cd6773a746107781ef879e3e9942f6",
-      "source": "ascii_artist.py",
-      "destination": "vendor/ascii_artist.py",
-      "blob_sha": "639ef353187ae1eedf2aa2703aa59fcebb43a9af",
-      "sha256": "bd72abef5045dc6d66b29d653bf307ed09b503c9a85d3daef16197529f54e5e7"
-    },
-    {
       "repository": "myon-bioinformatics/markdown",
       "ref": "main",
       "commit": "2072ae0d4a71a3118fb272781d9433a48843f6e1",
@@ -18,15 +9,6 @@
       "destination": "vendor/markdown.py",
       "blob_sha": "5bebf0777c9aae348838ceaa964db44b48773bc7",
       "sha256": "12cbd6365b6d1fa37b4eb0a1c2c64c3bb2fcb82ee34db8a41bd01b8fe2e137f9"
-    },
-    {
-      "repository": "myon-bioinformatics/ascii_artist",
-      "ref": "main",
-      "commit": "c616ae1db6cd6773a746107781ef879e3e9942f6",
-      "source": "LICENSE",
-      "destination": "vendor/ascii_artist-LICENSE",
-      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
-      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },
     {
       "repository": "myon-bioinformatics/markdown",

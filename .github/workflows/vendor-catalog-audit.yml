@@ -48,6 +48,10 @@ jobs:
           sparse-checkout: |
             tools/vendor_sync.py
             tools/vendor_catalog.py
+            tools/repo_cli.py
+            vendor/cli_args.py
+            vendor/json_structure.py
+            vendor/toon_format/
             /vendor-catalog.toon
             tools/vendor_consumers.py
             /vendor-consumers.*

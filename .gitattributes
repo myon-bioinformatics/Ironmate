@@ -1,6 +1,4 @@
-vendor/ascii_artist.py -text
 vendor/markdown.py -text
-vendor/ascii_artist-LICENSE -text
 vendor/markdown-LICENSE -text
 vendor/myon-bioinformatics-LICENSE -text
 vendor/gh_identity.py -text

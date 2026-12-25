@@ -3214,3 +3214,24 @@ def test_package_inspection_local_compression_method_mismatch():
         assert isinstance(caught.value.__cause__, zipfile.BadZipFile)
     else:
         assert xml_structure.inspect_openxml(bytes(payload)) == xml_structure.inspect_openxml(original)
+
+
+@pytest.mark.parametrize('stored', ['inline', 'shared'])
+def test_xlsx_text_reads_back_without_its_phonetic_guides(stored):
+    # Excel keeps the reading typed for Japanese text beside it (<rPh>, with <phoneticPr>): a reading, not content.
+    spec = {'sheets': [{'name': 'S', 'rows': [[{'v': '木綿豆腐'}, {'v': 'plain'}]]}]}
+    item = ('<r><t>木綿</t></r><r><rPr><b/></rPr><t xml:space="preserve">豆腐</t></r>'
+            '<rPh sb="0" eb="2"><t>モメン</t></rPh><rPh sb="2" eb="4"><t>トウフ</t></rPh><phoneticPr fontId="1"/>')
+    plain = '<t>plain</t><rPh sb="0" eb="5"><t>プレーン</t></rPh>'
+    ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    cells = ('<c r="A1" t="inlineStr" s="0"><is>' + item + '</is></c><c r="B1" t="inlineStr" s="0"><is>' + plain + '</is></c>'
+             if stored == 'inline' else '<c r="A1" t="s" s="0"><v>0</v></c><c r="B1" t="s" s="0"><v>1</v></c>')
+    source, packed = write_workbook(spec), BytesIO()
+    with ZipFile(BytesIO(source)) as before, ZipFile(packed, 'w') as after:
+        for name in before.namelist():
+            after.writestr(name, f'<worksheet xmlns="{ns}"><dimension ref="A1:B1"/><sheetData><row r="1">{cells}</row></sheetData></worksheet>'
+                           if name == 'xl/worksheets/sheet1.xml' else before.read(name))
+        if stored == 'shared':
+            after.writestr('xl/sharedStrings.xml', f'<sst xmlns="{ns}"><si>{item}</si><si>{plain}</si></sst>')
+    assert read_spec(source) == spec
+    assert read_spec(packed.getvalue()) == spec

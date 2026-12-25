@@ -157,13 +157,12 @@ def test_unsupported_native_target_fails_without_publication(deck, tmp_path, rul
     assert not output.exists()
 
 
-def test_native_rules_cli_uses_toml_and_dry_run(deck, tmp_path, capsys):
+def test_native_rules_cli_uses_toon_and_dry_run(deck, tmp_path, capsys):
     import json
     from ironlib.pptx_replace import main
 
-    rules = tmp_path / "rules.toml"
-    rules.write_text('[[rules]]\noperation = "text_frame_top"\nslide = 1\nshape_name = "Target box"\n',
-                     encoding="utf-8")
+    rules = tmp_path / "rules.toon"
+    rules.write_text('rules[1]{operation,slide,shape_name}:\n  text_frame_top,1,Target box\n', encoding="utf-8")
     output = tmp_path / "cli.pptx"
     main([str(deck), "--rules", str(rules), "--dry-run", "--output", str(output)])
     assert json.loads(capsys.readouterr().out)["change_count"] == 1

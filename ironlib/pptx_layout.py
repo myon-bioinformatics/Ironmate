@@ -1,7 +1,8 @@
 """Reproduce row, column and grid spacing of existing native PPTX objects."""
-import json, math, tomllib
+import json, math
 from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile import ZipFile
 
+from ironlib.json_structure import parse_toon
 from ironlib.pptx_mapping import RNS
 from ironlib.pptx_ooxml import publish_pptx_edit, slide_members_and_size
 from ironlib.xml_structure import new_package_destination
@@ -101,15 +102,15 @@ def main(argv=None):
     from ironlib.ironmate_cli import ToolParser, guard
     parser = ToolParser(description=__doc__, prog="ironmate.py layout", tool="ironmate.py layout")
     parser.add_argument('source', type=Path,help="PPTX to read")
-    parser.add_argument('--rules', type=Path, required=True,help="TOML file with [[rules]] for rows, columns and grids")
+    parser.add_argument('--rules', type=Path, required=True,help="📜 TOON file with rules[N]: for rows, columns and grids")
     parser.add_argument('--output', type=Path,help="PPTX to write (required unless --dry-run)")
     parser.add_argument('--dry-run', action='store_true',help="report the changes without writing")
     parser.add_json_flag()
     args = parser.parse_args(argv)
 
     def work():
-        with args.rules.open('rb') as stream:
-            rules = tomllib.load(stream).get('rules')
+        config = parse_toon(args.rules.read_bytes())
+        rules = config.get('rules') if type(config) is dict else None
         print(json.dumps(arrange(args.source, rules, destination=args.output, dry_run=args.dry_run), indent=2))
         return 0
 

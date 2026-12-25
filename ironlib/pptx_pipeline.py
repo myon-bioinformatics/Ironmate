@@ -2,9 +2,10 @@
 
 No promise of Mermaid rendering unless a configured Marp renderer supports it.
 """
-import json, os, shutil, subprocess, sys, tempfile, tomllib
+import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path; from zipfile import ZipFile
 
+from ironlib.json_structure import parse_toon
 from ironlib.mermaid_svg import render_mermaid
 from ironlib.pptx_inspect import inspect
 from ironlib.pptx_ooxml import append_objects, publish_pptx_edit, require_package, slide_members_and_size
@@ -48,10 +49,10 @@ def enrich(source, patterns, *, destination=None, dry_run=False):
 
 
 def load_patterns(path):
-    """Read TOML and resolve CSV references relative to its directory."""
+    """Read a 📜 TOON patterns[N]: file and resolve CSV references relative to its directory."""
     path = Path(path)
-    with path.open('rb') as stream:
-        patterns = tomllib.load(stream).get('patterns')
+    config = parse_toon(path.read_bytes())
+    patterns = config.get('patterns') if type(config) is dict else None
     if not isinstance(patterns, list) or not patterns:
         raise ValueError('at least one pattern is required')
     for spec in patterns:
@@ -274,12 +275,12 @@ def main(argv=None):
         Argument(("--mmdc",), {"help": "Optional Mermaid SVG pre-renderer"}),
         Argument(("--background",), {"default": "#FFFFFF"}),
         Argument(("--svg-foreground",), {}),
-        Argument(("--table",), {"type": Path, "help": "CSV or Markdown table; TOML not required"}),
+        Argument(("--table",), {"type": Path, "help": "CSV or Markdown table; no pattern file needed"}),
         Argument(("--table-pattern",), {"choices": ("table","cards","regions","flow"), "default": "table"}),
         Argument(("--table-slide",), {"type": int, "default": 1}),
         Argument(("--table-region",), {"type": float, "nargs": 4, "default": (.5,1.2,9,4), "metavar": ("X","Y","WIDTH","HEIGHT")}),
         Argument(("--table-columns",), {"type": int}),
-        Argument(("--enrich",), {"type": Path, "help": "TOML patterns applied as native OOXML shapes after Marp"}),
+        Argument(("--enrich",), {"type": Path, "help": "📜 TOON patterns applied as native OOXML shapes after Marp"}),
         Argument(("--json",), {"action": "store_true", "help": "on a fixable failure, write one JSON object to stderr"}),
     ], prog="ironmate.py pipeline", description=__doc__)
     from ironlib.ironmate_cli import bind_json_errors, guard

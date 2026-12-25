@@ -193,11 +193,11 @@
     {
       "repository": "myon-bioinformatics/ONTO",
       "ref": "main",
-      "commit": "3c2426e8bd489cf4bf26948cea820edcfe67460b",
+      "commit": "ad6e2012473315d9b75a2d6eaed2e61cf32fd72b",
       "source": "onto.py",
       "destination": "vendor/onto.py",
-      "blob_sha": "f9684576d5b95745e4c04603d7a8f9775bf737e4",
-      "sha256": "874eb6b5174c8cebde69d83f001ed90458cbaed7e417c39828fc8550a4f45efa"
+      "blob_sha": "466d777202885151de0304a739076ca6a1ebef5b",
+      "sha256": "2faddab12312273bb0c9c12166640f073cf90c1f3909f1f90aa73fddbf62befd"
     },
     {
       "repository": "myon-bioinformatics/ONTO",

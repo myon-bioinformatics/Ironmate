@@ -33,6 +33,36 @@ def test_invalid_in_both_modes(source, exact):
         parse_json(source, preserve_numbers=exact)
 
 
+@pytest.mark.parametrize("reader,kind,source,native,kept", [
+    (parse_json, "JSON", "1", 1, ("1",)),
+    (parse_toon, "TOON", "a: 1", {"a": 1}, {"a": ("1",)}),
+    (parse_json_or_toon, "JSON or TOON", "a: 1", {"a": 1}, {"a": ("1",)}),
+])
+def test_readers_require_an_explicit_boolean_number_mode(reader, kind, source, native, kept):
+    # Omitted mode is the public default False, but an explicit None is not
+    # an omitted option. Both text and byte inputs use the same contract.
+    for text in (source, source.encode()):
+        assert reader(text) == native
+        assert reader(text, preserve_numbers=False) == native
+        assert reader(text, preserve_numbers=True) == kept
+        for bad in (None, 0, 1, "false", [], {}):
+            with pytest.raises(ValueError) as exc:
+                reader(text, preserve_numbers=bad)
+            assert str(exc.value) == f"expected {kind} text or UTF-8 bytes and a boolean number mode"
+    with pytest.raises(ValueError) as exc:
+        reader(None, preserve_numbers=None)
+    assert str(exc.value) == f"expected {kind} text or UTF-8 bytes and a boolean number mode"
+
+
+def test_repair_has_no_number_mode():
+    # Repair uses the common input validator without a number-mode argument.
+    assert fix_toon("a: 1") == fix_toon(b"a: 1") == ("a: 1", [])
+    for invalid in (None, bytearray(b"a: 1"), 1):
+        with pytest.raises(ValueError) as exc:
+            fix_toon(invalid)
+        assert str(exc.value) == "expected TOON text or UTF-8 bytes"
+
+
 def test_records_are_lazy_ordered_and_diagnose_physical_lines():
     def lines():
         yield b"\r\n"

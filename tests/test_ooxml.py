@@ -221,6 +221,23 @@ def test_mermaid_background_option_and_invalid_color(monkeypatch, tmp_path):
     assert calls[1][-2:] == ["-b", "#14213D"]
     with pytest.raises(ValueError, match="background"):
         mermaid_svg.render_mermaid(source, tmp_path / "bad", background="red")
+    with pytest.raises(ValueError, match="^foreground must be #RRGGBB$"):
+        mermaid_svg.render_mermaid(source, tmp_path / "bad", foreground="14213D")
+
+
+def test_one_hex_color_check_keeps_each_callers_message():
+    from ironlib.pptx_mapping import canon_color
+    from ironlib.pptx_spec import _hex
+    from ironlib.pptx_xml import _color
+    assert canon_color("#14213d") == canon_color("14213d") == _hex("#14213d") == _color("#14213d", "rgb") == "14213D"
+    for call, value, message in ((canon_color, "#1234", "color must be #RRGGBB or RRGGBB"),
+                                 (_hex, "14213D", "colors must be #RRGGBB"),
+                                 (lambda v: _color(v, "fill_rgb"), "14213D", "fill_rgb must be #RRGGBB"),
+                                 (lambda v: arrow_geometry({'x': 0.5, 'y': 1, 'w': 2, 'h': 1},
+                                                           {'x': 4, 'y': 1, 'w': 2, 'h': 1}, color=v),
+                                  "#12345G", "connector color must be #RRGGBB or RRGGBB")):
+        with pytest.raises(ValueError, match="^" + message):
+            call(value)
 
 
 def test_foreground_is_applied_before_svg_render_not_by_marp(monkeypatch, tmp_path):

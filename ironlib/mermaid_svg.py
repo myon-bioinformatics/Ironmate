@@ -5,17 +5,16 @@ Opt-in only. Preserve the original Markdown; never treat SVG as editable PPTX sh
 import hashlib, re, shutil, subprocess
 from pathlib import Path
 
+from ironlib.pptx_mapping import canon_color
+
 _FENCE = re.compile(r"(?m)^```mermaid[ \t]*\r?\n(.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
 
 
 def render_mermaid(source, directory, *, mmdc="mmdc", background="#FFFFFF", foreground=None, config=None, puppeteer_config=None):
     """Return (transformed Markdown, SVG paths); reject unsupported fenced variants."""
-    if background is not None and (not isinstance(background, str) or len(background) != 7 or
-            not background.startswith("#") or any(ch not in "0123456789abcdefABCDEF" for ch in background[1:])):
-        raise ValueError("background must be #RRGGBB")
-    if foreground is not None and (not isinstance(foreground, str) or len(foreground) != 7 or
-            not foreground.startswith("#") or any(ch not in "0123456789abcdefABCDEF" for ch in foreground[1:])):
-        raise ValueError("foreground must be #RRGGBB")
+    for name, color in (("background", background), ("foreground", foreground)):
+        if color is not None:
+            canon_color(color, hashed=True, message=name + " must be #RRGGBB")
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     matches = list(_FENCE.finditer(source))

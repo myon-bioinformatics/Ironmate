@@ -79,12 +79,13 @@ def quantize_rotation(value):
     return rotated
 
 
-def canon_color(value):
-    if not isinstance(value, str):
-        raise ValueError('color must be #RRGGBB or RRGGBB')
+def canon_color(value, *, hashed=False, message='color must be #RRGGBB or RRGGBB'):
+    """🎨 ``RRGGBB`` (upper case) from ``#RRGGBB`` or, unless ``hashed``, a bare ``RRGGBB``; else ValueError(message)."""
+    if not isinstance(value, str) or (hashed and not value.startswith('#')):
+        raise ValueError(message)
     raw = value[1:] if value.startswith('#') else value
     if len(raw) != 6 or any(char not in '0123456789abcdefABCDEF' for char in raw):
-        raise ValueError('color must be #RRGGBB or RRGGBB')
+        raise ValueError(message)
     return raw.upper()
 
 

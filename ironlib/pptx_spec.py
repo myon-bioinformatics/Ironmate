@@ -21,13 +21,6 @@ def _positive(value, label):
     return float(value)
 
 
-def _color(value, label):
-    try:
-        return canon_color(value)
-    except ValueError as exc:
-        raise ValueError(f'{label} must be #RRGGBB or RRGGBB') from exc
-
-
 def line_box(x1, y1, x2, y2, *, color, width):
     """Straight line as a non-negative box plus flip, with no arrow styling."""
     main_diagonal = (x1 <= x2 and y1 <= y2) or (x1 >= x2 and y1 >= y2)
@@ -86,7 +79,7 @@ def arrow_geometry(source, target, *, mode='edge', color='363636', width=1.25, h
         x2, y2 = _boundary_toward(target_box, source_center)
     if math.hypot(x2 - x1, y2 - y1) == 0:
         raise ValueError('connector length must be positive')
-    ink, stroke, head_size = _color(color, 'connector color'), _positive(width, 'connector width'), _positive(head, 'connector head')
+    ink, stroke, head_size = canon_color(color, message='connector color must be #RRGGBB or RRGGBB'), _positive(width, 'connector width'), _positive(head, 'connector head')
     rotate = round((math.degrees(math.atan2(y2 - y1, x2 - x1)) + 90.0) % 360.0, 4)
     midpoint = ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
     return {
@@ -185,9 +178,7 @@ def _text(value):
 
 
 def _hex(value):
-    if not isinstance(value, str) or len(value) != 7 or not value.startswith('#'):
-        raise ValueError('colors must be #RRGGBB')
-    return canon_color(value)
+    return canon_color(value, hashed=True, message='colors must be #RRGGBB')
 
 
 def pattern_objects(spec, *, index, slide_count, slide_width, slide_height):

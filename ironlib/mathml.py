@@ -32,7 +32,7 @@ def mathml_fence_html(source: str) -> str:
 
 _SUPERSCRIPT = str.maketrans("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ")
 _SUBSCRIPT = str.maketrans("0123456789+-=()aeijox", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑᵢⱼₒₓ")
-_SPACED = frozenset("=+-−±×÷·<>≤≥≠≈≡→←↔⇒⇔∈∉⊂⊆∪∩")
+_SPACED = frozenset("=+-−±×÷·<>≤≥≠≈≒≡∝→←↔⇒⇔⇌∈∉⊂⊆∪∩")
 
 
 def mathml_text(source: str) -> str:
@@ -58,6 +58,11 @@ def mathml_text(source: str) -> str:
         text = text.strip()
         if tag(node) in _TOKENS or tag(node) == "mtable":
             return group(text)
+        kids = list(node)   # a row already drawn inside its own parentheses is one operand as written
+        if (tag(node) == "mrow" and len(kids) >= 2 and all(tag(kid) == "mo" for kid in (kids[0], kids[-1]))
+                and (kids[0].text, kids[-1].text) == ("(", ")")
+                and not any(tag(kid) == "mo" and kid.text in "()" for kid in kids[1:-1])):
+            return text
         return f"({text})"
 
     def script(text, table, mark):
@@ -427,18 +432,35 @@ def formula(spec) -> str:
 
 _LINE_OPS = (
     "<=", ">=", "!=", "->",
-    "≤", "≥", "≠", "→", "←", "↔", "⇒", "⇔", "⇌",
+    "≤", "≥", "≠", "≈", "≒", "≡", "∝", "→", "←", "↔", "⇒", "⇔", "⇌",
     "+", "-", "−", "*", "/", "=", "<", ">", "±", "×", "÷", "·", ";", ",",
 )
 _LINE_OP_TEXT = {"<=": "≤", ">=": "≥", "!=": "≠", "->": "→", "-": "−"}
-_LINE_REL = frozenset(("=", "<", ">", "≤", "≥", "≠", "→", "←", "↔", "⇒", "⇔", "⇌", ";", ","))
+_LINE_REL = frozenset(("=", "<", ">", "≤", "≥", "≠", "≈", "≒", "≡", "∝", "→", "←", "↔", "⇒", "⇔", "⇌", ";", ","))
+
+
+# A parenthesized group as written. Where the layout already groups it (a fraction's
+# numerator or denominator, a script, a radicand) the parentheses go; anywhere else
+# they carry the meaning ((a+b)c, 2(x+1), -(a+b), f(x)) and stay as drawn.
+class _Group(tuple):
+    pass
+
+
+def _bare(node):
+    return _shown(node[0]) if isinstance(node, _Group) else node
+
+
+def _shown(node):
+    return {"row": [{"op": "("}, _shown(node[0]), {"op": ")"}]} if isinstance(node, _Group) else node
 
 
 def parse_formula_line(source):
     """Read one handwritten formula line into the existing formula data.
 
     Bare letters are italic identifiers, quoted text is upright, ``_`` and
-    ``^`` attach scripts, ``/`` is a fraction, and ``sqrt(...)`` is a root.
+    ``^`` attach scripts, ``/`` is a fraction, and ``sqrt(...)`` or ``√`` is a
+    root. Parentheses stay as drawn, except around a numerator, a denominator,
+    a script or a radicand, where the layout already groups.
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
@@ -449,7 +471,7 @@ def parse_formula_line(source):
     if not text or len(text.encode("utf-8")) > _MAX_BYTES:
         raise ValueError("formula line requires nonempty text within the MathML byte limit")
     parser = _LineParser(text)
-    spec = parser.relation()
+    spec = _shown(parser.relation())
     parser.skip()
     if parser.index != len(text):
         raise ValueError("formula line has unread text")
@@ -460,6 +482,47 @@ def parse_formula_line(source):
 def formula_line(source) -> str:
     """Render one handwritten formula line as display MathML."""
     return formula(parse_formula_line(source))
+
+
+_TEX_WORDS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
+    "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ",
+    "phi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ",
+    "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠",
+    "neq": "≠", "approx": "≈", "equiv": "≡", "propto": "∝", "to": "→", "rightarrow": "→", "leftarrow": "←",
+    "Rightarrow": "⇒", "Leftrightarrow": "⇔", "left": "", "right": "", "quad": " ", "qquad": " ", "displaystyle": "",
+}
+_TEX_GROUP = r"\{([^{}]*)\}"
+
+
+def formula_inline(source) -> str:
+    """Render a formula written inside a sentence (Markdown's ``$...$``) as inline MathML.
+
+    The text is a handwritten formula line. The handful of TeX spellings people
+    type by habit are read as the same line: ``\\frac{a}{b}`` is ``(a)/(b)``,
+    ``\\sqrt{a}`` is ``sqrt(a)``, ``x_{ab}`` and ``x^{ab}`` take a group,
+    ``\\mathrm{kg}`` and ``\\text{kg}`` are upright text, and Greek letter and
+    operator names (``\\pi``, ``\\cdot``, ``\\le``) are their characters. Anything
+    else TeX is refused: this is not a TeX engine.
+    """
+    if not isinstance(source, str):
+        raise ValueError("formula line requires text")
+    import re
+
+    line = source
+    for _ in range(_MAX_DEPTH):   # innermost groups first, so nesting settles in a few passes
+        new = re.sub(r"\\frac\s*" + _TEX_GROUP + r"\s*" + _TEX_GROUP, r"(\1)/(\2)", line)
+        new = re.sub(r"\\sqrt\s*" + _TEX_GROUP, r" sqrt(\1)", new)
+        new = re.sub(r"\\(?:mathrm|text|textrm)\s*" + _TEX_GROUP, r'"\1"', new)
+        new = re.sub(r"([_^])\s*" + _TEX_GROUP, r"\1(\2)", new)
+        if new == line:
+            break
+        line = new
+    line = re.sub(r"\\([A-Za-z]+)", lambda found: " " + _TEX_WORDS[found.group(1)] + " " if found.group(1) in _TEX_WORDS else found.group(0), line)
+    line = re.sub(r"\\[,;:! ]", " ", line)
+    line = re.sub(_TEX_GROUP, r"(\1)", line)
+    return formula_line(line).replace(' display="block"', "", 1)
 
 
 class _LineParser:
@@ -492,7 +555,7 @@ class _LineParser:
                 self.index = mark
                 break
             parts.extend(({"op": op}, self.sum()))
-        return parts[0] if len(parts) == 1 else {"row": parts}
+        return parts[0] if len(parts) == 1 else {"row": [_shown(part) for part in parts]}
 
     def sum(self):
         parts = [self.juxt()]
@@ -503,13 +566,13 @@ class _LineParser:
                 self.index = mark
                 break
             parts.extend(({"op": op}, self.juxt()))
-        return parts[0] if len(parts) == 1 else {"row": parts}
+        return parts[0] if len(parts) == 1 else {"row": [_shown(part) for part in parts]}
 
     def juxt(self):
         parts = [self.product()]
         while self._starts_primary():
             parts.append(self.product())
-        return parts[0] if len(parts) == 1 else {"row": parts}
+        return parts[0] if len(parts) == 1 else {"row": [_shown(part) for part in parts]}
 
     def product(self):
         node = self.unary()
@@ -525,10 +588,11 @@ class _LineParser:
                 if parts is not None:
                     node = {"row": parts}
                     parts = None
-                node = {"frac": [node, right]}
+                node = {"frac": [_bare(node), _bare(right)]}
             else:
                 if parts is None:
-                    parts = [node]
+                    parts = [_shown(node)]
+                right = _shown(right)
                 parts.extend(({"op": "×" if op == "*" else op}, right))
                 node = right
         return {"row": parts} if parts is not None else node
@@ -537,7 +601,10 @@ class _LineParser:
         mark = self.index
         op = self.take_op()
         if op == "−":
-            return {"row": [{"op": "−"}, self.unary()]}
+            operand = self.unary()   # -(1)/(2): parentheses around one number or name say nothing here
+            if isinstance(operand, _Group) and not isinstance(operand[0], (dict, _Group)):
+                operand = operand[0]
+            return {"row": [{"op": "−"}, _shown(operand)]}
         self.index = mark
         return self.postfix()
 
@@ -561,22 +628,22 @@ class _LineParser:
                 self.index = mark
                 break
         if sub is not None and sup is not None:
-            return {"subsup": [node, sub, sup]}
+            return {"subsup": [_shown(node), sub, sup]}
         if sub is not None:
-            return {"sub": [node, sub]}
+            return {"sub": [_shown(node), sub]}
         if sup is not None:
-            return {"sup": [node, sup]}
+            return {"sup": [_shown(node), sup]}
         return node
 
     def script(self):
         self.skip()
         if self.index < len(self.text) and self.text[self.index] == "(":
-            return self.primary()
+            return _bare(self.primary())
         if self.index < len(self.text) and self.text[self.index] in "+-−":
             op = "−" if self.text[self.index] in "-−" else "+"
             self.index += 1
             return {"op": op}
-        return self.primary()
+        return _shown(self.primary())
 
     def primary(self):
         self.skip()
@@ -592,7 +659,10 @@ class _LineParser:
             if self.index >= len(self.text) or self.text[self.index] != ")":
                 raise ValueError("formula line has an unclosed parenthesis")
             self.index += 1
-            return node
+            return _Group((node,))
+        if char == "√":
+            self.index += 1
+            return {"sqrt": _bare(self.primary())}
         if char == '"':
             return self.quoted()
         if char.isdigit() or (char == "." and self.index + 1 < len(self.text) and self.text[self.index + 1].isdigit()):
@@ -603,7 +673,7 @@ class _LineParser:
                 self.skip()
                 if self.index >= len(self.text) or self.text[self.index] != "(":
                     raise ValueError("sqrt requires a parenthesized radicand")
-                return {"sqrt": self.primary()}
+                return {"sqrt": _bare(self.primary())}
             return name
         raise ValueError("formula line has an unexpected character")
 
@@ -644,7 +714,7 @@ class _LineParser:
         char = self.peek()
         if self.text.startswith("~~", self.index):
             return True
-        return bool(char) and (char in "(\"" or char.isdigit() or char.isalpha() or char == ".")
+        return bool(char) and (char in "(\"√" or char.isdigit() or char.isalpha() or char == ".")
 
 
 def main(argv=None):

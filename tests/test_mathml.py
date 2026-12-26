@@ -395,3 +395,39 @@ class FormulaCliTests(unittest.TestCase):
                 self.assertEqual(result.stdout, b"")
         self.assertEqual(
             self.run_formula("input.zip", "--part", "x.xml").returncode, 2)
+
+
+class FormulaLineGroupingTests(unittest.TestCase):
+    def test_parentheses_stay_where_they_carry_the_meaning(self):
+        # The layout groups a numerator, a denominator, a script and a radicand; anywhere else the reader needs the parentheses.
+        for line, text in (("(a+b)c", "(a + b)c"), ("2(x+1)", "2(x + 1)"), ("-(a+b)", "− (a + b)"), ("f(x) = x^2", "f(x) = x²"),
+                           ("(a+b)^2", "(a + b)²"), ("(a+b)(c+d)", "(a + b)(c + d)"), ("(a+b)/c", "(a + b)/c"),
+                           ("a/(b+c)", "a/(b + c)"), ("x^(n+1)", "xⁿ⁺¹"), ("x_(i+1)", "xᵢ₊₁"), ("sqrt(a+b)", "√(a + b)")):
+            with self.subTest(line=line):
+                self.assertEqual(m.mathml_text(m.formula_line(line)), text)
+        drawn = m.formula_line("2(x+1)")
+        self.assertIn("<mo>(</mo>", drawn)
+        self.assertNotIn("<mo>(</mo>", m.formula_line("a/(b+c)"))
+        self.assertNotIn("<mo>(</mo>", m.formula_line("x^(n+1)"))
+        self.assertEqual(m.parse_formula_line("(a+b)/(c+d)"), {"frac": [{"row": ["a", {"op": "+"}, "b"]}, {"row": ["c", {"op": "+"}, "d"]}]})
+
+    def test_root_sign_and_more_relations(self):
+        self.assertEqual(m.parse_formula_line("T = 2π√(m/k)"), m.parse_formula_line("T = 2π sqrt(m/k)"))
+        self.assertEqual(m.parse_formula_line("√2"), {"sqrt": 2})
+        for line, text in (("x ≈ 3.14", "x ≈ 3.14"), ("a ≡ b", "a ≡ b"), ("F ∝ m", "F ∝ m")):
+            with self.subTest(line=line):
+                self.assertEqual(m.mathml_text(m.formula_line(line)), text)
+
+    def test_inline_formula_reads_habitual_tex_as_the_same_line(self):
+        inline = m.formula_inline("m")
+        self.assertEqual(inline, '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>m</mi></math>')   # no display="block": it sits in a sentence
+        self.assertEqual(m.mathml_fence_html(inline), m.formula_line("m"))       # still inside the validated subset
+        for tex, line in ((r"N = -\frac{1}{2}kx", "N = -(1)/(2)kx"), (r"T = 2\pi\sqrt{\frac{m}{k}}", "T = 2π sqrt(m/k)"),
+                          (r"v_{sep} = gT/2", "v_sep = gT/2"), (r"x^{n+1}", "x^(n+1)"), (r"a \le b", "a <= b"),
+                          (r"\left(a+b\right)^2", "(a+b)^2"), (r"10\,\mathrm{kg}", '10 "kg"'), (r"\rho g h", "ρ g h")):
+            with self.subTest(tex=tex):
+                self.assertEqual(m.formula_inline(tex), m.formula_inline(line))
+                self.assertEqual(m.mathml_text(m.formula_inline(tex)), m.mathml_text(m.formula_line(line)))
+        for refused in (r"\begin{x}", r"\partial f", "$5", "", r"\frac{1}{2", 3):
+            with self.subTest(refused=refused), self.assertRaises(ValueError):
+                m.formula_inline(refused)

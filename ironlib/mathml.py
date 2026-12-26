@@ -473,13 +473,23 @@ def _shown(node):
     return {"row": [{"op": "("}, _shown(node[0]), {"op": ")"}]} if isinstance(node, _Group) else node
 
 
+def _single(node):
+    """A term or an explicit factor: parentheses around one self-contained item (a number, a name, a text, a
+    fraction, a root, a scripted item) say nothing the layout does not, so they are not drawn. ``2*("m")`` is ``2 × m``;
+    ``2*(a+b)`` and ``2*(−3)`` keep theirs."""
+    if isinstance(node, _Group) and (not isinstance(node[0], (dict, _Group)) or not {"row", "op"} & set(node[0])):
+        return _shown(node[0])
+    return _shown(node)
+
+
 def parse_formula_line(source):
     """Read one handwritten formula line into the existing formula data.
 
     Bare letters are italic identifiers, quoted text is upright, ``_`` and
     ``^`` attach scripts, ``/`` is a fraction, and ``sqrt(...)`` or ``√`` is a
     root. Parentheses stay as drawn, except around a numerator, a denominator,
-    a script or a radicand, where the layout already groups.
+    a script or a radicand, where the layout already groups, around a whole
+    side of a relation, and around one self-contained term or explicit factor.
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
@@ -568,7 +578,7 @@ class _LineParser:
                 self.index = mark
                 break
             parts.extend(({"op": op}, self.sum()))
-        return parts[0] if len(parts) == 1 else {"row": [_shown(part) for part in parts]}
+        return parts[0] if len(parts) == 1 else {"row": [_bare(part) for part in parts]}   # a whole side needs no parentheses
 
     def sum(self):
         parts = [self.juxt()]
@@ -579,13 +589,14 @@ class _LineParser:
                 self.index = mark
                 break
             parts.extend(({"op": op}, self.juxt()))
-        return parts[0] if len(parts) == 1 else {"row": [_shown(part) for part in parts]}
+        return parts[0] if len(parts) == 1 else {"row": [_single(part) for part in parts]}
 
     def juxt(self):
         parts = [self.product()]
         while self._starts_primary():
             parts.append(self.product())
-        return parts[0] if len(parts) == 1 else {"row": [_shown(part) for part in parts]}
+        # 🤝 f(x): what follows with no operator keeps its parentheses, they are the application
+        return parts[0] if len(parts) == 1 else {"row": [_single(parts[0]), *(_shown(part) for part in parts[1:])]}
 
     def product(self):
         node = self.unary()
@@ -604,8 +615,8 @@ class _LineParser:
                 node = {"frac": [_bare(node), _bare(right)]}
             else:
                 if parts is None:
-                    parts = [_shown(node)]
-                right = _shown(right)
+                    parts = [_single(node)]
+                right = _single(right)
                 parts.extend(({"op": "×" if op == "*" else op}, right))
                 node = right
         return {"row": parts} if parts is not None else node

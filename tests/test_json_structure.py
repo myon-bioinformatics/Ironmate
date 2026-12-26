@@ -228,7 +228,7 @@ def test_json_or_toon_refuses_what_neither_reader_takes(source):
 
 
 def test_toon_cli_converts_both_ways_and_checks(tmp_path, capsys):
-    from ironlib.json_structure import main
+    from ironmate import _toon as main
 
     source = tmp_path / "rows.json"
     source.write_text('{"rows": [{"id": 1, "v": 1.50}, {"id": 2, "v": 2e-7}]}', encoding="utf-8")
@@ -288,7 +288,7 @@ def test_fix_toon_turns_a_full_width_colon_into_the_key_it_was_meant_to_be():
 
 
 def test_toon_check_fix_cli_writes_the_repair_and_lists_it(tmp_path, capsys):
-    from ironlib.json_structure import main
+    from ironmate import _toon as main
 
     (tmp_path / "rows.toon").write_text('rows[1]{id,name}:\n  1,Ada\n  2,Bob\nnote: ""hi""\n', encoding="utf-8")
     assert main(["check", str(tmp_path / "rows.toon")]) == 2
@@ -312,7 +312,7 @@ def test_fix_toon_preserves_the_unterminated_strings_whitespace(source, fixed):
 
 @pytest.mark.parametrize("source", ['{"x":1,"x":2}', '[1,NaN]', '{"x":1e999}'])
 def test_toon_check_fix_does_not_reinterpret_invalid_json_as_toon(tmp_path, capsys, source):
-    from ironlib.json_structure import main
+    from ironmate import _toon as main
 
     path = tmp_path / "bad.json"
     path.write_text(source, encoding="utf-8")
@@ -360,7 +360,7 @@ def test_toon_list_over_refuses_a_bad_count():
 
 
 def test_toon_cli_lists_long_lines(tmp_path, capsys):
-    from ironlib.json_structure import main
+    from ironmate import _toon as main
 
     source = tmp_path / "notes.json"
     source.write_text(json.dumps({"notes": ["n" * 50, "m" * 50]}), encoding="utf-8")

@@ -176,6 +176,7 @@ const StudioCore = (function (root) {
           !["pixelated", "smooth"].includes(l.sampling)
         )
           fail("補間方式が不正です");
+        imageEffects(l);
       } else if (l.kind === "heatmap") {
         matrix({
           z: l.z,
@@ -209,6 +210,44 @@ const StudioCore = (function (root) {
         fail("時計の時刻が不正です");
     }
     return clone(scene);
+  }
+  /* ✂️ 🌫️ An image layer's crop and blur, checked: {crop: {x, y, w, h} or null, blur}. `crop` is the part of the ORIGINAL the box
+     shows, as fractions of it (0 ≤ x, y; 0 < w, h; x + w ≤ 1 and y + h ≤ 1, with 1e-9 of slack; absent or the whole picture: null);
+     `blur` is a Gaussian standard deviation in scene px, 0 to 64 (absent or 0: none). Neither changes `src`. The order is
+     crop → mosaic → blur. PySaiyanWeBoo's pswlib.studio (studio_image_effects, studio_image_svg, studio_crop_rect) gives the same answers. */
+  function imageEffects(l) {
+    const c = l.crop,
+      b = l.blur;
+    if (
+      c !== undefined &&
+      (c === null ||
+        typeof c !== "object" ||
+        Array.isArray(c) ||
+        !["x", "y", "w", "h"].every((k) => num(c[k], 0, 1)) ||
+        !(c.w > 0) ||
+        !(c.h > 0) ||
+        c.x + c.w > 1 + 1e-9 ||
+        c.y + c.h > 1 + 1e-9)
+    )
+      fail("切り抜きの指定が不正です");
+    if (b !== undefined && !num(b, 0, 64)) fail("ぼかしの指定が不正です");
+    return {
+      crop: c === undefined || (c.x === 0 && c.y === 0 && c.w === 1 && c.h === 1) ? null : c,
+      blur: b === undefined ? 0 : b,
+    };
+  }
+  // The crop in whole pixels of a width × height original, [x, y, w, h]: every pixel the crop touches, at least one.
+  function imageCropRect(l, width, height) {
+    const { crop } = imageEffects(l);
+    if (!crop) return [0, 0, width, height];
+    const x = Math.min(width - 1, Math.floor(crop.x * width)),
+      y = Math.min(height - 1, Math.floor(crop.y * height));
+    return [
+      x,
+      y,
+      Math.max(1, Math.min(width, Math.ceil((crop.x + crop.w) * width)) - x),
+      Math.max(1, Math.min(height, Math.ceil((crop.y + crop.h) * height)) - y),
+    ];
   }
   function mosaicRGBA(data, width, height, cell, levels = 256) {
     if (
@@ -378,9 +417,22 @@ const StudioCore = (function (root) {
           )
           .join("") +
         "</text>";
-    } else if (l.kind === "image")
-      body = `<image href="${escape(imageSource(l))}" width="${l.w}" height="${l.h}" preserveAspectRatio="none" image-rendering="${l.sampling === "smooth" ? "auto" : "pixelated"}"/>`;
-    else if (l.kind === "arrow") {
+    } else if (l.kind === "image") {
+      // ✂️ a crop is a nested <svg viewBox> over the original drawn 1 × 1 (no pixels are rewritten); 🌫️ a blur is feGaussianBlur
+      // (sRGB, its region 3 σ beyond the box) clipped to the box. A layer with neither is the plain <image> it always was.
+      const { crop, blur } = imageEffects(l),
+        href = escape(imageSource(l)),
+        rendering = l.sampling === "smooth" ? "auto" : "pixelated";
+      body = crop
+        ? `<svg width="${l.w}" height="${l.h}" viewBox="${crop.x} ${crop.y} ${crop.w} ${crop.h}" preserveAspectRatio="none"><image href="${href}" width="1" height="1" preserveAspectRatio="none" image-rendering="${rendering}"/></svg>`
+        : `<image href="${href}" width="${l.w}" height="${l.h}" preserveAspectRatio="none" image-rendering="${rendering}"/>`;
+      if (blur) {
+        const id = Array.from(l.id)
+          .map((c) => c.codePointAt(0).toString(16))
+          .join("-");
+        body = `<defs><clipPath id="box-${id}"><rect width="${l.w}" height="${l.h}"/></clipPath><filter id="blur-${id}" filterUnits="userSpaceOnUse" x="${-3 * blur}" y="${-3 * blur}" width="${l.w + 6 * blur}" height="${l.h + 6 * blur}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${blur}"/></filter></defs><g clip-path="url(#box-${id})"><g filter="url(#blur-${id})">${body}</g></g>`;
+      }
+    } else if (l.kind === "arrow") {
       const g = arrowGeometry(l.w, l.h, l.headSize, l.headPlacement);
       body = `<line x1="${g.line[0]}" y1="${g.line[1]}" x2="${g.line[2]}" y2="${g.line[3]}" stroke="${l.stroke}" stroke-width="${l.strokeWidth}"/>`;
       if (l.headStyle === "beginner") {
@@ -604,13 +656,15 @@ const StudioCore = (function (root) {
     }
     throw clipboardError("clipboard-no-image", "クリップボードにPNG・JPEG・WebP画像または画像Base64テキストがありません");
   }
-  function mosaicSource(img, cell, levels) {
+  // ✂️ With `crop`, the mosaic is made inside the crop's pixels: its blocks start at the crop's corner, the rest is left as it is, unseen.
+  function mosaicSource(img, cell, levels, crop) {
     const canvas = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(img, 0, 0);
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    data.data.set(mosaicRGBA(data.data, canvas.width, canvas.height, cell, levels));
-    ctx.putImageData(data, 0, 0);
+    const [x, y, w, h] = imageCropRect({ crop: crop ?? undefined }, canvas.width, canvas.height),
+      data = ctx.getImageData(x, y, w, h);
+    data.data.set(mosaicRGBA(data.data, w, h, cell, levels));
+    ctx.putImageData(data, x, y);
     return canvas.toDataURL("image/png");
   }
   async function scenePng(doc, imageSource, scale = 1) {
@@ -648,6 +702,8 @@ const StudioCore = (function (root) {
     matrix, // 🌡️ the heatmap parity test (Python ⇄ JS) reads it
     validate,
     mosaicRGBA,
+    imageEffects,
+    imageCropRect,
     arrowGeometry,
     pngPayload,
     textTypefaces: (l) => TEXT_FONTS.get(l.font) ?? TEXT_FONTS.get("sans"),
@@ -833,7 +889,8 @@ const IronmateSlides = (function (root) {
       Uint8Array.from(atob(uri.split(",")[1]), (c) => c.charCodeAt(0));
     async function layerPng(layer, imageSource = (x) => x.src) {
       // Browser only: PNG bytes for a layer PPTX keeps as a picture (images, clocks, heatmaps, 🔰 arrows).
-      if (layer.kind === "image" && !layer.mono)
+      // ✂️ 🌫️ A cropped or blurred image is drawn first (layerSVG), so the PPTX gets the picture the page shows.
+      if (layer.kind === "image" && !layer.mono && !C.imageEffects(layer).crop && !C.imageEffects(layer).blur)
         return bytesFromData(imageSource(layer));
       const l = { ...layer, x: 0, y: 0, rotation: 0, opacity: 1 },
         scale = Math.min(2, Math.sqrt(4194304 / (l.w * l.h))),

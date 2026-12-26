@@ -9,6 +9,9 @@ def _unique(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
+            # A duplicate can be reported before _check_model sees its key.
+            # Keep the diagnostic itself valid UTF-8; _limits names surrogates.
+            key.encode("utf-8")
             raise ValueError("duplicate JSON key: " + key)
         result[key] = value
     return result

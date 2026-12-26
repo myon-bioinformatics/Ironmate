@@ -10,7 +10,6 @@ from pathlib import Path
 __version__ = "0.4.0"
 __all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_call", "resource_probe",
            "planned_order", "measure_sample",
-           "inspect_text", "inspect_environment", "scan_config",
            "known_bad_cases", "generate_cases", "corpus_to_json",
            "corpus_from_json", "merge_cases", "cases_from_junit", "main",
            "pytest_receipt", "case_factor_matrix", "generate_factor_cases",
@@ -2527,22 +2526,8 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
     return report
 
 
-# Discovery reports deliberately contain key names and locations, never input
-# values or surrounding lines. Generic search above remains a raw grep API.
-_HEADER_WORDS = frozenset(('authorization', 'proxy-authorization', 'cookie',
-                          'set-cookie', 'content-type', 'x-api-key'))
-_KEY_PHRASES = ('secret', 'token', 'password', 'passwd', 'credential', 'api_key',
-                'apikey', 'private_key', 'access_key', 'connection_string')
-_CONFIG_WORDS = ('host', 'port', 'url', 'endpoint', 'path', 'proxy', 'docker',
-                 'goma', 'compiler', 'database', 'debug', 'timeout', 'python',
-                 'node', 'flutter', 'dart')
-_SCHEMES = ('http', 'https', 'postgres', 'postgresql', 'mysql', 'redis', 'amqp',
-            'amqps', 'mongodb', 'sqlite', 'file', 'ftp', 's3')
-_ASSIGNMENT = re.compile(r'''(?<![\w-])["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*([^\r\n,}]*)''')
-_URL = re.compile(r'\b(' + '|'.join(_SCHEMES) + r')://[^\s<>"\']*', re.I)
-_DEFAULT_INCLUDE = ('*.py', '*.toml', '*.ini', '*.cfg', '*.conf', '*.json',
-                    '*.yaml', '*.yml', '*.env', '.env*', 'Dockerfile*', '*.sh',
-                    '*.ps1', '*.txt', '*.md')
+# 🚚 Redacted configuration/environment discovery lives in nvd_nist_known_vulns (inspect_text, scan_config,
+# inspect_environment); it takes search_files from here. Generic search above remains a raw grep API.
 _DEFAULT_EXCLUDE = ('.git', '.venv', 'venv', 'node_modules', '__pycache__',
                     'build', 'dist')
 
@@ -2741,99 +2726,6 @@ def _discover_python_rows(root, *, include, exclude_dirs, include_hidden, max_fi
                 return report
             report[key].append({"path": label, **row})
     return report
-
-
-def _key_category(key):
-    lowered = key.lower().replace('-', '_')
-    if key.lower() in _HEADER_WORDS:
-        return 'header'
-    if any(word in lowered for word in _KEY_PHRASES):
-        return 'secret_like'
-    if any(word in lowered for word in _CONFIG_WORDS) or key.isupper():
-        return 'configuration'
-    return None
-
-
-def inspect_text(text, *, source='<text>', max_findings=1000):
-    """Discover dictionary-based config/header/URL evidence without values.
-
-    Heuristic line scanner, not a parser or a complete secret detector. Raw
-    values, snippets, credential userinfo and query strings are never returned.
-    'secret_like' means a matching key name, not proof of a credential.
-    """
-    if not isinstance(text, str) or not isinstance(source, str):
-        raise TypeError('text and source must be strings')
-    _limit(max_findings, 'max_findings')
-    rows = []
-    for number, line in enumerate(text.splitlines(), 1):
-        evidence = []
-        for match in _ASSIGNMENT.finditer(line):
-            key = match.group(1)
-            category = _key_category(key)
-            if category:
-                evidence.append({'column': match.start(1) + 1, 'category': category,
-                                 'key': key, 'value': '<redacted>'})
-        for match in _URL.finditer(line):
-            evidence.append({'column': match.start() + 1, 'category': 'url',
-                             'key': match.group(1).lower() + '://',
-                             'value': '<redacted>'})
-        for item in sorted(evidence, key=lambda v: (v['column'], v['category'])):
-            if len(rows) == max_findings:
-                return {'findings': rows, 'truncated': True}
-            rows.append({'source': source, 'line': number, **item})
-    return {'findings': rows, 'truncated': False}
-
-
-def inspect_environment(environ):
-    """Inspect an explicitly supplied mapping; return only recognized names.
-
-    Never reads os.environ itself and never returns environment values. Values
-    are used only to report empty/present status. No raw environment dump.
-    """
-    rows = []
-    for key in sorted(environ):
-        if not isinstance(key, str) or not isinstance(environ[key], str):
-            raise TypeError('environment names and values must be strings')
-        category = _key_category(key)
-        if category:
-            rows.append({'key': key, 'category': category,
-                         'present': bool(environ[key]), 'value': '<redacted>'})
-    return rows
-
-
-def scan_config(root, *, include=_DEFAULT_INCLUDE, exclude_dirs=_DEFAULT_EXCLUDE,
-                include_hidden=True, max_bytes=1_000_000, max_findings=1000):
-    """Search config evidence with glob filters and bounded, redacted results.
-
-    Hidden configuration files such as .env are included, but .git and generated
-    trees are excluded. Sorted traversal, UTF-8 decoding, no symlink following;
-    skips/errors/truncation stay distinct from absence of evidence.
-    """
-    _limit(max_findings, 'max_findings')
-    # One match per relevant line. The generic search cap bounds the lines kept
-    # in memory; inspecting each line can produce multiple redacted findings.
-    selector = r'(?i)^.*(?:[A-Za-z_][\w.-]*["\x27]?\s*[:=]|\b(?:' + '|'.join(_SCHEMES) + r')://)'
-    raw = search_files(root, selector, regex=True, include_hidden=include_hidden,
-                       max_bytes=max_bytes, max_matches=max_findings + 1,
-                       include=include, exclude_dirs=exclude_dirs)
-    rows, seen = [], set()
-    for match in raw['matches']:
-        location = (match['path'], match['line'])
-        if location in seen:
-            continue
-        seen.add(location)
-        discovered = inspect_text(match['text'], source=match['path'],
-                                  max_findings=max_findings + 1)['findings']
-        for item in discovered:
-            item['line'] = match['line']
-            if len(rows) == max_findings:
-                return {'findings': rows, 'skipped': raw['skipped'],
-                        'errors': raw['errors'], 'truncated': True,
-                        'truncation_reason': 'finding_limit'}
-            rows.append(item)
-    return {'findings': rows, 'skipped': raw['skipped'], 'errors': raw['errors'],
-            'truncated': raw['truncated'],
-            'truncation_reason': 'candidate_limit' if raw['truncated'] else None}
 
 
 # Portable, explained regression inputs, not a claim that every consumer must
@@ -4192,7 +4084,7 @@ def main(argv=None):
     """Thin standalone entry point over the existing discovery/search APIs."""
     import argparse
     import sys
-    parser = argparse.ArgumentParser(description="Standalone read-only source/configuration inspection")
+    parser = argparse.ArgumentParser(description="Standalone read-only source inspection")
     parser.suggest_on_error = True  # 🤔 argparse 3.14+: "maybe you meant" for --symbol-kind / --min-severity; older Pythons ignore it
     parser.add_argument("--root", action="append", help="Directory or file; repeat --root to search several repositories")
     parser.add_argument("--max-bytes", type=int, default=1_000_000,help="Per-file byte limit (default: %(default)s); search/scan skip oversized files, --read-text/--junit/--symbols reject them")
@@ -4222,21 +4114,19 @@ def main(argv=None):
     parser.add_argument("--symbol-kind", action="append", choices=("class", "function", "async_function"),help="--symbols/--duplicate-symbols: only this kind; repeat for OR")
     parser.add_argument("--include", action="append", metavar="GLOB", help="Filename/path glob for search, discovery and scans; repeat for OR")
     parser.add_argument("--exclude-dir", action="append", metavar="GLOB", help="Additional directory exclusion")
-    parser.add_argument("--include-hidden", action="store_true",help="Also look in hidden files for search, discovery and Python scans; --scan-config already includes them")
+    parser.add_argument("--include-hidden", action="store_true",help="Also look in hidden files for search, discovery and Python scans")
     parser.add_argument("--max-files", type=int, default=5000,help="File limit for --discover/--symbols/--duplicate-symbols/--retired-import/--call-reference (default: %(default)s)")
     parser.add_argument("--regex", action="store_true", help="--search TEXT is a regular expression")
     parser.add_argument("--normalize", metavar="STEPS", default="",
                         help="Comma list of " + ",".join(NORMALIZE_STEPS) + "; coordinates stay original")
     parser.add_argument("--brief", action="store_true", help="Compact line-oriented output for the selected mode")
-    modes.add_argument("--scan-config", action="store_true", help="Discover configuration keys under --root (default when no mode is selected)")
-    modes.add_argument("--env-report", action="store_true", help="Report recognized environment names without values")
     modes.add_argument("--factor-cases", action="store_true", help="Emit seeded factor-generation cases")
     parser.add_argument("--ignore-case", action="store_true", help="Search without case sensitivity")
     parser.add_argument("--category", help="Corpus category filter, such as git or json")
     parser.add_argument("--seed", type=int, default=0, help="Seed for corpus or factor generation")
     parser.add_argument("--count", type=int, help="Number of generated corpus or factor cases")
     parser.add_argument("--format", choices=("json", "jsonl", "text"), default="json",
-                        help="Output format for search, configuration, environment or factor reports; --corpus uses json or jsonl")
+                        help="Output format for search or factor reports; --corpus uses json or jsonl")
     modes.add_argument("--corpus", action="store_true", help="Show existing explained regression inputs; --count emits seeded samples instead")
     modes.add_argument("--junit", metavar="FILE",
                        help="Read JUnit failure identities as JSON; 0 complete, 2 invalid, 3 partial")
@@ -4509,9 +4399,6 @@ def main(argv=None):
                 return 2
             print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
             return 0
-        if args.env_report:
-            _print_cli_report({"environment": inspect_environment(os.environ)}, args.format)
-            return 0
         if args.factor_cases:
             _print_cli_report(generate_factor_cases(seed=args.seed,
                                                     count=20 if args.count is None else args.count), args.format)
@@ -4551,13 +4438,8 @@ def main(argv=None):
                     report.setdefault("decodings", []).append(row)
                 report["truncated"] = report["truncated"] or part["truncated"]
         else:
-            options = {}
-            if args.exclude_dir:
-                options["exclude_dirs"] = _DEFAULT_EXCLUDE + tuple(args.exclude_dir)
-            if args.include is not None:
-                options["include"] = args.include
-            report = scan_config(roots[0], max_bytes=args.max_bytes,
-                                 max_findings=args.max_matches, **options)
+            parser.error("select a mode (for example --search TEXT); configuration and environment discovery "
+                         "moved to nvd_nist_known_vulns")
     except (OSError, ValueError, LookupError, RuntimeError, SyntaxError, re.error) as error:
         print(type(error).__name__, file=sys.stderr)
         return 2

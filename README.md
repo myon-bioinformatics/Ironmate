@@ -78,6 +78,8 @@ python -S ironmate.py mathml text formula.xml       # the same MathML as one lin
 echo 'x^2 + 1/2' | python -S ironmate.py mathml line -   # a handwritten formula line → display MathML
 ```
 
+A formula inside a sentence is the same handwritten line, drawn inline: `ironlib.mathml.formula_inline("v_sep = gT/2")`. Parentheses stay where they carry the meaning (`2(x+1)`, `f(x)`), `√` is `sqrt`, and the TeX spellings people type by habit (`\frac{1}{2}`, `\sqrt{x}`, `x_{ab}`, `\pi`, `\le`) are read as that line; anything else TeX is refused.
+
 🌳 Any XML can also be written one tag per line, with children indented below it, like YAML
 (`nested_to_xml`, `xml_to_nested`; CLI `to-nested` / `from-nested`). `name: text` holds text,
 `name [a: 1, b: 2]` lists children on one line, `key=value` (or `key="JSON text"`) sets an

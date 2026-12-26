@@ -655,6 +655,15 @@ class _LineParser:
         if self.index < len(self.text) and self.text[self.index] in "+-−":
             op = "−" if self.text[self.index] in "-−" else "+"
             self.index += 1
+            # A standalone sign is a chemical charge (Na^+, HCO_3^-).
+            # An immediately following number or explicit group is a signed
+            # script, not a baseline juxtaposition. Preserve the sign in the
+            # same script row without changing the numeric token.
+            if self.index < len(self.text):
+                char = self.text[self.index]
+                if char == "(" or char.isdigit() or (char == "." and self.index + 1 < len(self.text)
+                                                   and self.text[self.index + 1].isdigit()):
+                    return {"row": [{"op": op}, _shown(self.primary())]}
             return {"op": op}
         return _shown(self.primary())
 

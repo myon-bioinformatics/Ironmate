@@ -674,15 +674,29 @@ def test_office_has_one_executable_cli_entry():
     from ironmate import SUBCOMMANDS
 
     for command, (module, _description) in SUBCOMMANDS.items():
-        path = ROOT / (module.replace(".", "/") + ".py")
+        # No module named: the entry is ironmate.py's own _COMMAND (the structure modules consumers copy carry no CLI).
+        path = ROOT / (module.replace(".", "/") + ".py") if module else ROOT / "ironmate.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.If):
+            if isinstance(node, ast.If) and module:
                 assert "__package__" not in ast.unparse(node.test)
                 assert "__main__" not in ast.unparse(node.test)
+        if not module:
+            assert any(isinstance(node, ast.FunctionDef) and node.name == f"_{command}" for node in tree.body), command
         result = run([PY, "-S", "ironmate.py", command, "--help"])
         assert result.returncode == 0, result.stderr
         assert f"ironmate.py {command}".encode() in result.stdout
+
+
+def test_copied_structure_modules_carry_no_command_entry():
+    """📦 What other repositories copy stays a library: no main() that needs Ironmate's CLI parts, no ironmate_cli import."""
+    import ast
+
+    for name in ("json_structure", "xml_structure", "mathml"):
+        source = (ROOT / "ironlib" / f"{name}.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        assert not [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("main", "_main")], name
+        assert "ironmate_cli" not in source, name
 
 
 def test_mathml_is_callable_from_the_one_entry(tmp_path):

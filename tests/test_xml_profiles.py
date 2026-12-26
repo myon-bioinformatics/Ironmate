@@ -6,6 +6,7 @@ from zipfile import ZipFile, ZipInfo
 
 import pytest
 
+import ironmate
 from ironlib import xml_structure as xml
 
 
@@ -130,7 +131,7 @@ def test_existing_cli_profiles_and_epub_parts(tmp_path):
     src = tmp_path / "feed.xml"
     src.write_text(dict(SAMPLES)["atom"], encoding="utf-8")
     output = tmp_path / "profile.json"
-    assert xml.main(["profile", str(src), "-o", str(output)]) == 0
+    assert ironmate._xml(["profile", str(src), "-o", str(output)]) == 0
     assert json.loads(output.read_text())["candidates"] == ["atom"]
 
     package = tmp_path / "sample.epub"
@@ -139,11 +140,11 @@ def test_existing_cli_profiles_and_epub_parts(tmp_path):
                                        ("META-INF/container.xml", b"<container/>"),
                                        ("book.opf", raw)]).getvalue())
     extracted = tmp_path / "book.opf"
-    assert xml.main(["extract", str(package), "--package-format", "epub",
+    assert ironmate._xml(["extract", str(package), "--package-format", "epub",
                      "--part", "book.opf", "-o", str(extracted)]) == 0
     assert extracted.read_bytes() == raw
     tree = tmp_path / "tree.json"
-    assert xml.main(["to-json", str(package), "--package-format", "epub",
+    assert ironmate._xml(["to-json", str(package), "--package-format", "epub",
                      "--part", "book.opf", "-o", str(tree)]) == 0
     assert json.loads(tree.read_text()) == xml.xml_to_structure(raw)
     before = package.read_bytes()
@@ -151,7 +152,7 @@ def test_existing_cli_profiles_and_epub_parts(tmp_path):
     rules.write_text('rules[1]:\n  - operation: set-attribute\n    path[1]: "{http://www.idpf.org/2007/opf}package"\n'
                      '    name: "xml:lang"\n    value: ja\n', encoding="utf-8")
     out = tmp_path / "new.epub"
-    assert xml.main(["edit", str(package), "--package-format", "epub",
+    assert ironmate._xml(["edit", str(package), "--package-format", "epub",
                      "--part", "book.opf", "--rules", str(rules),
                      "--package-output", "-o", str(out)]) != 0
     assert not out.exists() and package.read_bytes() == before
@@ -163,8 +164,8 @@ def test_toon_original_round_trips_every_family(tmp_path, family, source):
     src = tmp_path / f"{family}.xml"
     src.write_text(source, encoding="utf-8")
     toon, back = tmp_path / "tree.toon", tmp_path / "back.xml"
-    assert xml.main(["to-toon", str(src), "-o", str(toon)]) == 0
-    assert xml.main(["from-toon", str(toon), "-o", str(back)]) == 0
+    assert ironmate._xml(["to-toon", str(src), "-o", str(toon)]) == 0
+    assert ironmate._xml(["from-toon", str(toon), "-o", str(back)]) == 0
     assert xml.xml_to_structure(back.read_bytes()) == xml.xml_to_structure(source.encode())
 
 
@@ -175,7 +176,7 @@ def test_from_toon_refuses_a_tree_that_would_not_round_trip(tmp_path, capsys):
             "children": [{"kind": "text", "text": "x"}, {"kind": "text", "text": "y"}]}]}
     src = tmp_path / "split.toon"
     src.write_text(dump_toon(tree), encoding="utf-8")
-    assert xml.main(["from-toon", str(src), "-o", str(tmp_path / "out.xml")]) == 2
+    assert ironmate._xml(["from-toon", str(src), "-o", str(tmp_path / "out.xml")]) == 2
     assert "round-trip" in capsys.readouterr().err and not (tmp_path / "out.xml").exists()
 
 
@@ -212,16 +213,16 @@ def test_fcpxml_cli_preserves_edit_tree_and_exact_time(tmp_path, encoding):
 
     source = tmp_path / "input.fcpxml"
     source.write_bytes(_FCPXML_FIXTURE)
-    assert xml.main([f"to-{encoding}", str(source), "-o", str(tmp_path / "generic")]) == 2
+    assert ironmate._xml([f"to-{encoding}", str(source), "-o", str(tmp_path / "generic")]) == 2
     model, returned = tmp_path / f"plan.{encoding}", tmp_path / "roundtrip.fcpxml"
-    assert xml.main([f"to-{encoding}", str(source), "--fcpxml", "-o", str(model)]) == 0
+    assert ironmate._xml([f"to-{encoding}", str(source), "--fcpxml", "-o", str(model)]) == 0
     if encoding == "toon":
         # A Markdown document can carry the same original; the CLI reads the fenced payload, not Markdown.
         fenced = "# Timeline\n\n```toon\n" + model.read_text(encoding="utf-8") + "```\n"
         payload = fenced.split("```toon\n", 1)[1].removesuffix("```\n")
         model = tmp_path / "from-markdown.toon"
         model.write_text(payload, encoding="utf-8")
-    assert xml.main([f"from-{encoding}", str(model), "--fcpxml", "-o", str(returned)]) == 0
+    assert ironmate._xml([f"from-{encoding}", str(model), "--fcpxml", "-o", str(returned)]) == 0
     assert returned.read_bytes().startswith(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n')
     assert ET.canonicalize(from_file=returned) == ET.canonicalize(_FCPXML_FIXTURE)
     root = ET.parse(returned).getroot()
@@ -241,5 +242,5 @@ def test_fcpxml_cli_preserves_edit_tree_and_exact_time(tmp_path, encoding):
 def test_fcpxml_cli_refuses_other_headers_and_roots(tmp_path, payload):
     source, dest = tmp_path / "rejected.fcpxml", tmp_path / "output.toon"
     source.write_bytes(payload)
-    assert xml.main(["to-toon", str(source), "--fcpxml", "-o", str(dest)]) == 2
+    assert ironmate._xml(["to-toon", str(source), "--fcpxml", "-o", str(dest)]) == 2
     assert not dest.exists()

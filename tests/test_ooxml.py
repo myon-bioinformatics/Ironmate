@@ -29,7 +29,7 @@ from ironlib.vendor_loader import load_vendored
 run_cli = load_vendored("ironmate_cli_args", "vendor/cli_args.py").run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
-from ironlib import mermaid_svg, pptx_pipeline, pptx_replace, xlsx_render, xlsx_spec, xml_structure
+from ironlib import mermaid_svg, pptx_pipeline, pptx_replace, xlsx_render, xml_structure
 from ironlib.pptx_mapping import NOT_REVERSIBLE, canonical_spec, normalized_xml, public_slide, read_slide_xml, write_slide_xml, xml_round_trip
 from ironlib.pptx_render import read_package_spec, render_bytes
 from ironlib.pptx_spec import arrow_geometry, expand_connector, sample_deck_spec

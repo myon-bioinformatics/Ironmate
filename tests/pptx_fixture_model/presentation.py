@@ -5,7 +5,7 @@ from xml.etree import ElementTree as ET
 
 from tests.pptx_fixture_model.dml.color import MSO_COLOR_TYPE, RGBColor
 from tests.pptx_fixture_model.enum.dml import MSO_FILL_TYPE
-from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from tests.pptx_fixture_model.enum.shapes import MSO_CONNECTOR
 from tests.pptx_fixture_model.enum.text import MSO_ANCHOR
 from tests.pptx_fixture_model.util import Emu
 from ironlib.pptx_mapping import ANS, _inches_from_emu, _q, describe_slide, write_slide_xml

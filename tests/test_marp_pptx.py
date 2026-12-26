@@ -23,7 +23,6 @@ def test_marp_cli_integration_when_enabled(tmp_path):
     import os
     import shutil
     import subprocess
-    import sys
 
     marp = os.environ.get("IRONMATE_MARP_BIN", "marp")
     if os.environ.get("IRONMATE_RUN_MARP_INTEGRATION") != "1":

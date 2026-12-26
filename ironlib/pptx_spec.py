@@ -6,9 +6,7 @@ the same coordinates as the previous python-pptx enrich path.
 """
 import math
 
-from ironlib.pptx_mapping import canon_color, emu_inches
-
-_EMU = 914400
+from ironlib.pptx_mapping import EMU_PER_INCH as _EMU, canon_color
 
 
 def _round(value):

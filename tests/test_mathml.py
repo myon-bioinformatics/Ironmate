@@ -411,6 +411,24 @@ class FormulaLineGroupingTests(unittest.TestCase):
         self.assertNotIn("<mo>(</mo>", m.formula_line("x^(n+1)"))
         self.assertEqual(m.parse_formula_line("(a+b)/(c+d)"), {"frac": [{"row": ["a", {"op": "+"}, "b"]}, {"row": ["c", {"op": "+"}, "d"]}]})
 
+    def test_signed_scripts_keep_sign_and_operand_together(self):
+        for line, number, sign in (("2^-3", "3", "−"), ("2^−3", "3", "−"),
+                                   ("2^+3", "3", "+"), ("2^-.5", "0.5", "−")):
+            with self.subTest(line=line):
+                root = ET.fromstring(m.formula_line(line))
+                sup, = list(root)
+                self.assertTrue(sup.tag.endswith("msup"))
+                base, exponent = sup
+                self.assertEqual(base.text, "2")
+                self.assertTrue(exponent.tag.endswith("mrow"))
+                self.assertEqual([node.text for node in exponent], [sign, number])
+        self.assertEqual(m.formula_line("2^-3"), m.formula_line("2^(-3)"))
+        self.assertIn("<mo>−</mo><mrow><mo>(</mo>", m.formula_line("2^-(2+1)"))
+        self.assertEqual(m.parse_formula_line('"HCO"_3^-'), {"subsup": [{"text": "HCO"}, 3, {"op": "−"}]})
+        self.assertEqual(m.parse_formula_line('"Na"^+'), {"sup": [{"text": "Na"}, {"op": "+"}]})
+        # A space following a charge preserves the existing juxtaposition grammar.
+        self.assertEqual(m.parse_formula_line('"Na"^+ 2'), {"row": [{"sup": [{"text": "Na"}, {"op": "+"}]}, 2]})
+
     def test_root_sign_and_more_relations(self):
         self.assertEqual(m.parse_formula_line("T = 2π√(m/k)"), m.parse_formula_line("T = 2π sqrt(m/k)"))
         self.assertEqual(m.parse_formula_line("√2"), {"sqrt": 2})

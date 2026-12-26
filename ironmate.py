@@ -16,6 +16,7 @@ SUBCOMMANDS = {
     "html": ("ironlib.html_document", "Inventory, reorder and remove elements in an HTML document"),
     "xml": ("ironlib.xml_structure", "Extract, edit, compare and convert native XML/OOXML structures"),
     "toon": ("ironlib.json_structure", "Convert JSON ⇄ TOON and check TOON documents"),
+    "mathml": ("ironlib.mathml", "Check MathML and write display markup or text; write a formula line as MathML"),
     "tests": ("ironlib.ironmate_tests", "Show how to run Ironmate tests"),
 }
 

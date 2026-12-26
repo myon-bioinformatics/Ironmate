@@ -683,3 +683,23 @@ def test_office_has_one_executable_cli_entry():
         result = run([PY, "-S", "ironmate.py", command, "--help"])
         assert result.returncode == 0, result.stderr
         assert f"ironmate.py {command}".encode() in result.stdout
+
+
+def test_mathml_is_callable_from_the_one_entry(tmp_path):
+    """🧮 What consumers pin as a module is also a command: `ironmate.py mathml` (and `olnm ironmate mathml`)."""
+    source = tmp_path / "half.xml"
+    source.write_text("<math><mfrac><mi>a</mi><mn>2</mn></mfrac></math>", encoding="utf-8")
+    markup = run([PY, "-S", "ironmate.py", "mathml", "html", str(source)])
+    assert markup.returncode == 0, markup.stderr
+    assert markup.stdout.decode() == ('<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
+                                      "<mfrac><mi>a</mi><mn>2</mn></mfrac></math>\n")
+    assert run([PY, "-S", "ironmate.py", "mathml", "text", str(source)]).stdout.decode() == "a/2\n"
+    line = run([PY, "-S", "ironmate.py", "mathml", "line", "-"], stdin="x^2 + 1/2\n".encode())
+    assert line.returncode == 0 and b"<msup><mi>x</mi><mn>2</mn></msup>" in line.stdout and b"<mfrac>" in line.stdout
+    out = tmp_path / "out.xml"
+    assert run([PY, "-S", "ironmate.py", "mathml", "html", str(source), "-o", str(out)]).returncode == 0
+    assert out.read_text(encoding="utf-8") == markup.stdout.decode()
+    assert run([PY, "-S", "ironmate.py", "mathml", "html", str(source), "-o", str(out)]).returncode != 0   # never over an existing file
+    refused = run([PY, "-S", "ironmate.py", "mathml", "html", "-", "--json"], stdin=b"<math><script>x</script></math>")
+    assert refused.returncode == 2 and refused.stdout == b"" and b'"error": "unsupported MathML element"' in refused.stderr
+    assert run([PY, "-S", "ironmate.py", "mathml", "html", "-"], stdin=b"<math>" + b"<mi>x</mi>" * 2000 + b"</math>").returncode == 2

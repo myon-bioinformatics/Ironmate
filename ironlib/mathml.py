@@ -645,3 +645,41 @@ class _LineParser:
         if self.text.startswith("~~", self.index):
             return True
         return bool(char) and (char in "(\"" or char.isdigit() or char.isalpha() or char == ".")
+
+
+def main(argv=None):
+    """🧮 ironmate.py mathml: check MathML and write it as display markup or one line of text, or write a formula line as MathML."""
+    import sys
+    from pathlib import Path
+
+    from ironlib.ironmate_cli import ToolParser, guard
+
+    parser = ToolParser(prog="ironmate.py mathml", tool="ironmate.py mathml", description=main.__doc__)
+    parser.add_argument("mode", choices=("html", "text", "line"),
+                        help="html: MathML (XML or nested notation) → validated display MathML; text: the same MathML → one line "
+                             "of plain text; line: a handwritten formula line (x^2 + 1/2) → display MathML")
+    parser.add_argument("source", help="input file or - for stdin")
+    parser.add_argument("-o", "--output", type=Path)
+    parser.add_json_flag()
+    args = parser.parse_args(argv)
+
+    def write():
+        if args.source == "-":
+            raw = sys.stdin.buffer.read(_MAX_BYTES + 1)
+        else:
+            with open(args.source, "rb") as stream:
+                raw = stream.read(_MAX_BYTES + 1)
+        if len(raw) > _MAX_BYTES:
+            raise ValueError("input size limit exceeded")
+        source = raw.decode("utf-8")
+        result = {"html": mathml_fence_html, "text": mathml_text, "line": formula_line}[args.mode](
+            source.strip() if args.mode == "line" else source)
+        data = (result + "\n").encode("utf-8")
+        if args.output is None:
+            sys.stdout.buffer.write(data)
+        else:
+            with args.output.open("xb") as stream:
+                stream.write(data)
+        return 0
+
+    return guard("ironmate.py mathml", write, json_mode=args.json)

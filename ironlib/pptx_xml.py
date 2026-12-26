@@ -19,12 +19,7 @@ def _member(parts, slide):
 
 
 def _color(value, label):
-    if not isinstance(value, str) or len(value) != 7 or not value.startswith("#"):
-        raise ValueError(label + " must be #RRGGBB")
-    try:
-        return canon_color(value)
-    except ValueError as error:
-        raise ValueError(label + " must be #RRGGBB") from error
+    return canon_color(value, hashed=True, message=label + " must be #RRGGBB")
 
 
 def _rgb_element(parent, message):

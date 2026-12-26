@@ -451,6 +451,25 @@ class FormulaLineGroupingTests(unittest.TestCase):
                 m.formula_inline(refused)
 
 
+class SingleItemParenthesesTests(unittest.TestCase):
+    """🧹 Parentheses that say nothing are not drawn; the ones that group or apply stay."""
+
+    def test_one_item_and_whole_sides_are_bare_and_grouping_stays(self):
+        read = lambda source: m.mathml_text(m.formula_line(source))
+        for source, shown in (('(10*("m"/"s"))=(100*("m"))/(10*("s"))', "10 × m/s = (100 × m)/(10 × s)"),
+                              ("(a+b)=c", "a + b = c"), ("a+(b)", "a + b"), ('2*("m")', "2 × m"),
+                              ("2*(a+b)", "2 × (a + b)"), ("2*(-3)", "2 × ( − 3)"), ("a-(b+c)", "a − (b + c)"),
+                              ("a*(b*c)", "a × (b × c)"), ("f(x)", "f(x)"), ("K(k)", "K(k)"), ("(a+b)c", "(a + b)c"),
+                              ("(x)^2", "(x)²")):
+            with self.subTest(source=source):
+                self.assertEqual(read(source), shown)
+
+    def test_a_product_over_one_of_its_factors_is_a_plain_row_over_that_factor(self):
+        # The shape a consumer matches to cancel a unit: no parenthesis rows inside the numerator.
+        self.assertEqual(m.parse_formula_line('(3*("m"))/("m")'),
+                         {"frac": [{"row": [3, {"op": "×"}, {"text": "m"}]}, {"text": "m"}]})
+
+
 class NotationTableTests(unittest.TestCase):
     """📖 The written forms are TaxOntOy's table, pinned beside the module; nothing of it is repeated here."""
 

@@ -1,7 +1,10 @@
 """Bounded presentation MathML for native browser rendering, not a TeX engine."""
 from __future__ import annotations
 
+from functools import lru_cache
 from math import isfinite
+from pathlib import Path
+from unicodedata import combining
 from xml.etree import ElementTree as ET
 
 _NAMESPACE = "http://www.w3.org/1998/Math/MathML"
@@ -30,8 +33,24 @@ def mathml_fence_html(source: str) -> str:
     return _render_math(_parse_mathml(source))
 
 
-_SUPERSCRIPT = str.maketrans("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ")
-_SUBSCRIPT = str.maketrans("0123456789+-=()aeijox", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑᵢⱼₒₓ")
+
+
+@lru_cache(maxsize=1)
+def _notation():
+    """📖 TaxOntOy's table of written forms (``math-notation.toon``, a fixed-SHA copy beside this file), read once.
+
+    The names typed after a backslash and the raised and lowered characters are that table's; nothing of it is
+    repeated here. Returns ``(words, accents, raised, lowered)``: the first two by name, the last two as translations.
+    """
+    from .json_structure import parse_toon
+
+    table = parse_toon(Path(__file__).with_name("math-notation.toon").read_text(encoding="utf-8"))
+    if not isinstance(table, dict) or table.get("schema") != "taxontoy-math-notation/1":
+        raise ValueError("unexpected math notation table")
+    words = {row["name"]: row["char"] for row in table["symbols"] if row["kind"] != "accent"}
+    accents = {row["name"]: row["char"] for row in table["symbols"] if row["kind"] == "accent"}
+    raised, lowered = ({ord(row["plain"]): row[form] for row in table["scripts"] if row[form]} for form in ("raised", "lowered"))
+    return words, accents, raised, lowered
 _SPACED = frozenset("=+-−±×÷·<>≤≥≠≈≒≡∝→←↔⇒⇔⇌∈∉⊂⊆∪∩")
 
 
@@ -93,13 +112,13 @@ def mathml_text(source: str) -> str:
                         else f"({''.join(parts).strip()})")
             return "√" + radicand
         if name == "mroot":
-            return script(parts[1], _SUPERSCRIPT, "^") + "√" + group_operand(kids[0], parts[0])
+            return script(parts[1], _notation()[2], "^") + "√" + group_operand(kids[0], parts[0])
         if name in ("msup", "mover"):
-            return group_operand(kids[0], parts[0]) + script(parts[1], _SUPERSCRIPT, "^")
+            return group_operand(kids[0], parts[0]) + script(parts[1], _notation()[2], "^")
         if name in ("msub", "munder"):
-            return group_operand(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_")
+            return group_operand(kids[0], parts[0]) + script(parts[1], _notation()[3], "_")
         if name in ("msubsup", "munderover"):
-            return group_operand(kids[0], parts[0]) + script(parts[1], _SUBSCRIPT, "_") + script(parts[2], _SUPERSCRIPT, "^")
+            return group_operand(kids[0], parts[0]) + script(parts[1], _notation()[3], "_") + script(parts[2], _notation()[2], "^")
         if name == "mtr":
             return " ".join(parts)
         return "[" + "; ".join(parts) + "]"  # mtable
@@ -484,15 +503,6 @@ def formula_line(source) -> str:
     return formula(parse_formula_line(source))
 
 
-_TEX_WORDS = {
-    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
-    "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ",
-    "phi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ",
-    "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠",
-    "neq": "≠", "approx": "≈", "equiv": "≡", "propto": "∝", "to": "→", "rightarrow": "→", "leftarrow": "←",
-    "Rightarrow": "⇒", "Leftrightarrow": "⇔", "left": "", "right": "", "quad": " ", "qquad": " ", "displaystyle": "",
-}
 _TEX_GROUP = r"\{([^{}]*)\}"
 
 
@@ -519,7 +529,10 @@ def formula_inline(source) -> str:
         if new == line:
             break
         line = new
-    line = re.sub(r"\\([A-Za-z]+)", lambda found: " " + _TEX_WORDS[found.group(1)] + " " if found.group(1) in _TEX_WORDS else found.group(0), line)
+    words, accents = _notation()[:2]
+    line = re.sub(r"\\([A-Za-z]+)", lambda found: " " + words[found.group(1)] + " " if found.group(1) in words else found.group(0), line)
+    line = re.sub(r"\\([A-Za-z]+)\s*\{\s*([^\W\d_])\s*\}",   # 🎩 \dot{θ}: the mark sits on its one letter
+                  lambda found: found.group(2) + accents[found.group(1)] if found.group(1) in accents else found.group(0), line)
     line = re.sub(r"\\[,;:! ]", " ", line)
     line = re.sub(_TEX_GROUP, r"(\1)", line)
     return formula_line(line).replace(' display="block"', "", 1)
@@ -706,7 +719,7 @@ class _LineParser:
 
     def name(self):
         start = self.index
-        while self.index < len(self.text) and self.text[self.index].isalpha():
+        while self.index < len(self.text) and (self.text[self.index].isalpha() or self.index > start and combining(self.text[self.index])):
             self.index += 1
         return self.text[start:self.index]
 

@@ -270,6 +270,24 @@
       "destination": "vendor/toon_format/LICENSE",
       "blob_sha": "679332713b53b3b339cdc3a9e4bc860bccdeea77",
       "sha256": "26da95efc362eba3999b4b72a7e163c37908f5515cacac36c46011e595ee8d42"
+    },
+    {
+      "repository": "myon-bioinformatics/TaxOntOy",
+      "ref": "main",
+      "commit": "a71a970bf55e042d158af0d0357105a294fe08ae",
+      "source": "taxolib/math-notation.toon",
+      "destination": "ironlib/math-notation.toon",
+      "blob_sha": "26c9eb44230acd597c5b5fdda9c61b5f7c8e054b",
+      "sha256": "a6aaad9cc07f602b7f97cd3e35547a65d52fda3d89fd6a681fef01f2ea1b9754"
+    },
+    {
+      "repository": "myon-bioinformatics/TaxOntOy",
+      "ref": "main",
+      "commit": "a71a970bf55e042d158af0d0357105a294fe08ae",
+      "source": "LICENSE",
+      "destination": "vendor/taxontoy-LICENSE",
+      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
+      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     }
   ]
 }

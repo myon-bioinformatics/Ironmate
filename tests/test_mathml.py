@@ -431,3 +431,36 @@ class FormulaLineGroupingTests(unittest.TestCase):
         for refused in (r"\begin{x}", r"\partial f", "$5", "", r"\frac{1}{2", 3):
             with self.subTest(refused=refused), self.assertRaises(ValueError):
                 m.formula_inline(refused)
+
+
+class NotationTableTests(unittest.TestCase):
+    """📖 The written forms are TaxOntOy's table, pinned beside the module; nothing of it is repeated here."""
+
+    def test_names_functions_and_accents_come_from_the_pinned_table(self):
+        read = lambda source: m.mathml_text(m.formula_inline(source))
+        self.assertEqual(read(r"\alpha = \arctan(a/g)"), "α = arctan(a/g)")
+        self.assertEqual(read(r"\theta(t) = \alpha + 2\arcsin(\tanh(\omega_{\text{eff}} t))"), "θ(t) = α + 2arcsin(tanh(ω_(eff)t))")
+        self.assertEqual(read(r"\ddot{\theta} = a/l"), "θ\u0308 = a/l")
+        self.assertEqual(read(r"\theta=0, \dot{\theta}=0"), "θ = 0,θ\u0307 = 0")
+        self.assertIn("<mi>θ\u0307</mi>", m.formula_inline(r"\dot{\theta}"))
+        with self.assertRaises(ValueError):                    # an accent needs its one letter; an unknown word stays unread
+            m.formula_inline(r"\dot{ab}")
+        with self.assertRaises(ValueError):
+            m.formula_inline(r"\unknownword")
+
+    def test_raised_and_lowered_characters_come_from_the_pinned_table(self):
+        read = lambda source: m.mathml_text(m.formula_inline(source))
+        self.assertEqual((read("kg/m^3"), read("v_0^2"), read("e^x"), read("x_n")), ("kg/m³", "v₀²", "eˣ", "xₙ"))
+        self.assertEqual(read("x^y"), "x^y")                   # no raised y in the table: the caret stays
+
+    def test_the_pinned_table_is_the_one_in_the_lock_and_is_read_once(self):
+        import hashlib, json
+        from pathlib import Path
+        root = Path(m.__file__).resolve().parents[1]
+        entry = next(item for item in json.loads((root / "vendor.lock.json").read_text(encoding="utf-8"))["files"]
+                     if item["destination"] == "ironlib/math-notation.toon")
+        self.assertEqual((entry["repository"], entry["source"]), ("myon-bioinformatics/TaxOntOy", "taxolib/math-notation.toon"))
+        self.assertEqual(hashlib.sha256((root / entry["destination"]).read_bytes()).hexdigest(), entry["sha256"])
+        self.assertIs(m._notation(), m._notation())
+        self.assertFalse(any(hasattr(m, name) for name in ("_TEX_WORDS", "_SUPERSCRIPT", "_SUBSCRIPT")))
+

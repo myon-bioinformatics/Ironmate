@@ -70,6 +70,14 @@ python -S ironmate.py xml from-toon tree.toon -o restored.xml # refused unless i
 python -S ironmate.py xml to-json slides.pptx --part ppt/presentation.xml
 ```
 
+MathML is callable from the same entry (the module consumers pin, `ironlib/mathml.py`):
+
+```bash
+python -S ironmate.py mathml html formula.xml       # 🧮 check MathML (XML or nested notation) → display MathML
+python -S ironmate.py mathml text formula.xml       # the same MathML as one line of plain text
+echo 'x^2 + 1/2' | python -S ironmate.py mathml line -   # a handwritten formula line → display MathML
+```
+
 🌳 Any XML can also be written one tag per line, with children indented below it, like YAML
 (`nested_to_xml`, `xml_to_nested`; CLI `to-nested` / `from-nested`). `name: text` holds text,
 `name [a: 1, b: 2]` lists children on one line, `key=value` (or `key="JSON text"`) sets an

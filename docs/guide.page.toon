@@ -30,43 +30,32 @@ blocks[3]:
                       詳しい使い方,"https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/xlsx-exceljs.md"
           - type: section
             title: 📽️ スライド
-            blocks[3]:
-              - type: card
-                title: 📝 Markdown → PPTX
-                text: Marp CLI を使って Markdown から PPTX を作ります。
-                blocks[1]{type,text}:
-                  output,python ironmate.py pipeline slides.md -o slides.pptx
-              - type: card
-                title: 🎨 PPTX の属性を置き換え
-                text: 既存の PPTX の文字・色・フォントを置き換えます（--dry-run で確認だけ）。
-                blocks[1]{type,text}:
-                  output,python ironmate.py replace --help
-              - type: card
-                title: PPTXの内容と配置を確認
-                text: ironmate.py inspect でスライド内の属性を調べ、ironmate.py layout で配置情報を扱う。置換は既存PPTXを対象とし、先に dry-run で確認できる。
-                blocks[1]:
-                  - type: links
-                    items[1]{label,href}:
-                      詳しい使い方,"https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/pptx-cli-prototype.md"
+            blocks[1]:
+              - type: accordion
+                one: true
+                items[3]:
+                  - text: 📝 Markdown → PPTX
+                    note: Marp CLI を使って Markdown から PPTX を作ります。
+                    open: true
+                    blocks[1]{type,text}:
+                      output,python ironmate.py pipeline slides.md -o slides.pptx
+                  - text: 🎨 PPTX の属性を置き換え
+                    note: 既存の PPTX の文字・色・フォントを置き換えます（--dry-run で確認だけ）。
+                    blocks[1]{type,text}:
+                      output,python ironmate.py replace --help
+                  - text: PPTXの内容と配置を確認
+                    note: ironmate.py inspect でスライド内の属性を調べ、ironmate.py layout で配置情報を扱う。置換は既存PPTXを対象とし、先に dry-run で確認できる。
+                    blocks[1]:
+                      - type: links
+                        items[1]{label,href}:
+                          詳しい使い方,"https://github.com/myon-bioinformatics/Ironmate/blob/main/docs/pptx-cli-prototype.md"
       - label: ▶️ はじめに
         blocks[1]:
           - type: section
             title: 目的から選ぶ
-            blocks[2]:
-              - type: card
-                title: 画像を編集する
-                text: 画像の道具は PySaiyanWeBoo が持ち、ポートフォリオの Image Studio で開く。PNG・JPEG・WebP を選び、レイヤーを編集して保存する。
-                blocks[1]:
-                  - type: links
-                    items[1]{label,href}:
-                      Image Studio を開く,"https://myon-bioinformatics.github.io/tools/#image-studio"
-              - type: card
-                title: スライドを作る
-                text: Slide Studio でスライドに文字や図形を置く。編集用にはデッキ JSON、共有用には PPTX を保存する。スマホでも PC でも同じ画面で、同じデッキ JSON を開ける。
-                blocks[1]:
-                  - type: links
-                    items[1]{label,href}:
-                      Slide Studio を開く,"https://myon-bioinformatics.github.io/tools/#slide-studio"
+            blocks[2]{type,title,text,action,href}:
+              card,画像を編集する,画像の道具は PySaiyanWeBoo が持ち、ポートフォリオの Image Studio で開く。PNG・JPEG・WebP を選び、レイヤーを編集して保存する。,Image Studio を開く,"https://myon-bioinformatics.github.io/tools/#image-studio"
+              card,スライドを作る,Slide Studio でスライドに文字や図形を置く。編集用にはデッキ JSON、共有用には PPTX を保存する。スマホでも PC でも同じ画面で、同じデッキ JSON を開ける。,Slide Studio を開く,"https://myon-bioinformatics.github.io/tools/#slide-studio"
   - type: links
     items[1]{label,href}:
       🧭 ポートフォリオ,"https://myon-bioinformatics.github.io/#projects"

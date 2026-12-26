@@ -93,3 +93,63 @@ def test_shared_fonts_round_trip_as_one_face_per_layer_and_render_in_svg():
     assert [e.get("font-size") for e in elements] == ["20", "21", "22", "23", "24", "25"]
     assert all(e.get("fill") == "#226644" for e in elements)
     assert [e.get("font-style") for e in elements] == ["italic", None, None, None, None, None]
+
+
+_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+
+def _image(**fields):
+    return {"id": "E", "kind": "image", "x": 10, "y": 20, "w": 300, "h": 200, "rotation": 0, "opacity": 1,
+            "src": _PNG, "cell": 1, "levels": 256, **fields}
+
+
+def test_image_crop_and_blur_are_checked_and_drawn_as_standard_svg():
+    # ✂️ 🌫️ crop → mosaic → blur, the same answers and bytes as PySaiyanWeBoo's studio_validate / studio_layer_svg (PSWB #729).
+    plain = (f'<g data-layer="E" transform="translate(10 20) rotate(0 150 100)" opacity="1"><image href="{_PNG}" width="300" height="200" '
+             'preserveAspectRatio="none" image-rendering="pixelated"/></g>')
+    cropped = (f'<svg width="300" height="200" viewBox="0.1 0.2 0.3 0.4" preserveAspectRatio="none"><image href="{_PNG}" width="1" height="1" '
+               'preserveAspectRatio="none" image-rendering="pixelated"/></svg>')
+    crop = {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}
+
+    def blurred(body, sigma, edge, w, h, layer_id="45"):
+        return (f'<defs><clipPath id="box-{layer_id}"><rect width="300" height="200"/></clipPath><filter id="blur-{layer_id}" filterUnits="userSpaceOnUse" '
+                f'x="-{edge}" y="-{edge}" width="{w}" height="{h}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="{sigma}"/></filter></defs>'
+                f'<g clip-path="url(#box-{layer_id})"><g filter="url(#blur-{layer_id})">{body}</g></g>')
+
+    accepted = [
+        (_image(), plain),
+        (_image(crop={"x": 0, "y": 0, "w": 1, "h": 1}, blur=0), plain),  # the whole picture, no blur: the SVG it always was
+        (_image(crop=crop), plain.replace(plain[plain.index("<image"):plain.index("</g>")], cropped)),
+        (_image(blur=4), plain.replace(plain[plain.index("<image"):plain.index("</g>")],
+                                       blurred(plain[plain.index("<image"):plain.index("</g>")], 4, 12, 324, 224))),
+        (_image(crop=crop, cell=8, levels=4, blur=2.5, rotation=30, id="é"),
+         '<g data-layer="é" transform="translate(10 20) rotate(30 150 100)" opacity="1">' + blurred(cropped, 2.5, 7.5, 315, 215, "e9") + '</g>'),
+        (_image(crop=crop, blur=1, mono=True, fill="#123ABC", sampling="smooth"),
+         '<g data-layer="E" transform="translate(10 20) rotate(0 150 100)" opacity="1"><defs><mask id="ink-45" mask-type="alpha" maskUnits="userSpaceOnUse" '
+         'x="0" y="0" width="300" height="200">' + blurred(cropped.replace("pixelated", "auto"), 1, 3, 306, 206)
+         + '</mask></defs><rect width="300" height="200" fill="#123ABC" mask="url(#ink-45)"/></g>'),
+        (_image(crop={"x": 0.07, "y": 0, "w": 0.93, "h": 1}), None),  # 0.07 + 0.93 is a hair over 1 in binary: allowed
+    ]
+    bad_crop, bad_blur = "切り抜きの指定が不正です", "ぼかしの指定が不正です"
+    refused = [(_image(crop=value), bad_crop) for value in (
+        None, [0, 0, 1, 1], "0 0 1 1", 1, True, {}, {"x": 0, "y": 0, "w": 1}, {"x": 0, "y": 0, "w": 0, "h": 1}, {"x": 0, "y": 0, "w": 1, "h": 0},
+        {"x": -0.1, "y": 0, "w": 0.5, "h": 1}, {"x": 0.6, "y": 0, "w": 0.5, "h": 1}, {"x": 0, "y": 0.7, "w": 1, "h": 0.30000001},
+        {"x": 0, "y": 0, "w": 1.5, "h": 1}, {"x": "0", "y": 0, "w": 1, "h": 1}, {"x": True, "y": 0, "w": 1, "h": 1})]
+    refused += [(_image(blur=value), bad_blur) for value in (-1, 64.0001, "4", None, True, [4], {})]
+    refused += [(_image(crop={"x": 0, "y": 0, "w": 0, "h": 1}, blur=-1), bad_crop), (_image(cell=0, blur=-1), "モザイク設定が不正です")]
+    got = node("""
+      const scene=l=>({schema:C.SCHEMA,width:1280,height:720,background:"#FFFFFF",layers:[l]});
+      const answer=l=>{try{return {ok:C.validate(scene(l)).layers[0],svg:C.layerSVG(l)}}catch(e){return {error:e.message}}};
+      console.log(JSON.stringify({answers:input.map(answer),
+        whole:C.svg(scene(input[2])).includes(C.layerSVG(input[2])),
+        deck:D.validate({schema:D.SCHEMA,slides:[scene(input[4])]}).slides[0].layers[0],
+        rects:[[{},640,480],[{crop:{x:0.25,y:0.5,w:0.5,h:0.25}},640,480],[{crop:{x:0.999,y:0.999,w:0.001,h:0.001}},3,3],
+               [{crop:{x:0.07,y:0,w:0.93,h:1}},100,50]].map(a=>C.imageCropRect(...a))}));
+    """, [layer for layer, _ in accepted + refused])
+    answers = got["answers"]
+    for (layer, svg), answer in zip(accepted, answers):
+        assert answer["ok"] == layer  # crop and blur stay in the checked scene as written
+        assert svg is None or answer["svg"] == svg
+    assert [a.get("error") for a in answers[len(accepted):]] == [message for _, message in refused]
+    assert got["whole"] and got["deck"] == accepted[4][0]
+    assert got["rects"] == [[0, 0, 640, 480], [160, 240, 320, 120], [2, 2, 1, 1], [7, 0, 93, 50]]

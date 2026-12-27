@@ -153,3 +153,17 @@ def test_image_crop_and_blur_are_checked_and_drawn_as_standard_svg():
     assert [a.get("error") for a in answers[len(accepted):]] == [message for _, message in refused]
     assert got["whole"] and got["deck"] == accepted[4][0]
     assert got["rects"] == [[0, 0, 640, 480], [160, 240, 320, 120], [2, 2, 1, 1], [7, 0, 93, 50]]
+
+
+def test_a_heatmap_without_axis_labels_is_drawn_without_them():
+    # 🌡️ xlabels / ylabels are optional: validate accepted a heatmap without them and layerSVG then threw (PSWB #753 draws the same bytes).
+    base = {"kind": "heatmap", "id": "h", "x": 0, "y": 0, "w": 320, "h": 240, "rotation": 0, "opacity": 1,
+            "z": [[1, 2], [3, None]], "low": 0, "high": 4, "levels": 0, "palette": ["#ffffff", "#1d4ed8"]}
+    layers = [base, base | {"xlabels": ["a", "b"]}, base | {"ylabels": ["p", "q"]}, base | {"xlabels": ["a", "b"], "ylabels": ["p", "q"]},
+              base | {"xlabels": None, "ylabels": None}]
+    none, only_x, only_y, both, nulls = node("console.log(JSON.stringify(input.map(l=>C.layerSVG(l))))", layers)
+    assert none == nulls and "<title>1</title>" in none and "<title>欠測</title>" in none
+    assert none.count("<text ") == 1                                   # the range line alone
+    assert "<title>a: 1</title>" in only_x and only_x.count("<text ") == 3
+    assert "<title>p: 1</title>" in only_y and "<title>q: 欠測</title>" in only_y and only_y.count("<text ") == 3
+    assert "<title>p / a: 1</title>" in both and both.count("<text ") == 5

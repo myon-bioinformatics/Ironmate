@@ -480,19 +480,24 @@ const StudioCore = (function (root) {
         right = 24,
         bottom = 56,
         cw = Math.max(1, l.w - left - right) / l.z[0].length,
-        ch = Math.max(1, l.h - top - bottom) / l.z.length;
+        ch = Math.max(1, l.h - top - bottom) / l.z.length,
+        xl = l.xlabels ?? null,
+        yl = l.ylabels ?? null;
       for (let y = 0; y < l.z.length; y++) {
         for (let x = 0; x < l.z[y].length; x++) {
+          // A heatmap without xlabels or ylabels draws no label on that axis; a cell's title names only the labels there are.
           const v = l.z[y][x],
-            title = `${l.ylabels[y]} / ${l.xlabels[x]}: ${v === null ? "欠測" : v}`;
+            where = [...(yl ? [String(yl[y])] : []), ...(xl ? [String(xl[x])] : [])],
+            title = (where.length ? where.join(" / ") + ": " : "") + (v === null ? "欠測" : v);
           body += `<rect x="${left + x * cw}" y="${top + y * ch}" width="${cw}" height="${ch}" fill="${heatmapColor(v, l.low, l.high, l.levels, l.palette)}"><title>${escape(title)}</title></rect>`;
           if (l.labels && cw >= 35 && ch >= 24 && v !== null)
             body += `<text x="${left + (x + 0.5) * cw}" y="${top + (y + 0.5) * ch}" text-anchor="middle" dominant-baseline="central" font-family="Meiryo,sans-serif" font-size="12" fill="#111827" stroke="#FFFFFF" stroke-width="2" paint-order="stroke">${escape(v)}</text>`;
         }
-        body += `<text x="${left - 10}" y="${top + (y + 0.5) * ch}" text-anchor="end" dominant-baseline="central" font-family="Meiryo,sans-serif" font-size="12">${escape(l.ylabels[y])}</text>`;
+        if (yl)
+          body += `<text x="${left - 10}" y="${top + (y + 0.5) * ch}" text-anchor="end" dominant-baseline="central" font-family="Meiryo,sans-serif" font-size="12">${escape(yl[y])}</text>`;
       }
-      for (let x = 0; x < l.z[0].length; x++)
-        body += `<text x="${left + (x + 0.5) * cw}" y="${l.h - bottom + 20}" text-anchor="middle" font-family="Meiryo,sans-serif" font-size="12">${escape(l.xlabels[x])}</text>`;
+      for (let x = 0; xl && x < l.z[0].length; x++)
+        body += `<text x="${left + (x + 0.5) * cw}" y="${l.h - bottom + 20}" text-anchor="middle" font-family="Meiryo,sans-serif" font-size="12">${escape(xl[x])}</text>`;
       body += `<text x="${left}" y="${l.h - 5}" font-family="Meiryo,sans-serif" font-size="12">${escape(l.low)} → ${escape(l.high)} ・ ${l.levels ? l.levels + "段階" : "連続色"} ・ 欠測は透明</text>`;
     }
     if (l.mono && ["text", "image"].includes(l.kind)) {

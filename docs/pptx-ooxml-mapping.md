@@ -15,11 +15,11 @@ The same idea applies to Excel later: a documented xlsx subset should round-trip
 | JSON | OOXML | Conversion |
 | --- | --- | --- |
 | inches (`x`, `y`, `w`, `h`, margins, row `h`, `colW`) | EMU on `a:off`, `a:ext`, `a:gridCol/@w`, `a:tr/@h`, body insets | `round(inches × 914400)`. Read back divides by 914400. Whole inches stay JSON integers. |
-| points (`fontSize`, line `width`, border `pt`) | `a:rPr/@sz` is points × 100. `a:ln/@w` is points × 12700 (1 pt = 12700 EMU, so 0.5 pt = 6350). | Whole points stay integers. |
+| points (`fontSize`, line `width`, border `pt`) | `a:rPr/@sz` is points × 100. `a:ln/@w` is points × 12700 (1 pt = 12700 EMU, so 0.5 pt = 6350 EMU). | Whole points stay integers. |
 | degrees (`rotate`) | `a:xfrm/@rot` = degrees × 60000, clockwise | Quantized to 1/60000 degree. `0` is omitted. |
 | color | `a:srgbClr/@val` | 6 hex digits, uppercase, no `#`. Theme or scheme colors are not in the subset. |
 
-`p:sldSz/@cx` and `@cy` use the same inch→EMU rule. The default deck is 10 × 7.5 in (9144000 × 6858000), which is PptxGenJS `LAYOUT_4x3`.
+`p:sldSz/@cx` and `@cy` use the same inch→EMU rule. The default deck is 10 × 7.5 in (9144000 × 6858000 EMU), which is PptxGenJS `LAYOUT_4x3`.
 
 ## What is always present and not a JSON field
 

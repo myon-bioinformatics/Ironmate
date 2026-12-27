@@ -36,8 +36,8 @@ def test_a_song_is_written_as_parts_and_opens_as_typed():
         assert first.getElementsByTagName("chromatic")[0].firstChild.data == "-3"
         assert not parts[1].getElementsByTagName("transpose") and len(parts[2].getElementsByTagName("measure")) == 1
         assert [node.getAttribute("tempo") for node in document.getElementsByTagName("sound")] == ["137"] * 3
-        sharp = parts[0].getElementsByTagName("note")[2]                                 # C#4: written as typed, not moved
-        assert [node.firstChild.data for node in xml_structure.element_children(sharp.getElementsByTagName("pitch")[0])] == ["C", "1", "4"]
+        sharp = parts[0].getElementsByTagName("note")[2]                                 # C#4: the same pitch, spelled with B♭'s flats
+        assert [node.firstChild.data for node in xml_structure.element_children(sharp.getElementsByTagName("pitch")[0])] == ["D", "-1", "4"]
     back = u.read_score(text)
     assert {name: back[name] for name in ("key", "bpm", "order", "lyrics")} == {
         "key": "B♭", "bpm": 137, "order": "Aメロ サビ", "lyrics": "ら <ら> & ら\n二行目"}
@@ -45,7 +45,7 @@ def test_a_song_is_written_as_parts_and_opens_as_typed():
         ("メロディ", "piano", -3, False, False, "C4/4 -/8 D♭4 E♭4/2 G5/16 C-1/16 vi"), ("コード", "guitar", 0, True, False, "Aメロ = I V\nサビ = vi"),
         ("空", "drums", 0, False, True, None)]
     assert text.count('<miscellaneous-field name="loop">yes</miscellaneous-field>') == 1        # 🔁 the track that repeats to the song's end
-    assert [(row["note"], row["value"]) for row in back["tracks"][0]["notes"]] == melody
+    assert [(row["note"], row["value"]) for row in back["tracks"][0]["notes"]] == [("Db4", 8) if row == ("C#4", 8) else row for row in melody]   # B♭ spells it flat
     assert back["tracks"][2]["notes"] == []
     assert u.write_score({**back, "tracks": [{**row, "notes": song["tracks"][index]["notes"]} for index, row in enumerate(back["tracks"])]}) == text
 
@@ -62,6 +62,12 @@ def test_a_minor_key_keeps_its_mode():
         text = u.write_score({"key": key, "bpm": 120, "tracks": [one]})
         assert f"<key><fifths>{fifths}</fifths>{'<mode>minor</mode>' if key.endswith('m') else ''}</key>" in text
         assert u.read_score(text)["key"] == read
+    # ♯ ♭ a black key is spelled on the signature's side: the same pitch whichever way the caller spelled it
+    run = [{"note": name, "start_us": index * 125000, "duration_us": 125000} for index, name in enumerate(("Db4", "C#4", "Gb4", "Bb4", "E4", "Cb4"))]
+    for key, heard in (("F♯m", ["C#4", "C#4", "F#4", "A#4", "E4", "Cb4"]), ("G♭m", ["C#4", "C#4", "F#4", "A#4", "E4", "Cb4"]),
+                       ("B♭", ["Db4", "Db4", "Gb4", "Bb4", "E4", "Cb4"]), ("C", ["Db4", "C#4", "Gb4", "Bb4", "E4", "Cb4"])):
+        back = u.read_score(u.write_score({"key": key, "bpm": 120, "tracks": [{"name": "a", "voice": "piano", "notes": run}]}))
+        assert [row["note"] for row in back["tracks"][0]["notes"]] == heard
     for key in ("Hm", "Amm", "am", "A minor"):
         with pytest.raises(ValueError, match="invalid key"):
             u.write_score({"key": key, "bpm": 120, "tracks": [one]})
@@ -88,13 +94,17 @@ def test_measures_ties_and_gaps():
         rng = random.Random(seed)
         bpm = rng.randint(30, 300)
         tokens = [(rng.choice(("C4", "F#3", "Bb5", None)), rng.choice((1, 2, 4, 8, 16))) for _ in range(rng.randint(1, 60))]
-        text = u.write_score({"key": rng.choice(u._KEYS + u._MINOR), "bpm": bpm, "tracks": [{"name": "t", "voice": "v", "notes": timed(tokens, bpm)}]})
+        key = rng.choice(u._KEYS + u._MINOR)
+        text = u.write_score({"key": key, "bpm": bpm, "tracks": [{"name": "t", "voice": "v", "notes": timed(tokens, bpm)}]})
+        side = (u._KEYS + u._MINOR).index(key) % 15 - 7                  # a black key takes the signature's accidental
+        spelled = lambda name: name and (u._SHARPS.get(name[:2], name[:2]) if side > 0 else
+                                         {sharp: flat for flat, sharp in u._SHARPS.items()}.get(name[:2], name[:2]) if side < 0 else name[:2]) + name[2:]
         with xml_structure.parse_xml_document(text.encode()) as document:
             totals = [sum(int(node.firstChild.data) for node in bar.getElementsByTagName("duration")) for bar in document.getElementsByTagName("measure")]
         assert set(totals[:-1]) <= {16} and 1 <= totals[-1] <= 16 and sum(totals) == sum(16 // value for _, value in tokens)
         back = u.read_score(text)["tracks"][0]["notes"]
         assert sum(16 // row["value"] for row in back) == sum(totals) and [row["note"] for row in back if row["note"]][0:1] == [
-            name for name, _ in tokens if name][0:1]
+            spelled(name) if len(name) == 3 and name[1] in "#b" else name for name, _ in tokens if name][0:1]
 
 
 def test_a_score_from_elsewhere_opens_from_its_notes():

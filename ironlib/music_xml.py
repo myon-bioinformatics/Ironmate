@@ -23,7 +23,8 @@ def _signed(key):
 
     A key spelled where no signature reaches (``G♭m`` would take nine flats, ``D♭m`` eight, ``D♯`` nine sharps) is the same
     key as its enharmonic one that a signature does write (``F♯m``, ``C♯m``, ``E♭``): the signature is this module's to
-    choose, so a caller may spell a key either way. The notes keep the spelling they were given.
+    choose, so a caller may spell a key either way. A black key is written on the
+    signature's side (sharps under a sharp signature, flats under a flat one, as given in C / Am).
     """
     import re
     named = re.fullmatch(r"([A-G])([♭♯b#]?)(m?)", key) if isinstance(key, str) else None
@@ -37,6 +38,7 @@ def _signed(key):
     return next((other for other in listed if tone(other) == tone(spelled)), None)
 
 
+_SHARPS = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}             # the five black keys, flat → sharp spelling
 _TYPES = {16: "whole", 8: "half", 4: "quarter", 2: "eighth", 1: "16th"}        # a length in sixteenths → its note type
 
 
@@ -52,7 +54,8 @@ def write_score(score):
     """MusicXML text of ``{key, bpm, tracks: [{name, voice, text, notes, transpose?, chords?, loop?}], order?, lyrics?}``.
 
     ``notes`` is the track's timed score as typed, before its transposition: ``[{note, start_us, duration_us}]`` with
-    ``note`` a name (``C4`` / ``C#4`` / ``Eb4``) or None for a rest, in start order. Times are read at ``bpm`` (30…300)
+    ``note`` a name (``C4`` / ``C#4`` / ``Eb4``) or None for a rest, in start order; a black key is written with the
+    key signature's accidental (``Eb4`` is ``D#4`` under sharps), the same pitch. Times are read at ``bpm`` (30…300)
     to the nearest sixteenth; a silent gap becomes rests. 1…16 tracks; ``key`` is a major or minor key name (``C``,
     ``B♭``, ``Am``, ``F♯m`` …); one that no signature reaches (``G♭m``, ``D♭m``) is written with its enharmonic signature.
     The result is read back before it is returned, so a song too large to open again is refused here.
@@ -106,6 +109,8 @@ def write_score(score):
                 ET.SubElement(bar, "sound", tempo=str(bpm))
             return bar
 
+        sharps = (_KEYS + _MINOR).index(fifths) % 15 - 7
+        respell = {} if not sharps else _SHARPS if sharps > 0 else {sharp: flat for flat, sharp in _SHARPS.items()}
         bar = measure()
         for row in track.get("notes") or ():
             start, length = (round(row[name] * bpm / 15_000_000) for name in ("start_us", "duration_us"))
@@ -115,6 +120,8 @@ def write_score(score):
                 pitch = name and re.fullmatch(r"([A-G])([#b]?)(-?[0-9])", name)
                 if name and not pitch:
                     raise ValueError(f"invalid note: {name}")
+                if pitch and pitch[1] + pitch[2] in respell:              # a black key is spelled on the signature's side
+                    pitch = re.fullmatch(r"([A-G])([#b]?)(-?[0-9])", respell[pitch[1] + pitch[2]] + pitch[3])
                 for piece in _pieces(total, 16 - cursor % 16):
                     if cursor and not cursor % 16:
                         bar = measure()

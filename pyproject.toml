@@ -28,7 +28,7 @@ codecs = [
     "pillow>=10",
 ]
 preview = [
-    "playwright>=1.63.0",
+    "playwright>=1.66.1",
     "pypdf>=6",
 ]
 dev = [

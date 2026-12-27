@@ -67,11 +67,11 @@
     {
       "repository": "myon-bioinformatics/BrowserTestKit",
       "ref": "main",
-      "commit": "8cab15953317f96fb2876cf839c65c7ecf51ae59",
+      "commit": "d689baa32a44d89a3c7c69ac1f0b1309a473a86b",
       "source": "btk.py",
       "destination": "vendor/btk.py",
-      "blob_sha": "07f31fcaa08dc92d9a6c99759327d67fa0d00b01",
-      "sha256": "831c3416bcf91ad88baef97759fef306f73b332e74e7bcf1fdb0e17b419869a5"
+      "blob_sha": "c4608746a59502741333aba8728316ad74af6d5d",
+      "sha256": "3eda42dc223e4f2e3ad097ee38433b0f96ab842a8cfb07caa818a593587db6c6"
     },
     {
       "repository": "myon-bioinformatics/BrowserTestKit",

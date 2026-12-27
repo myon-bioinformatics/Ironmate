@@ -278,7 +278,7 @@ def main(argv=None):
         Argument(("--table",), {"type": Path, "help": "CSV or Markdown table; no pattern file needed"}),
         Argument(("--table-pattern",), {"choices": ("table","cards","regions","flow"), "default": "table"}),
         Argument(("--table-slide",), {"type": int, "default": 1}),
-        Argument(("--table-region",), {"type": float, "nargs": 4, "default": (.5,1.2,9,4), "metavar": ("X","Y","WIDTH","HEIGHT")}),
+        Argument(("--table-region",), {"type": float, "nargs": 4, "default": (.5,1.2,9,4), "metavar": ("X","Y","WIDTH","HEIGHT"), "help": "table region in inches (default: 0.5 1.2 9 4)"}),
         Argument(("--table-columns",), {"type": int}),
         Argument(("--enrich",), {"type": Path, "help": "📜 TOON patterns applied as native OOXML shapes after Marp"}),
         Argument(("--json",), {"action": "store_true", "help": "on a fixable failure, write one JSON object to stderr"}),

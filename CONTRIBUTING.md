@@ -153,7 +153,7 @@ Example:
 
 ```python
 BASE_DIR = Path(__file__).resolve().parent
-MAX_FILE_SIZE = 5 * 1024 * 1024
+MAX_FILE_SIZE = 5 * 1024 * 1024  # bytes (5 MiB)
 ```
 
 ---

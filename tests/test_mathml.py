@@ -473,6 +473,28 @@ class SingleItemParenthesesTests(unittest.TestCase):
 class NotationTableTests(unittest.TestCase):
     """📖 The written forms are TaxOntOy's table, pinned beside the module; nothing of it is repeated here."""
 
+    def test_a_quoted_unit_after_its_quantity_is_marked_and_nothing_else_moves(self):
+        units = {"mg", "mL", "L", "h", "V", "F", "t", "min", "mg/dL", "錠", "K", "m", "人", "m²"}.__contains__
+        for line, marked in (
+                ('500*~~"mg"~~/(250*~~"mg"~~/"錠") = 2*"錠"', ["mg", "mg", "錠", "錠"]),
+                ('"U"*~~"mg/dL"~~*"V"*"mL"/("P"*~~"mg/dL"~~*"t"*"min")', ["mg/dL", "mL", "mg/dL", "min"]),   # V and t are quantities
+                ('V_d*~~"L"~~*C*"mg"/~~"L"~~/"F"', ["L", "mg", "L"]), ('"面積"*"m²"/("人数"*"人")', ["m²", "人"]),
+                ('5 "m"^2 + 1/"h"', ["m", "h"]), ('"K"^+ + 2*"Na"', []), ('"V" = "体重"*"係数"', [])):
+            plain, shown = m.formula_line(line), m.formula_line(line, units)
+            root = ET.fromstring(shown)
+            self.assertEqual([node.text for node in root.iter() if node.get("class") == "md-unit"], marked, line)
+            self.assertEqual(shown.replace(' class="md-unit"', ""), plain)
+            self.assertEqual(mathml_fence_html(shown), shown)   # its own output passes the same check
+            self.assertEqual(m.mathml_text(shown), m.mathml_text(plain))
+            painted = m.mathml_text(shown, lambda unit: f"<{unit}>")
+            self.assertEqual(painted.replace("<", "").replace(">", ""), m.mathml_text(plain))
+            self.assertEqual(painted.count("<"), len(marked))
+        self.assertIn('class="md-unit"', m.formula_inline(r"9.8\,\mathrm{m}", units))
+        self.assertEqual(m.formula({"row": [5, {"unit": "kg"}]}).count('<mtext class="md-unit">kg</mtext>'), 1)
+        for bad in ('<math><mi class="md-unit">x</mi></math>', '<math><mtext class="other">x</mtext></math>'):
+            with self.assertRaises(ValueError):
+                mathml_fence_html(bad)
+
     def test_names_functions_and_accents_come_from_the_pinned_table(self):
         read = lambda source: m.mathml_text(m.formula_inline(source))
         self.assertEqual(read(r"\alpha = \arctan(a/g)"), "α = arctan(a/g)")

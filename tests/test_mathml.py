@@ -444,10 +444,14 @@ class FormulaLineGroupingTests(unittest.TestCase):
                               ("T1/T2", "T1/T2"), ("a/x2y", "a/x2y"), ("log10(x)/2", "log10(x)/2"), ("x2^3", "(x2)³"),
                               ("1.50+0.00001", "1.50 + 0.00001"), ("1,000/2", "(1,000)/2"), ("f(1,2)", "f(1,2)"),
                               ("1.5e-3*x", "1.5 × 10⁻³ × x"), ("1/1.5×10^3", "1/(1.5 × 10³)"), ("1/1.5*10^3", "1/(1.5) × 10³"), ("2e3^2", "(2 × 10³)²"),
-                              ("a÷(b/c)", "a ÷ (b/c)")):
+                              ("a÷(b/c)", "a ÷ (b/c)"), ("-½k*x", "− ½k × x"), ("2½×10^3", "2½ × 10³"), ("1/2½", "1/(2½)"), ("4^½", "4^½"), ("½²", "½²"),
+                              ("√2¼", "√2¼"), ("1,000½/2", "(1,000½)/2"), ("ln(2)/T½", "ln(2)/T½"), ("(a+b)/½", "(a + b)/½")):
             with self.subTest(source=source):
                 self.assertEqual(read(source), shown)
-        for refused in ("2^3^2", "x²³^2", "1.2.3", "2^--3"):
+        # ½ and 2½ are one number as written; what could be read two ways, or not at all, is refused
+        self.assertEqual(m.parse_formula_line("2½/3"), {"frac": [{"number": "2½"}, 3]})
+        self.assertEqual(m.parse_formula_line('½ "kg"', {"kg"}.__contains__), {"row": [{"number": "½"}, {"unit": "kg"}]})
+        for refused in ("2^3^2", "x²³^2", "1.2.3", "2^--3", "2 ½", "½2", "½½", "½.5", "½,000", "½e3", "2.5½", "(2)½", "10²½", "⅟2"):
             with self.subTest(refused=refused), self.assertRaises(ValueError):
                 m.formula_line(refused)
 
@@ -466,7 +470,7 @@ class FormulaLineGroupingTests(unittest.TestCase):
 
         def number():
             return rng.choice((str(rng.randint(1, 9)), f"{rng.randint(1, 9)}.{rng.randint(10, 99)}", f"{rng.randint(1, 9)}e{rng.randint(-3, 3)}",
-                               f"{rng.randint(1, 9)}×10^{rng.randint(-3, 3)}", f"2.5×10{str(rng.randint(-3, 3)).translate(small)}", f"1,{rng.randint(0, 999):03d}"))
+                               f"{rng.randint(1, 9)}×10^{rng.randint(-3, 3)}", f"2.5×10{str(rng.randint(-3, 3)).translate(small)}", f"1,{rng.randint(0, 999):03d}", rng.choice(("", "2", "1,234")) + rng.choice("¼½¾")))
 
         def expression(depth):
             if not depth or rng.random() < .15:
@@ -481,6 +485,7 @@ class FormulaLineGroupingTests(unittest.TestCase):
                 (f"^{power}", f"^({power})", f"**{power}", str(power).translate(small), f"^({power + 2}-2)", f"^-({abs(power)}/1)"))
 
         def value(line):
+            line = re.sub("([\\d,]*)([¼½¾])", lambda found: (found[1] or "0") + {"¼": ".25", "½": ".5", "¾": ".75"}[found[2]], line)
             line = re.sub("[⁰¹²³⁴-⁹⁻]+", lambda run: "**(" + "".join(m._LineParser("").small[c][1] for c in run[0]) + ")", line)
             line = re.sub(r"(\d(?:[\d,]*\d)?(?:\.\d+)?) ?× ?10(?:\^|\*\*)(?:\((-?\d+)\)|(-?\d+))", r"\1e\2\3", line).replace("^", "**")
             line = re.sub(r"\d[\d,]*(?:\.\d+)?(?:e-?\d+)?", lambda found: f"F('{found[0].replace(',', '')}')", line)

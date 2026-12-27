@@ -2,9 +2,6 @@
 """btk: BrowserTestKit's stdlib-only operations in one file.
 
 Commands:
-  js-search inventory JavaScript files and locate literal imports in JS and HTML
-  fetch     fetch one archive from an allowed host, verify its integrity, and extract only named members
-  plan      recommend the lightest ``playwright install`` for each workflow job of a checkout
   observe, act, locate, count, describe, compare, reduce, replay, operations
             loopback page inspection (see ``btk.py observe --help``)
   check-png, check-evidence, check-capture-evidence, write-capture-evidence, probe-capture-rejections
@@ -12,10 +9,11 @@ Commands:
 
 Stdlib only. Run as ``python -S btk.py <command> ...``. This one file is the unit to copy when the
 kit is vendored: no btklib package is needed for these commands.
+Specialists (archive fetch, install plan, JS inventory, Playwright Test bridge) live in btklib/.
 """
 from __future__ import annotations
 
-import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, signal, socket, struct, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
+import argparse, base64, binascii, contextlib, contextvars, hashlib, json, math, os, platform, re, shutil, signal, socket, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -50,286 +48,6 @@ def serve_static(directory: Path | None, *, port: int = 0):
         finally:
             server.shutdown()
             thread.join()
-
-
-# ---- fetch -----------------------------------------------------------------------------
-
-ALLOWED_HOSTS = {"registry.npmjs.org", "nodejs.org", "codeload.github.com"}
-MAX_BYTES = 200 * 1024 * 1024
-
-
-class FetchError(Exception):
-    pass
-
-
-def parse_integrity(text: str) -> tuple[str, bytes]:
-    """Accept SRI (sha512-BASE64, sha256-BASE64) or a bare 64-character sha256 hex digest."""
-    if text.startswith(("sha512-", "sha256-")):
-        algorithm, _, encoded = text.partition("-")
-        try:
-            return algorithm, base64.b64decode(encoded, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise FetchError("integrity is not valid base64") from exc
-    if len(text) == 64:
-        try:
-            return "sha256", bytes.fromhex(text)
-        except ValueError as exc:
-            raise FetchError("integrity is not a sha256 hex digest") from exc
-    raise FetchError("integrity must be sha512-BASE64, sha256-BASE64, or a sha256 hex digest")
-
-
-def check_member_name(name: str) -> str:
-    path = Path(name)
-    if not name or path.is_absolute() or ".." in path.parts:
-        raise FetchError(f"member name is not a plain relative path: {name}")
-    return name
-
-
-def read_archive(source: str) -> bytes:
-    parts = urllib.parse.urlsplit(source)
-    if parts.scheme == "https":
-        if parts.hostname not in ALLOWED_HOSTS:
-            raise FetchError(f"host is not allowed: {parts.hostname}")
-        with urllib.request.urlopen(source, timeout=60) as response:
-            data = response.read(MAX_BYTES + 1)
-    elif parts.scheme == "" and os.path.isfile(source):
-        # A local file path is accepted for tests and for archives already on disk.
-        data = Path(source).read_bytes()
-    else:
-        raise FetchError("source must be an https URL on an allowed host, or a local file")
-    if len(data) > MAX_BYTES:
-        raise FetchError("archive is larger than the 200 MiB limit")
-    return data
-
-
-def fetch_members(source: str, integrity: str, members: list[str], dest: str) -> dict:
-    algorithm, expected = parse_integrity(integrity)
-    if not members:
-        raise FetchError("name at least one member to extract")
-    names = [check_member_name(name) for name in members]
-    blob = read_archive(source)
-    digest = hashlib.new(algorithm, blob).digest()
-    if digest != expected:
-        raise FetchError("archive does not match the expected integrity; nothing was extracted")
-    target = Path(dest)
-    target.mkdir(parents=True, exist_ok=True)
-    written = []
-    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as archive:
-        for name in names:
-            try:
-                member = archive.getmember(name)
-            except KeyError as exc:
-                raise FetchError(f"member not found in archive: {name}") from exc
-            if not member.isfile():
-                raise FetchError(f"member is not a regular file: {name}")
-            out = target / name
-            out.parent.mkdir(parents=True, exist_ok=True)
-            with archive.extractfile(member) as source_file:
-                out.write_bytes(source_file.read())
-            if member.mode & 0o111:
-                out.chmod(0o755)
-            written.append(str(out))
-    return {"ok": True, "algorithm": algorithm, "files": written}
-
-
-def load_part(lock_path: str, name: str) -> dict:
-    """One part from parts.lock.json: its source, integrity, and the archive member it needs."""
-    try:
-        lock = json.loads(Path(lock_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise FetchError(f"cannot read lock file: {lock_path}") from exc
-    if lock.get("schema") != "btk-parts-lock/1":
-        raise FetchError("lock file schema is not btk-parts-lock/1")
-    part = (lock.get("parts") or {}).get(name)
-    if not isinstance(part, dict):
-        raise FetchError(f"no part named {name} in the lock file")
-    if not part.get("integrity") or not part.get("source") or not part.get("member"):
-        raise FetchError(f"part {name} cannot be fetched: it has no source, integrity, or member")
-    return part
-
-
-def fetch_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="btk.py fetch", description="Fetch one archive member; integrity is checked before extraction.")
-    parser.add_argument("source", nargs="?", help="https URL on an allowed host, or a local archive path")
-    parser.add_argument("--integrity", help="sha512-BASE64 or sha256-BASE64 from the registry")
-    parser.add_argument("--member", action="append", default=[], help="path inside the archive (repeatable)")
-    parser.add_argument("--lock", help="parts.lock.json; use with --part instead of source, integrity, and member")
-    parser.add_argument("--part", help="part name in the lock file, for example node")
-    parser.add_argument("--dest", required=True, help="directory to extract into")
-    return parser
-
-
-def resolve(args) -> tuple[str, str, list[str]]:
-    if args.lock or args.part:
-        if not (args.lock and args.part):
-            raise FetchError("--lock and --part go together")
-        part = load_part(args.lock, args.part)
-        return part["source"], part["integrity"], [part["member"]]
-    if not (args.source and args.integrity and args.member):
-        raise FetchError("give source, --integrity, and --member, or use --lock with --part")
-    return args.source, args.integrity, args.member
-
-
-def fetch_cli(argv: list[str] | None = None) -> int:
-    args = fetch_parser().parse_args(argv)
-    try:
-        source, integrity, members = resolve(args)
-        payload = fetch_members(source, integrity, members, args.dest)
-    except (FetchError, OSError, tarfile.TarError) as exc:
-        sys.stdout.write(json.dumps({"ok": False, "error": str(exc)}) + "\n")
-        return 2
-    sys.stdout.write(json.dumps(payload, indent=2) + "\n")
-    return 0
-
-
-# ---- plan ------------------------------------------------------------------------------
-
-INSTALL = re.compile(r"playwright(?:@[\w.]+)?\s+install(?![\w-])([^\n]*)")
-CONFIG_NAMES = re.compile(r"^playwright\.config\.(?:ts|js|mjs|cjs)$")
-DEVICES = {"Desktop Chrome": "chromium", "Pixel": "chromium", "Galaxy": "chromium", "Desktop Edge": "chromium",
-           "Desktop Firefox": "firefox", "Desktop Safari": "webkit", "iPhone": "webkit", "iPad": "webkit"}
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "build", "dist"}
-
-
-def walk(root):
-    for directory, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-        for name in files:
-            yield os.path.join(directory, name)
-
-
-def read(path):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return handle.read()
-    except (OSError, UnicodeDecodeError):
-        return ""
-
-
-def config_facts(root):
-    """Union over Playwright configs: engines used and whether the full build is required."""
-    engines, full_reasons = set(), []
-    for path in walk(root):
-        if not CONFIG_NAMES.match(os.path.basename(path)):
-            continue
-        text = read(path)
-        rel = os.path.relpath(path, root)
-        engines |= set(re.findall(r"browserName\s*:\s*['\"](chromium|firefox|webkit)['\"]", text))
-        engines |= set(re.findall(r"name\s*:\s*['\"](?:[\w-]*-)?(chromium|firefox|webkit)['\"]", text))
-        for device, engine in DEVICES.items():
-            if re.search(r"devices\[\s*['\"]" + re.escape(device), text):
-                engines.add(engine)
-        if re.search(r"channel\s*:\s*['\"]chromium['\"]", text):
-            full_reasons.append(f"{rel} uses channel 'chromium'")
-        if re.search(r"headless\s*:\s*false", text):
-            full_reasons.append(f"{rel} sets headless: false")
-    return engines, full_reasons
-
-
-def jobs(text):
-    """Split a workflow into (job name, start line, lines) by indentation under ``jobs:``."""
-    lines = text.splitlines()
-    out, current, start, inside = [], None, 0, False
-    for number, line in enumerate(lines, 1):
-        if re.match(r"^jobs\s*:", line):
-            inside = True
-            continue
-        match = re.match(r"^  ([A-Za-z0-9_-]+)\s*:", line) if inside else None
-        if match:
-            if current:
-                out.append((current, start, lines[start - 1:number - 1]))
-            current, start = match.group(1), number
-    if current:
-        out.append((current, start, lines[start - 1:]))
-    return out
-
-
-def chromium_modes(after):
-    """Return whether later commands launch bundled Chromium headed and/or headless.
-
-    ``for name in ... chromium ...`` makes ``$name`` a Chromium launch. A later
-    ``for`` of the same name replaces that set. ``--channel`` is a branded browser.
-    """
-    chromium_vars = {}
-    for line in after.splitlines():
-        match = re.search(r"\bfor\s+(\w+)\s+in\s+([^;\n]+)", line)
-        if match:
-            chromium_vars[match.group(1)] = bool(re.search(r"\bchromium\b", match.group(2)))
-    full = shell = False
-    for line in after.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        for target in re.findall(r"--browser(?:=|\s+)[\"']?\$?(\w+)", line):
-            if target != "chromium" and not chromium_vars.get(target):
-                continue
-            if re.search(r"--channel\b", line):
-                continue
-            if re.search(r"--headed\b", line):
-                full = True
-            else:
-                shell = True
-    return full, shell
-
-
-def plan(root):
-    engines, full_reasons = config_facts(root)
-    rows = []
-    workflows = os.path.join(root, ".github", "workflows")
-    names = sorted(n for n in os.listdir(workflows) if n.endswith((".yml", ".yaml"))) if os.path.isdir(workflows) else []
-    for name in names:
-        rel = os.path.join(".github", "workflows", name)
-        for job, start, body in jobs(read(os.path.join(workflows, name))):
-            for offset, line in enumerate(body):
-                match = INSTALL.search(line)
-                if not match or line.lstrip().startswith("#"):
-                    continue
-                words = match.group(1).split()
-                flags = {w for w in words if w.startswith("-")}
-                targets = {w for w in words if not w.startswith("-")}
-                where = f"{rel}:{start + offset}"
-                after = "\n".join(body[offset + 1:])
-                if targets - {"chromium", "firefox", "webkit"} or "chromium" not in targets:
-                    if engines and targets & {"firefox", "webkit"} - engines:
-                        rows.append(("warn", where, f"installs {', '.join(sorted(targets & {'firefox', 'webkit'} - engines))} but no config project uses it"))
-                    continue
-                uses_config = bool(re.search(r"playwright\s+test\b|npm\s+(?:run\s+)?test|npx\s+playwright\s+test", after))
-                uses_cli = bool(re.search(r"playwright\s+(?:screenshot|pdf)\b", after))
-                headed = bool(re.search(r"--headed\b", after))
-                _launch_full, launch_shell = chromium_modes(after)
-                needs_full = _launch_full or headed or (uses_config and bool(full_reasons))
-                needs_shell = launch_shell or uses_cli or not (uses_config and full_reasons) and not headed
-                if needs_full and needs_shell:
-                    want, why = None, "job uses both the full build and the shell"
-                elif needs_full:
-                    want, why = "--no-shell", "; ".join(full_reasons) if not headed else "job runs --headed"
-                else:
-                    want, why = "--only-shell", "job runs headless only"
-                have = "--only-shell" if "--only-shell" in flags else ("--no-shell" if "--no-shell" in flags else None)
-                if want == have:
-                    rows.append(("ok", where, f"{have or 'full + shell'} ({why})"))
-                elif want is None:
-                    rows.append(("suggest", where, f"remove {have} ({why})"))
-                else:
-                    rows.append(("suggest", where, f"{'replace ' + have + ' with' if have else 'add'} {want} ({why})"))
-                if engines and targets & {"firefox", "webkit"} - engines:
-                    rows.append(("warn", where, f"installs {', '.join(sorted(targets & {'firefox', 'webkit'} - engines))} but no config project uses it"))
-    return rows
-
-
-def plan_cli(argv=None) -> int:
-    import argparse
-    parser = argparse.ArgumentParser(prog="btk.py plan", description="Recommend the lightest playwright install for each workflow job.")
-    parser.add_argument("root", nargs="?", default=".", help="checkout to inspect (default: .)")
-    root = parser.parse_args(argv).root
-    if not os.path.isdir(root):
-        print(f"btk.py plan: not a directory: {root}", file=sys.stderr)
-        return 2
-    rows = plan(root)
-    for state, where, text in rows:
-        print(f"{state:7} {where} {text}")
-    if not rows:
-        print("no playwright install lines in .github/workflows")
-    return 1 if any(state == "suggest" for state, _, _ in rows) else 0
 
 
 # ---- page inspection -------------------------------------------------------------------
@@ -2436,98 +2154,6 @@ def find_browser(engine: str, expected: str | None, *, headless: bool = True, ro
                 return {"source": "system", "path": path}
     return {"source": "missing", "path": None}
 
-
-# ---- 🎭 another repository's Playwright Test, with a browser already on disk -------------------------------------------
-
-PW_TEST_BRIDGE = """'use strict';
-// Written by btk.py pw-test: the repository's own config, unchanged except for the browser and absolute paths.
-const path = require('node:path');
-const o = %s;
-const base = require(o.config);
-const cfg = base.default || base;
-const dir = path.dirname(o.config);
-const use = (u) => {
-  const next = { ...u, launchOptions: { ...((u && u.launchOptions) || {}) } };
-  if (o.browser && (next.browserName || 'chromium') === 'chromium') {
-    next.launchOptions.executablePath = o.browser;
-    delete next.channel;  // a path replaces the Chromium channel build only
-  }
-  return next;
-};
-const paths = (config) => Object.fromEntries(['testDir', 'outputDir', 'snapshotDir']
-  .filter(key => config[key] !== undefined).map(key => [key, path.resolve(dir, config[key])]));
-const cwd = (s) => ({ ...s, cwd: path.resolve(dir, s.cwd || '.') });
-module.exports = {
-  ...cfg,
-  ...(cfg.webServer ? { webServer: Array.isArray(cfg.webServer) ? cfg.webServer.map(cwd) : cwd(cfg.webServer) } : {}),
-  testDir: path.resolve(dir, cfg.testDir || '.'),
-  outputDir: path.resolve(dir, cfg.outputDir || 'test-results'),
-  ...paths(cfg),
-  // Do not let a global Chromium executable leak into a Firefox/WebKit project.
-  use: cfg.projects ? (cfg.use || {}) : use(cfg.use || {}),
-  ...(cfg.projects ? { projects: cfg.projects.map((p) => ({ ...p, ...paths(p), use: use({
-    ...(cfg.use || {}), ...(p.use || {}),
-    launchOptions: { ...((cfg.use || {}).launchOptions || {}), ...((p.use || {}).launchOptions || {}) },
-  }) })) } : {}),
-};
-"""
-
-
-def pw_test_cli(argv: list[str] | None = None) -> int:
-    """Run a repository's Playwright Test (Node) and print a short JSON receipt (``btk-pw-test/1``).
-
-    When Playwright's own Chromium is not installed, the run uses one already on disk (``find_browser``: another
-    revision, then an installed Chrome / Chromium / Edge) instead of failing, so a nano environment needs no
-    ``playwright install``. The repository's config is used as it is, through a bridge file written for the run.
-    Exit code: the test run's own, 124 on timeout, 127 when node could not start, 2 for a usage error."""
-    import subprocess
-    parser = argparse.ArgumentParser(prog="btk.py pw-test", description=pw_test_cli.__doc__.split("\n\n")[0], allow_abbrev=False)
-    parser.add_argument("--root", default=".", help="the repository to test (holds node_modules/@playwright/test)")
-    parser.add_argument("--config", default="playwright.config.js", help="its Playwright config, relative to --root")
-    parser.add_argument("--browser", help="launch this executable instead of looking for one")
-    parser.add_argument("--timeout", type=float, default=900, help="seconds before the run is stopped")
-    parser.add_argument("--limit", type=int, default=20, help="receipt lines to keep; 0 keeps all")
-    parser.add_argument("--match", default=r"passed|failed|skipped|flaky|^\s+\d+\) |Error:", help="regex of output lines worth keeping")
-    parser.add_argument("--node", default="node")
-    parser.add_argument("--dry-run", action="store_true", help="print the command and the browser, run nothing")
-    parser.add_argument("specs", nargs="*", help="spec files or filters passed to playwright test")
-    args = parser.parse_args(argv)
-    if args.timeout <= 0 or args.limit < 0:
-        parser.error("timeout must be positive and limit nonnegative")
-    root = Path(args.root).resolve()
-    config, cli = root / args.config, root / "node_modules/@playwright/test/cli.js"
-    if not config.is_file():
-        parser.error(f"missing {config}")
-    if args.browser:
-        if not Path(args.browser).is_file():
-            parser.error(f"browser not found: {args.browser}")
-        browser = {"source": "explicit", "path": str(Path(args.browser).resolve())}
-    else:
-        expected = None                                               # where this Playwright would look for its own build
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            asked = subprocess.run([args.node, "-e", "process.stdout.write(require('@playwright/test').chromium.executablePath())"],
-                                   cwd=root, capture_output=True, text=True, timeout=30)
-            expected = asked.stdout.strip() if asked.returncode == 0 and asked.stdout.strip() else None
-        browser = find_browser("chromium", expected)
-    with tempfile.TemporaryDirectory(prefix="btk-pw-test-") as directory:
-        bridge = Path(directory) / "playwright.bridge.config.cjs"
-        bridge.write_text(PW_TEST_BRIDGE % json.dumps({"config": str(config), "browser": browser["path"]}), encoding="utf-8")
-        command = [args.node, str(cli), "test", "-c", str(bridge), *args.specs, "--reporter=line"]
-        if args.dry_run:
-            print(json.dumps({"schema": "btk-pw-test/1", "command": command, "browser": browser, "cwd": str(root)}, ensure_ascii=False))
-            return 0
-        receipt = {"schema": "btk-pw-test/1", "exit_code": None, "timed_out": False, "browser": browser, "lines": []}
-        try:
-            done = subprocess.run(command, cwd=root, capture_output=True, text=True, errors="replace", timeout=args.timeout)
-            lines = [line for line in (done.stdout + "\n" + done.stderr).splitlines() if re.search(args.match, line)]
-            receipt.update(exit_code=done.returncode if done.returncode >= 0 else 128 - done.returncode,
-                           lines=lines[:args.limit] if args.limit else lines)
-        except subprocess.TimeoutExpired:
-            receipt.update(exit_code=124, timed_out=True)
-        except OSError as exc:
-            receipt.update(exit_code=127, error=str(exc))
-    print(json.dumps(receipt, ensure_ascii=False))
-    return receipt["exit_code"]
 
 
 def _playwright():
@@ -4792,160 +4418,6 @@ def probe_capture_rejections_cli(argv=None) -> int:
             if check(root)[0]:
                 raise SystemExit("mutation unexpectedly accepted: " + mutation)
             print("correctly rejected: " + mutation)
-    return 0
-
-
-# ---- local JavaScript inventory --------------------------------------------------------
-
-_JS_ESCAPE = r"\\(?:\r\n|[\s\S])"
-_JS_QUOTE = rf"""(?:"(?:{_JS_ESCAPE}|[^"\\\n])*"|'(?:{_JS_ESCAPE}|[^'\\\n])*')"""
-_JS_GAP = r"(?:\s|/\*[\s\S]*?\*/|//[^\n]*(?:\n|$))*"
-_JS_TOKENS = re.compile(
-    r"//[^\n]*|/\*[\s\S]*?\*/|" + _JS_QUOTE + r"|`(?:\\.|[^`\\])*`|"
-    r"(?<![\w$.])(?:import|export|require)\b"
-)
-_JS_DYNAMIC = re.compile(_JS_GAP + r"\(" + _JS_GAP + "(" + _JS_QUOTE + ")" + _JS_GAP + r"(?=[,)])")
-_JS_STATIC = re.compile(
-    _JS_GAP + r"(?:(?:[\w$]+" + _JS_GAP + r"(?:," + _JS_GAP + r")?)?"
-    r"(?:\{[^{};]*\}|\*(?:" + _JS_GAP + r"as\s+[\w$]+)?)?" + _JS_GAP + r"\bfrom\b" + _JS_GAP + r")?"
-    + "(" + _JS_QUOTE + ")"
-)
-
-
-def _js_references(source, first_line=1):
-    from bisect import bisect_left
-    newlines = [m.start() for m in re.finditer("\n", source)]
-    for token in _JS_TOKENS.finditer(source):
-        if token.group() not in ("import", "export", "require"):
-            continue
-        if token.group() == "require":
-            match = _JS_DYNAMIC.match(source, token.end())
-            kind = "require"
-        else:
-            match = _JS_DYNAMIC.match(source, token.end()) if token.group() == "import" else None
-            kind = "dynamic-import" if match else "static-import"
-            match = match or _JS_STATIC.match(source, token.end())
-        if match:
-            yield first_line + bisect_left(newlines, token.start()), kind, match[1][1:-1]
-
-
-class _ScriptTags(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.refs = []
-        self.inline = False
-
-    def handle_starttag(self, tag, attrs):
-        attr = dict(attrs)
-        if tag == "link" and "modulepreload" in (attr.get("rel") or "").lower().split() and attr.get("href"):
-            self.refs.append((self.getpos()[0], "modulepreload", attr["href"]))
-        if tag == "script":
-            mime = (attr.get("type") or "").lower().split(";")[0].strip()
-            executable = mime in ("", "module", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
-            self.inline = executable and "src" not in attr
-            if executable and attr.get("src"):
-                self.refs.append((self.getpos()[0], "script-src", attr["src"]))
-
-    def handle_data(self, data):
-        if self.inline:
-            self.refs.extend(_js_references(data, self.getpos()[0]))
-
-    def handle_endtag(self, tag):
-        if tag == "script":
-            self.inline = False
-
-
-def _js_rows(root, needle, *, inventory):
-    def raise_error(error):
-        raise error
-
-    for directory, dirs, names in os.walk(root, onerror=raise_error):
-        dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", ".venv", "venv", "__pycache__"))
-        for name in sorted(names):
-            path = Path(directory, name)
-            ext = path.suffix.lower()
-            if ext not in (".js", ".mjs", ".cjs", ".html", ".htm") or path.is_symlink() or not path.is_file():
-                continue
-            rel = path.relative_to(root).as_posix()
-            data = path.read_bytes()
-            source = data.decode("utf-8-sig", errors="replace")
-            if ext in (".html", ".htm"):
-                parser = _ScriptTags()
-                parser.feed(source)
-                parser.close()
-                refs = parser.refs
-            else:
-                if inventory and needle in rel.casefold():
-                    yield "files", {"path": rel, "bytes": len(data)}
-                if inventory and needle:
-                    for line, value in enumerate(source.splitlines(), 1):
-                        if needle in value.casefold():
-                            yield "matches", {"path": rel, "line": line}
-                refs = _js_references(source)
-            for line, kind, target in refs:
-                if needle in rel.casefold() or needle in target.casefold():
-                    yield "references", {"path": rel, "line": line, "kind": kind, "target": target}
-
-
-def js_search(root, query="", *, limit=100):
-    """Inventory local JS files and literal loading references. The search is case-insensitive."""
-    root = Path(root)
-    if not root.is_dir() or limit < 1:
-        raise ValueError("root must be a directory and limit must be positive")
-    groups = {"files": [], "references": [], "matches": []}
-    counts = dict.fromkeys(groups, 0)
-    for group, row in _js_rows(root, query.casefold(), inventory=True):
-        counts[group] += 1
-        if len(groups[group]) < limit:
-            groups[group].append(row)
-    return {"counts": counts, "limit": limit, **groups}
-
-
-def shared_js(roots, query="", *, limit=100):
-    """Find identical literal external browser script URLs in distinct project directories."""
-    projects = [Path(entry) for entry in roots]
-    resolved = [project.resolve() for project in projects]
-    if len(projects) < 2 or limit < 1:
-        raise ValueError("provide at least two project directories and a positive limit")
-    for index, path in enumerate(resolved):
-        if not path.is_dir():
-            raise ValueError(f"not a directory: {projects[index]}")
-        if any(path.is_relative_to(other) or other.is_relative_to(path) for other in resolved[:index]):
-            raise ValueError("project directories must be distinct and must not overlap")
-
-    urls = {}
-    for project in projects:
-        for _, ref in _js_rows(project, query.casefold(), inventory=False):
-            url = ref["target"]
-            if ref["kind"] == "require" or not re.match(r"^(?:https?:)?//[^/?#\s]+", url, re.I):
-                continue
-            uses = urls.setdefault(url, {})
-            entry = uses.setdefault(str(project), {"count": 0, "locations": []})
-            entry["count"] += 1
-            if len(entry["locations"]) < limit:
-                entry["locations"].append({k: ref[k] for k in ("path", "line", "kind")})
-
-    shared = [{"url": url, "projects": uses} for url, uses in urls.items() if len(uses) > 1]
-    shared.sort(key=lambda row: (-len(row["projects"]), row["url"]))
-    return {"shared_count": len(shared), "shared": shared[:limit], "limit": limit}
-
-
-def js_search_cli(argv):
-    parser = argparse.ArgumentParser(prog="btk.py js-search", description=js_search.__doc__)
-    parser.add_argument("root", type=Path)
-    parser.add_argument("query", nargs="?", default="")
-    parser.add_argument("--limit", type=int, default=100, help="maximum returned rows per category")
-    parser.add_argument("--shared-with", type=Path, action="append", metavar="PROJECT",
-                        help="compare literal external script URLs with another project (repeatable)")
-    args = parser.parse_args(argv)
-    try:
-        if args.shared_with:
-            report = shared_js([args.root, *args.shared_with], args.query, limit=args.limit)
-        else:
-            report = js_search(args.root, args.query, limit=args.limit)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
-    print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -7891,12 +7363,10 @@ def chrome_cli(argv: list[str]) -> int:
 
 # ---- command line ----------------------------------------------------------------------
 
-FETCH_COMMANDS = ("fetch",)
-PLAN_COMMANDS = ("plan",)
 PAGE_COMMANDS = ("observe", "act", "pages", "locate", "count", "describe", "compare", "reduce", "replay", "operations")
 EVIDENCE_COMMANDS = {"check-png": check_png_cli, "check-evidence": check_evidence_cli, "check-capture-evidence": check_capture_evidence_cli,
                      "write-capture-evidence": write_capture_evidence_cli, "probe-capture-rejections": probe_capture_rejections_cli}
-COMMANDS = FETCH_COMMANDS + PLAN_COMMANDS + PAGE_COMMANDS + tuple(EVIDENCE_COMMANDS) + ("chrome", "js-search", "pw-test")
+COMMANDS = PAGE_COMMANDS + tuple(EVIDENCE_COMMANDS) + ("chrome",)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -7904,20 +7374,12 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] in ("-h", "--help"):
         sys.stdout.write("usage: btk.py {" + ",".join(COMMANDS) + "} ...\n")
         return 0 if argv else 2
-    if argv[0] in FETCH_COMMANDS:
-        return fetch_cli(argv[1:])
-    if argv[0] in PLAN_COMMANDS:
-        return plan_cli(argv[1:])
     if argv[0] in PAGE_COMMANDS:
         return page_main(argv)
     if argv[0] in EVIDENCE_COMMANDS:
         return EVIDENCE_COMMANDS[argv[0]](argv[1:])
     if argv[0] == "chrome":
         return chrome_cli(argv[1:])
-    if argv[0] == "js-search":
-        return js_search_cli(argv[1:])
-    if argv[0] == "pw-test":
-        return pw_test_cli(argv[1:])
     sys.stderr.write(f"btk.py: unknown command {argv[0]!r}; expected one of {COMMANDS}\n")
     return 2
 

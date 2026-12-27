@@ -112,7 +112,7 @@ def test_toon_round_trips_the_json_model_and_reads_tables():
 
 
 @pytest.mark.parametrize("first", ("draw", "nagoya"))
-@pytest.mark.parametrize("mutation", ("none", "decoder", "missing", "extra", "mixed-origin"))
+@pytest.mark.parametrize("mutation", ("none", "decoder", "missing", "extra", "mixed-origin", "extra-child", "mixed-path", "missing-child-origin"))
 def test_two_consumers_use_only_one_identical_pinned_toon_codec(tmp_path, first, mutation):
     import shutil
     import subprocess
@@ -153,6 +153,19 @@ elif mutation == "extra":
     (other / "extra.py").write_text("# not part of the pinned codec")
 elif mutation == "mixed-origin":
     sys.modules["toon_format._decoder"].__file__ = str(other / "_decoder.py")
+elif mutation == "extra-child":
+    sys.modules["toon_format.extra"] = sys.modules["toon_format._decoder"]
+elif mutation == "mixed-path":
+    codec.__path__ = [str(other)]
+elif mutation == "missing-child-origin":
+    del sys.modules["toon_format._decoder"].__file__
+if mutation in ("mixed-origin", "extra-child", "mixed-path", "missing-child-origin"):
+    for operation in (lambda: a.parse_toon(encoded), lambda: a.dump_toon(value)):
+        try: operation()
+        except RuntimeError as exc: assert str(exc) == "unexpected TOON codec"
+        else: raise AssertionError("unverified same-checkout codec accepted")
+    if mutation == "extra-child":
+        family["toon_format.extra"] = sys.modules["toon_format.extra"]
 if mutation == "none":
     assert b.parse_toon(encoded) == value
     assert b.dump_toon(value) == encoded

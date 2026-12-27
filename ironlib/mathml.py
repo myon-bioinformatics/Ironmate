@@ -558,7 +558,8 @@ def parse_formula_line(source, units=None):
     parenthesis; after any other name a space keeps the two apart (``1/a (b)`` is ``1/a`` beside ``(b)``).
     So is a name with the digits right after it (``T1/T2``, ``log10(x)/2``). A script takes its sign with it
     (``e^-x``, ``10^-3``, ``x⁻²``, ``x₀``); a sign with nothing after it, or between two ions (``Na^+Cl^-``), is a charge.
-    ``1.5e-3`` and ``1.5×10^-3`` are one number, ``1,000`` too. ``**`` is ``^``. ``2^3^2`` is refused: write ``(2^3)^2`` or ``2^(3^2)``.
+    ``1.5e-3`` and ``1.5×10^-3`` are one number, ``1,000`` too, and so are ``½`` and ``2½`` (two and a half); ``½2``, ``2.5½``
+    and ``2 ½`` are refused. ``**`` is ``^``. ``2^3^2`` is refused: write ``(2^3)^2`` or ``2^(3^2)``.
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
@@ -589,7 +590,8 @@ def formula_line(source, units=None) -> str:
 
 # One number as written: 1,000 / 1.50 / 1.5e-3 / 1.5×10^-3 (a × b*10^3 written with * stays a product)
 _LINE_NUMBER = re.compile(
-    r"(?P<plain>\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?|\d+(?:\.\d*)?|\.\d+)(?:[eE](?P<e>[-+−]?\d+))?")
+    r"(?P<mixed>(?:\d{1,3}(?:,\d{3})+|\d+)?[¼-¾⅐-⅞↉])"   # ½, 2½: one number, as written
+    r"|(?P<plain>\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?|\d+(?:\.\d*)?|\.\d+)(?:[eE](?P<e>[-+−]?\d+))?")
 _LINE_POWER = re.compile(r"\s*×\s*10\s*(?:\^\s*(?:\(\s*([-+−]?\d+)\s*\)|([-+−]?\d+))|([⁺⁻]?[⁰¹²³⁴-⁹]+))(?![\d.⁰¹²³⁴-⁹]|\s*(?:\^|\*\*))")
 _ION = re.compile(r"(\"|[A-Z][A-Za-z]*)(?:_?\d+|_\(\d+\))?\s*\^\s*\Z")
 
@@ -862,8 +864,8 @@ class _LineParser:
                     raise ValueError("sqrt requires a parenthesized radicand")
                 return {"sqrt": _bare(self.primary())}
             parts = [name]
-            while self.index < len(self.text) and (self.text[self.index].isdecimal() or self.text[self.index].isalpha()) and self.text[self.index] not in self.small:
-                digits = re.compile(r"\d*").match(self.text, self.index)[0]   # T1, log10, H2O: one name, its digits in it
+            while self.index < len(self.text) and (self.text[self.index].isalpha() or re.match(r"[\d¼-¾⅐-⅞↉]", self.text[self.index])) and self.text[self.index] not in self.small:
+                digits = re.compile(r"[\d¼-¾⅐-⅞↉]*").match(self.text, self.index)[0]   # T1, log10, H2O, T½: one name, its digits in it
                 self.index += len(digits)
                 parts.append({"number": digits} if digits else self.name())
             return name if len(parts) == 1 else {"row": parts}
@@ -890,16 +892,17 @@ class _LineParser:
     def number(self, power=True):
         found = _LINE_NUMBER.match(self.text, self.index)
         self.index = found.end()
-        if self.text.startswith(".", self.index):
+        if self.text.startswith(".", self.index) or found["mixed"] and (
+                re.match(r",?\d|[eE][-+−]?\d", self.text[self.index:]) or re.search(r"[)\d⁰¹²³⁴-⁹¼-¾⅐-⅞↉]\s*\Z", self.text[:found.start()])):
             raise ValueError("formula line has an invalid number")
-        token, exponent = found["plain"], found["e"]
+        token, exponent = found["mixed"] or found["plain"], found["e"]
         times = _LINE_POWER.match(self.text, self.index) if power and exponent is None else None
         if times:
             self.index = times.end()
             exponent = times[1] or times[2] or "".join(self.small[char][1] for char in times[3])
         token = "0" + token if token[0] == "." else token
-        value = float(token) if "." in token else int(token.replace(",", ""))
-        if str(value) != token:   # 1.50, 0.00001, 1,000: the digits stay as written
+        value = None if found["mixed"] else float(token) if "." in token else int(token.replace(",", ""))
+        if str(value) != token:   # 1.50, 0.00001, 1,000, 2½: the digits stay as written
             value = {"number": token}
         if exponent is None:
             return value
@@ -917,4 +920,4 @@ class _LineParser:
         char = self.peek()
         if self.text.startswith("~~", self.index):
             return True
-        return bool(char) and char not in self.small and (char in "(\"√." or char.isdecimal() or char.isalpha())
+        return bool(char) and char not in self.small and (char in "(\"√." or char.isalpha() or _LINE_NUMBER.match(char))

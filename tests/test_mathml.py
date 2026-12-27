@@ -464,6 +464,29 @@ class SingleItemParenthesesTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(read(source), shown)
 
+    def test_a_name_and_its_argument_are_one_operand(self):
+        """ln(2)/T is ln(2) over T: what is applied is read before the /, * or ^ beside it."""
+        read = lambda source: m.mathml_text(m.formula_line(source))
+        names = [*sorted(m._notation()[4]), "f", "C_0", "log_10", "Δ", '"MSD"']
+        for name in names:
+            applied, alone = f"{name}(x)", m.parse_formula_line(f"{name}(x)")
+            for source, spec in ((f"{applied}/T", {"frac": [alone, "T"]}), (f"1/{applied}", {"frac": [1, alone]}),
+                                 (f"{applied}/{applied}", {"frac": [alone, alone]}), (f"-{applied}/T", {"frac": [{"row": [{"op": "−"}, alone]}, "T"]}),
+                                 (f"{applied}*T", {"row": [alone, {"op": "×"}, "T"]}), (f"a·{applied}", {"row": ["a", {"op": "·"}, alone]}),
+                                 (f"x^({applied}/T)", {"sup": ["x", {"frac": [alone, "T"]}]}), (f"({applied})/T", {"frac": [alone, "T"]})):
+                with self.subTest(source=source):
+                    self.assertEqual(m.parse_formula_line(source), spec)
+        for source, shown in (("k = ln(2)/T", "k = ln(2)/T"), ("t = ln(a/b)/(a-b)", "t = ln(a/b)/(a − b)"), ("ln(a)/ln(b)", "ln(a)/ln(b)"),
+                              ("sin(x)^2/2", "(sin(x)²)/2"), ("e^(-ln(2)*t/T)", "e^((−ln(2)×t)/T)"), ("sin(x)/x*2", "sin(x)/x × 2"),
+                              ("2sin(x)/x", "2sin(x)/x"), ("ln (2)/T", "ln(2)/T"), ("1/a (b)", "1/a(b)"), ("(1)/(2)(a)", "1/2(a)")):
+            with self.subTest(source=source):
+                self.assertEqual(read(source), shown)
+        self.assertEqual(m.formula_inline(r"\ln(2)/T"), m.formula_inline(r"\frac{\ln(2)}{T}"))
+        self.assertEqual(m.formula_inline(r"\ln\left(2\right)/T"), m.formula_inline("ln(2)/T"))
+        self.assertEqual(m.parse_formula_line("1/a (b)"), {"row": [{"frac": [1, "a"]}, {"row": [{"op": "("}, "b", {"op": ")"}]}]})   # a space keeps a plain name apart
+        marked = m.parse_formula_line('5*"kg"(x)', {"kg"}.__contains__)
+        self.assertEqual(marked["row"][0], {"row": [5, {"op": "×"}, {"unit": "kg"}]})   # a unit is not a name
+
     def test_a_product_over_one_of_its_factors_is_a_plain_row_over_that_factor(self):
         # The shape a consumer matches to cancel a unit: no parenthesis rows inside the numerator.
         self.assertEqual(m.parse_formula_line('(3*("m"))/("m")'),

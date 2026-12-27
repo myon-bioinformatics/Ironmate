@@ -43,7 +43,8 @@ def _notation():
     """📖 TaxOntOy's table of written forms (``math-notation.toon``, a fixed-SHA copy beside this file), read once.
 
     The names typed after a backslash and the raised and lowered characters are that table's; nothing of it is
-    repeated here. Returns ``(words, accents, raised, lowered)``: the first two by name, the last two as translations.
+    repeated here. Returns ``(words, accents, raised, lowered, functions)``: the first two by name, the next two as
+    translations, then the names that are functions (``ln``, ``sin``).
     """
     from .json_structure import parse_toon
 
@@ -53,7 +54,10 @@ def _notation():
     words = {row["name"]: row["char"] for row in table["symbols"] if row["kind"] != "accent"}
     accents = {row["name"]: row["char"] for row in table["symbols"] if row["kind"] == "accent"}
     raised, lowered = ({ord(row["plain"]): row[form] for row in table["scripts"] if row[form]} for form in ("raised", "lowered"))
-    return words, accents, raised, lowered
+    functions = frozenset(row["char"] for row in table["symbols"] if row["kind"] == "function")
+    return words, accents, raised, lowered, functions
+
+
 _SPACED = frozenset("=+-−±×÷·<>≤≥≠≈≒≡∝→←↔⇒⇔⇌∈∉⊂⊆∪∩")
 
 
@@ -76,7 +80,9 @@ def mathml_text(source: str, unit=str) -> str:
 
     def group(text):
         shown = plain(text)
-        return text if len(shown) == 1 or shown.isalnum() or shown[:1] + shown[-1:] in ("()", "[]") else f"({text})"
+        name, opened, inner = shown.partition("(")   # ln(2)/T: a name with its argument is one operand too
+        applied = opened and name.isalnum() and inner.endswith(")") and not set("()") & set(inner[:-1])
+        return text if len(shown) == 1 or shown.isalnum() or shown[:1] + shown[-1:] in ("()", "[]") or applied else f"({text})"
 
     def group_operand(node, text):
         # A root or script attaches to the whole operand, not its printed token.
@@ -516,6 +522,9 @@ def parse_formula_line(source, units=None):
     root. Parentheses stay as drawn, except around a numerator, a denominator,
     a script or a radicand, where the layout already groups, around a whole
     side of a relation, and around one self-contained term or explicit factor.
+    A name with a parenthesis right after it is one operand, its argument included: ``ln(2)/T`` is ``ln(2)`` over
+    ``T``, and ``1/ln(2)`` keeps ``ln(2)`` below. A known function (``ln``, ``sin``) may have a space before the
+    parenthesis; after any other name a space keeps the two apart (``1/a (b)`` is ``1/a`` beside ``(b)``).
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
@@ -674,6 +683,15 @@ class _LineParser:
 
     def postfix(self):
         node = self.primary()
+        whole = self.scripts(node)
+        quoted = isinstance(node, dict) and "text" in node and not (self.units and self.units(node["text"]))
+        if isinstance(node, str) and node in _notation()[4]:
+            self.skip()
+        if (quoted or isinstance(node, str)) and self.text.startswith("(", self.index):
+            return {"row": [whole, _shown(self.scripts(self.primary()))]}   # 🤝 f(x): one operand of the / or * after it
+        return whole
+
+    def scripts(self, node):
         sub = sup = None
         while True:
             mark = self.index

@@ -31,16 +31,16 @@
     {
       "repository": "myon-bioinformatics/gh_identity",
       "ref": "main",
-      "commit": "36d8a219b51ca99a2c6562625f5f3a6ecf1bbf2d",
+      "commit": "2e7448d848154c14bf697029fd3e8b41c9014f72",
       "source": "gh_identity.py",
       "destination": "vendor/gh_identity.py",
-      "blob_sha": "2c81a801a846ae67e706532043d37de3913c39d5",
-      "sha256": "8130830c753c8485badbcf944f4eae8458627048569efab84081bf11cba858b9"
+      "blob_sha": "20b36e1206b26d339d5191fe5452a843263c7427",
+      "sha256": "68ac1d666d2f7bc4df6377df06ef147be8e6e316679485bfbbb677b8c4987166"
     },
     {
       "repository": "myon-bioinformatics/gh_identity",
       "ref": "main",
-      "commit": "36d8a219b51ca99a2c6562625f5f3a6ecf1bbf2d",
+      "commit": "2e7448d848154c14bf697029fd3e8b41c9014f72",
       "source": "LICENSE",
       "destination": "vendor/gh_identity-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -67,16 +67,16 @@
     {
       "repository": "myon-bioinformatics/BrowserTestKit",
       "ref": "main",
-      "commit": "09d482b697f8727f7292a8901e886c9e40aaa5af",
+      "commit": "8cab15953317f96fb2876cf839c65c7ecf51ae59",
       "source": "btk.py",
       "destination": "vendor/btk.py",
-      "blob_sha": "9318693a212dd114eff9a410e1aa1ecd536d42bb",
-      "sha256": "29bea1ce3bccab0b39ace459592978e66c2e6573b6bcaf6f7f43e2ad881433ad"
+      "blob_sha": "07f31fcaa08dc92d9a6c99759327d67fa0d00b01",
+      "sha256": "831c3416bcf91ad88baef97759fef306f73b332e74e7bcf1fdb0e17b419869a5"
     },
     {
       "repository": "myon-bioinformatics/BrowserTestKit",
       "ref": "main",
-      "commit": "09d482b697f8727f7292a8901e886c9e40aaa5af",
+      "commit": "8cab15953317f96fb2876cf839c65c7ecf51ae59",
       "source": "LICENSE",
       "destination": "vendor/BrowserTestKit-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -96,16 +96,16 @@
       "source": "cli_args.py",
       "destination": "vendor/cli_args.py",
       "ref": "main",
-      "commit": "92e76c7882f021bc30d2e34eacd19b2daf35717d",
-      "blob_sha": "f4709bd74940c04a8b73fa17fc5d449eb4b9d44e",
-      "sha256": "6ef3a110bfd688a2f8b167598e54732844f4c151830ddcc7cb98c27c3e2241be"
+      "commit": "06b78f9986896938339dccec3cc0ff3b4500d69e",
+      "blob_sha": "83d02330d452ac32b24ea079f69d6eb7dff3fa80",
+      "sha256": "33060cc21f4e9ab959da532ae6f5ad3c8c6d73fe95cecafbdc9ef6cdca9460cb"
     },
     {
       "repository": "myon-bioinformatics/cli_args",
       "source": "LICENSE",
       "destination": "vendor/cli_args-LICENSE",
       "ref": "main",
-      "commit": "92e76c7882f021bc30d2e34eacd19b2daf35717d",
+      "commit": "06b78f9986896938339dccec3cc0ff3b4500d69e",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },
@@ -193,16 +193,16 @@
     {
       "repository": "myon-bioinformatics/ONTO",
       "ref": "main",
-      "commit": "ad6e2012473315d9b75a2d6eaed2e61cf32fd72b",
+      "commit": "afa09d8e8d5e7b5913445fe88e849e705343a9f2",
       "source": "onto.py",
       "destination": "vendor/onto.py",
-      "blob_sha": "466d777202885151de0304a739076ca6a1ebef5b",
-      "sha256": "2faddab12312273bb0c9c12166640f073cf90c1f3909f1f90aa73fddbf62befd"
+      "blob_sha": "505bc752dd81e21b33eec1e801b4107dec9b1422",
+      "sha256": "063d2472ffba2096e32df61154a5fddfb29de6e86d0ed4a430e578c711954cff"
     },
     {
       "repository": "myon-bioinformatics/ONTO",
       "ref": "main",
-      "commit": "3c2426e8bd489cf4bf26948cea820edcfe67460b",
+      "commit": "afa09d8e8d5e7b5913445fe88e849e705343a9f2",
       "source": "LICENSE",
       "destination": "vendor/ONTO-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -274,16 +274,16 @@
     {
       "repository": "myon-bioinformatics/TaxOntOy",
       "ref": "main",
-      "commit": "a71a970bf55e042d158af0d0357105a294fe08ae",
+      "commit": "66967a6f24461f68f70c323b97b4bd74df0157e4",
       "source": "taxolib/math-notation.toon",
       "destination": "ironlib/math-notation.toon",
-      "blob_sha": "26c9eb44230acd597c5b5fdda9c61b5f7c8e054b",
-      "sha256": "a6aaad9cc07f602b7f97cd3e35547a65d52fda3d89fd6a681fef01f2ea1b9754"
+      "blob_sha": "69a181e4eb16ab0fdbe4fdda27fbf0a328a07ca6",
+      "sha256": "d413414627e8b39f611bdeef2d3ff83150beb8967e769a526b2b960aa4de552b"
     },
     {
       "repository": "myon-bioinformatics/TaxOntOy",
       "ref": "main",
-      "commit": "a71a970bf55e042d158af0d0357105a294fe08ae",
+      "commit": "66967a6f24461f68f70c323b97b4bd74df0157e4",
       "source": "LICENSE",
       "destination": "vendor/taxontoy-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",

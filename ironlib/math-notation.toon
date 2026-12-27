@@ -1,4 +1,10 @@
 schema: taxontoy-math-notation/1
+graph:
+  nodes[2]{table,id,type}:
+    symbols,name,Symbol
+    scripts,plain,Character
+  edges[1]{table,column,relation,type}:
+    symbols,kind,isA,SymbolKind
 symbols[89]{name,char,kind}:
   alpha,α,letter
   beta,β,letter

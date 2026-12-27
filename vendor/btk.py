@@ -3875,7 +3875,7 @@ def build_parser() -> argparse.ArgumentParser:
     observe.add_argument("--role", default="", help="only this role")
     observe.add_argument("--start", type=_bounded(100000), default=0)
     observe.add_argument("--limit", type=_bounded(SURVEY_LIMIT_MAX), default=SURVEY_LIMIT_DEFAULT)
-    observe.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size. Not a physical device")
+    observe.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size in CSS px. Not a physical device")
     observe.add_argument("--touch", action="store_true", help="set hasTouch on the context. Not a physical device")
     observe.add_argument("--dialog-policy", choices=("dismiss", "accept"), default="dismiss",
                          help="record JavaScript dialogs. accept only when this is accept; the default dismisses")
@@ -3901,7 +3901,7 @@ def build_parser() -> argparse.ArgumentParser:
     act.add_argument("--text-file", default=None, help="read the action value from this UTF-8 file")
     act.add_argument("--to", default=None, help="destination locator for drag")
     act.add_argument("--timeout-ms", type=_bounded(120000), default=5000)
-    act.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size. Not a physical device")
+    act.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size in CSS px. Not a physical device")
     act.add_argument("--touch", action="store_true", help="set hasTouch on the context. Not a physical device")
     act.add_argument("--dialog-policy", choices=("dismiss", "accept"), default="dismiss")
     act.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
@@ -5688,9 +5688,303 @@ def _observe_frames(resolved, client, url) -> dict:
     }
 
 
+def _observe_perf(resolved, client, url) -> dict:
+    """Observe CDP Performance.getMetrics and navigation/resource timing on an open page."""
+    js = (
+        "(function(){"
+        " const nav = (performance.getEntriesByType('navigation') || [])[0];"
+        " const resources = performance.getEntriesByType('resource') || [];"
+        " return {"
+        "  navigation: nav ? {"
+        "   dom_interactive_ms: Math.round(nav.domInteractive * 100) / 100,"
+        "   dom_content_loaded_ms: Math.round(nav.domContentLoadedEventEnd * 100) / 100,"
+        "   load_event_ms: Math.round(nav.loadEventEnd * 100) / 100,"
+        "   transfer_size: nav.transferSize || 0"
+        "  } : null,"
+        "  resource_count: resources.length"
+        " };"
+        "})()"
+    )
+    metrics_raw = client.call("Performance.getMetrics").get("metrics", [])
+    metrics = {m["name"]: m["value"] for m in metrics_raw if "name" in m and "value" in m}
+    timing = _cdp_eval(client, js, "perf failed") or {}
+    return {
+        **resolved,
+        "target": url,
+        "metrics": metrics,
+        "navigation": timing.get("navigation"),
+        "resource_count": int(timing.get("resource_count", 0)),
+    }
+
+
+def _observe_links(resolved, client, url, kind: str, limit: int) -> dict:
+    """Extract links and asset URLs (a, link, script, img) from an open page."""
+    js = (
+        "(function(kind, lim){"
+        " const origin = window.location.origin;"
+        " const specs = ["
+        "  ['a', 'a[href]', el => el.href || el.getAttribute('href') || '', el => (el.textContent || '').trim().slice(0, 120)],"
+        "  ['link', 'link[href]', el => el.href || el.getAttribute('href') || '', el => el.rel || ''],"
+        "  ['script', 'script[src]', el => el.src || el.getAttribute('src') || '', el => el.type || ''],"
+        "  ['img', 'img[src]', el => el.src || el.getAttribute('src') || '', el => (el.alt || '').trim().slice(0, 120)]"
+        " ];"
+        " const items = [];"
+        " for (const [k, sel, getUrl, getLabel] of specs) {"
+        "  if (kind !== 'all' && kind !== k) continue;"
+        "  for (const el of Array.from(document.querySelectorAll(sel))) {"
+        "   const resolved = getUrl(el);"
+        "   let external = false;"
+        "   try { external = origin !== 'null' && resolved.startsWith('http') && new URL(resolved).origin !== origin; } catch (e) {}"
+        "   items.push({kind: k, url: resolved, label: getLabel(el), external});"
+        "  }"
+        " }"
+        " return {total: items.length, items: items.slice(0, lim)};"
+        f"}})({json.dumps(kind)}, {int(limit)})"
+    )
+    val = _cdp_eval(client, js, "links failed") or {}
+    items = val.get("items", [])
+    return {
+        **resolved,
+        "target": url,
+        "kind": kind,
+        "total": int(val.get("total", len(items))),
+        "external_count": sum(1 for item in items if item.get("external")),
+        "items": items,
+    }
+
+
+def _observe_forms(resolved, client, url) -> dict:
+    """Inspect forms and input controls (labels, placeholders, required, disabled)."""
+    js = (
+        "(function(){"
+        " const labelFor = {};"
+        " for (const lb of Array.from(document.querySelectorAll('label[for]'))) {"
+        "  labelFor[lb.getAttribute('for')] = (lb.textContent || '').trim();"
+        " }"
+        " const fieldInfo = el => {"
+        "  const tag = el.tagName.toLowerCase();"
+        "  const id = el.id || '';"
+        "  const wrapLabel = el.closest('label');"
+        "  const label = (el.getAttribute('aria-label') || (id && labelFor[id]) || (wrapLabel ? wrapLabel.textContent : '') || '').trim();"
+        "  const type = tag === 'input' ? (el.getAttribute('type') || 'text') : tag;"
+        "  const placeholder = el.getAttribute('placeholder') || '';"
+        "  return {"
+        "   tag, type, id, name: el.getAttribute('name') || '',"
+        "   placeholder, label, required: !!el.required, disabled: !!el.disabled,"
+        "   missing_label: !label && !['hidden', 'submit', 'button', 'reset'].includes(type),"
+        "   missing_placeholder: ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'textarea'].includes(type) && !placeholder"
+        "  };"
+        " };"
+        " const forms = Array.from(document.querySelectorAll('form')).map((f, index) => ({"
+        "  index, id: f.id || '', action: f.getAttribute('action') || '', method: (f.getAttribute('method') || 'get').toLowerCase(),"
+        "  fields: Array.from(f.querySelectorAll('input, select, textarea, button')).map(fieldInfo)"
+        " }));"
+        " const allFields = Array.from(document.querySelectorAll('input, select, textarea, button')).map(fieldInfo);"
+        " return {"
+        "  form_count: forms.length, forms,"
+        "  field_count: allFields.length, fields: allFields,"
+        "  missing_label_count: allFields.filter(x => x.missing_label).length,"
+        "  missing_placeholder_count: allFields.filter(x => x.missing_placeholder).length"
+        " };"
+        "})()"
+    )
+    val = _cdp_eval(client, js, "forms failed") or {}
+    return {**resolved, "target": url, **val}
+
+
+def _observe_meta(resolved, client, url) -> dict:
+    """Inspect document metadata (title, lang, meta tags, canonical, icon, heading outline)."""
+    js = (
+        "(function(){"
+        " const metas = {};"
+        " for (const m of Array.from(document.querySelectorAll('meta'))) {"
+        "  const k = m.getAttribute('name') || m.getAttribute('property') || m.getAttribute('http-equiv');"
+        "  if (k) metas[k] = m.getAttribute('content') || '';"
+        " }"
+        " const canonical = (document.querySelector('link[rel=\"canonical\"]') || {}).href || '';"
+        " const icon = (document.querySelector('link[rel~=\"icon\"]') || {}).href || '';"
+        " const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6')).slice(0, 100).map(h => ({"
+        "  level: Number(h.tagName.slice(1)), text: (h.textContent || '').trim().slice(0, 160)"
+        " }));"
+        " return {"
+        "  title: document.title || '',"
+        "  lang: document.documentElement ? (document.documentElement.getAttribute('lang') || '') : '',"
+        "  charset: document.characterSet || '',"
+        "  canonical, icon, metas, headings"
+        " };"
+        "})()"
+    )
+    val = _cdp_eval(client, js, "meta failed") or {}
+    return {**resolved, "target": url, **val}
+
+
+def _observe_media(resolved, client, url, limit: int) -> dict:
+    """Inspect images, SVGs, video/audio, and canvas elements."""
+    js = (
+        "(function(lim){"
+        " const imgs = Array.from(document.querySelectorAll('img')).map(im => {"
+        "  const r = im.getBoundingClientRect();"
+        "  const alt = im.getAttribute('alt');"
+        "  return {"
+        "   src: im.currentSrc || im.getAttribute('src') || '',"
+        "   alt: alt || '', missing_alt: alt === null,"
+        "   complete: !!im.complete,"
+        "   natural_width: im.naturalWidth || 0, natural_height: im.naturalHeight || 0,"
+        "   rendered_width: Math.round(r.width), rendered_height: Math.round(r.height),"
+        "   broken: !!im.complete && im.naturalWidth === 0"
+        "  };"
+        " });"
+        " const canvases = Array.from(document.querySelectorAll('canvas')).map(c => ({id: c.id || '', width: c.width, height: c.height}));"
+        " return {"
+        "  image_count: imgs.length,"
+        "  broken_count: imgs.filter(x => x.broken).length,"
+        "  missing_alt_count: imgs.filter(x => x.missing_alt).length,"
+        "  svg_count: document.querySelectorAll('svg').length,"
+        "  video_count: document.querySelectorAll('video').length,"
+        "  audio_count: document.querySelectorAll('audio').length,"
+        "  canvas_count: canvases.length,"
+        "  images: imgs.slice(0, lim),"
+        "  canvases: canvases.slice(0, lim)"
+        " };"
+        f"}})({int(limit)})"
+    )
+    val = _cdp_eval(client, js, "media failed") or {}
+    return {**resolved, "target": url, **val}
+
+
+def _observe_fonts(resolved, client, url) -> dict:
+    """Inspect document.fonts status and computed font-family usage."""
+    js = (
+        "(async function(){"
+        " if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) {} }"
+        " const faces = Array.from(document.fonts || []).map(f => ({"
+        "  family: f.family, status: f.status, weight: f.weight, style: f.style"
+        " }));"
+        " const used = [];"
+        " const seen = new Set();"
+        " for (const el of Array.from(document.querySelectorAll('body,h1,h2,h3,p,a,button,input')).slice(0, 200)) {"
+        "  const ff = window.getComputedStyle(el).fontFamily;"
+        "  if (ff && !seen.has(ff)) { seen.add(ff); used.push(ff); }"
+        " }"
+        " return {"
+        "  face_count: faces.length,"
+        "  loaded_count: faces.filter(f => f.status === 'loaded').length,"
+        "  faces, used_families: used"
+        " };"
+        "})()"
+    )
+    val = _cdp_eval(client, js, "fonts failed") or {}
+    return {**resolved, "target": url, **val}
+
+
+def _observe_headers(resolved, client, url, navigation) -> dict:
+    """Extract main document HTTP status, protocol, and response headers from CDP events."""
+    doc_ev = None
+    for ev in client.events:
+        if ev.get("method") != "Network.responseReceived":
+            continue
+        p = ev.get("params", {})
+        if p.get("type") == "Document" and p.get("frameId") == navigation.get("frameId"):
+            doc_ev = p
+    if doc_ev is None:
+        for ev in client.events:
+            if ev.get("method") == "Network.responseReceived" and ev.get("params", {}).get("type") == "Document":
+                doc_ev = ev.get("params", {})
+                break
+    resp = (doc_ev or {}).get("response") or {}
+    headers = {str(k).lower(): str(v) for k, v in (resp.get("headers") or {}).items()}
+    return {
+        **resolved,
+        "target": url,
+        "document_url": resp.get("url", url),
+        "status": resp.get("status"),
+        "status_text": resp.get("statusText", ""),
+        "mime_type": resp.get("mimeType", ""),
+        "protocol": resp.get("protocol", ""),
+        "headers": headers,
+    }
+
+
+_DEFAULT_STYLE_PROPS = (
+    "display", "position", "width", "height", "margin", "padding",
+    "color", "backgroundColor", "fontSize", "fontFamily", "visibility", "opacity", "zIndex",
+)
+
+
+def _observe_query(resolved, client, url, selector: str, limit: int) -> dict:
+    """Query DOM elements matching ``selector`` with attributes, text, visibility, and rect."""
+    js = (
+        "(function(sel, lim){"
+        " const all = Array.from(document.querySelectorAll(sel));"
+        " const elements = all.slice(0, lim).map((el, index) => {"
+        "  const r = el.getBoundingClientRect();"
+        "  const attrs = {};"
+        "  for (const a of Array.from(el.attributes)) { attrs[a.name] = a.value; }"
+        "  const visible = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);"
+        "  return {"
+        "   index,"
+        "   tag: el.tagName.toLowerCase(),"
+        "   id: el.id || '',"
+        "   classes: Array.from(el.classList || []),"
+        "   attrs,"
+        "   text: (el.textContent || '').trim().slice(0, 200),"
+        "   visible,"
+        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height}"
+        "  };"
+        " });"
+        " return {matched: all.length, elements};"
+        f"}})({json.dumps(selector)}, {int(limit)})"
+    )
+    val = _cdp_eval(client, js, "query failed") or {}
+    return {
+        **resolved,
+        "target": url,
+        "selector": selector,
+        "matched": int(val.get("matched", 0)),
+        "elements": val.get("elements", []),
+    }
+
+
+def _observe_style(resolved, client, url, selector: str, props, limit: int) -> dict:
+    """Inspect computed styles and bounding rects for elements matching ``selector``."""
+    prop_list = [p.strip() for p in (props or _DEFAULT_STYLE_PROPS) if p and p.strip()]
+    if not prop_list:
+        prop_list = list(_DEFAULT_STYLE_PROPS)
+    js = (
+        "(function(sel, propNames, lim){"
+        " const all = Array.from(document.querySelectorAll(sel));"
+        " const elements = all.slice(0, lim).map((el, index) => {"
+        "  const cs = window.getComputedStyle(el);"
+        "  const r = el.getBoundingClientRect();"
+        "  const computed = {};"
+        "  for (const p of propNames) { computed[p] = cs[p] !== undefined ? cs[p] : cs.getPropertyValue(p); }"
+        "  return {"
+        "   index,"
+        "   tag: el.tagName.toLowerCase(),"
+        "   id: el.id || '',"
+        "   classes: Array.from(el.classList || []),"
+        "   inline_style: el.getAttribute('style') || '',"
+        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height},"
+        "   computed"
+        "  };"
+        " });"
+        " return {matched: all.length, elements};"
+        f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
+    )
+    val = _cdp_eval(client, js, "style failed") or {}
+    return {
+        **resolved,
+        "target": url,
+        "selector": selector,
+        "properties": prop_list,
+        "matched": int(val.get("matched", 0)),
+        "elements": val.get("elements", []),
+    }
+
+
 # Passive event views precede CDP queries, and arbitrary JavaScript is always last.
 _CHROME_DEFAULT_CHECKS = ("console", "net", "security", "layout", "a11y", "storage")
-_CHROME_CHECKS = (*_CHROME_DEFAULT_CHECKS, "frames", "eval")
+_CHROME_CHECKS = (*_CHROME_DEFAULT_CHECKS, "frames", "perf", "links", "forms", "meta", "media", "fonts", "headers", "query", "style", "eval")
 _CHROME_DOMAINS = {
     "console": ("Runtime", "Log"),
     "net": ("Network",),
@@ -5699,44 +5993,110 @@ _CHROME_DOMAINS = {
     "a11y": ("Accessibility",),
     "storage": ("Network", "Runtime"),
     "frames": (),  # Page is enabled by _cdp_navigate.
+    "perf": ("Performance", "Runtime"),
+    "links": ("Runtime",),
+    "forms": ("Runtime",),
+    "meta": ("Runtime",),
+    "media": ("Runtime",),
+    "fonts": ("Runtime",),
+    "headers": ("Network",),
+    "query": ("Runtime",),
+    "style": ("Runtime",),
     "eval": ("Runtime",),
 }
 
 
-def _chrome_observations(target, checks, *, viewport=None, expression=None, role="", limit=200,
-                         budget_ms=None, timeout_s=30.0, executable=None, no_sandbox=False) -> dict:
-    """One fresh profile, page and navigation for all selected observations."""
+def _validate_observation_options(checks, *, viewport=None, device="", expression=None, limit=200,
+                                  link_kind="all", selector=None, budget_ms=None, timeout_s=30.0):
     checks = tuple(checks)
     if not checks or len(set(checks)) != len(checks) or set(checks) - set(_CHROME_CHECKS):
         raise ValueError("checks must be a nonempty selection of distinct Chromium observations")
     if ("eval" in checks) != (expression is not None):
         raise ValueError("eval requires an expression and an expression requires eval")
+    needs_selector = bool(set(checks) & {"query", "style"})
+    if needs_selector != (selector is not None):
+        raise ValueError("query/style require selector and selector requires query or style")
     if not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ValueError("timeout-s must be finite and positive")
     if budget_ms is not None and budget_ms < 0:
         raise ValueError("budget-ms must be nonnegative")
-    if "a11y" in checks and limit < 1:
+    if set(checks) & {"a11y", "links", "media", "query", "style"} and limit < 1:
         raise ValueError("limit must be positive")
-    if viewport is not None and min(viewport) < 1:
+    if "links" in checks and link_kind not in ("all", "a", "link", "script", "img"):
+        raise ValueError("kind must be one of: all, a, link, script, img")
+    device_profile = None
+    if device:
+        device_profile = _resolve_emulate_profile(
+            device,
+            width=viewport[0] if viewport is not None else None,
+            height=viewport[1] if viewport is not None else None,
+        )
+    elif viewport is not None and min(viewport) < 1:
         raise ValueError("width and height must be positive")
-
-    url = _chromium_target(target)
     selected = [name for name in _CHROME_CHECKS if name in checks]
+    return selected, device_profile
+
+
+def _run_observations_on_client(resolved, client, url, selected, *, viewport=None, device_profile=None,
+                                expression=None, role="", limit=200, link_kind="all", selector=None,
+                                style_props=None, budget_ms=None, timeout_s=30.0) -> dict:
+    layout_viewport = viewport
+    if device_profile is not None:
+        _dev_name, eff_w, eff_h, eff_scale, eff_mobile, eff_ua = device_profile
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(eff_w),
+            "height": int(eff_h),
+            "deviceScaleFactor": float(eff_scale),
+            "mobile": bool(eff_mobile),
+        })
+        if eff_mobile:
+            client.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        if eff_ua:
+            client.call("Emulation.setUserAgentOverride", {"userAgent": eff_ua})
+        layout_viewport = (eff_w, eff_h)
+    elif viewport is not None:
+        width, height = viewport
+        _cdp_viewport(client, width, height)
+    for domain in dict.fromkeys(domain for name in selected for domain in _CHROME_DOMAINS[name]):
+        client.call(f"{domain}.enable")
+    navigation = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+    observers = {
+        "console": _observe_console, "net": _observe_net, "security": _observe_security,
+        "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
+        "frames": _observe_frames, "perf": _observe_perf, "links": _observe_links,
+        "forms": _observe_forms, "meta": _observe_meta, "media": _observe_media,
+        "fonts": _observe_fonts, "headers": _observe_headers, "query": _observe_query,
+        "style": _observe_style, "eval": _observe_eval,
+    }
+    extra = {
+        "security": (navigation,),
+        "layout": layout_viewport,
+        "a11y": (role.strip().casefold(), limit),
+        "links": (link_kind, limit),
+        "media": (limit,),
+        "headers": (navigation,),
+        "query": (selector, limit),
+        "style": (selector, style_props, limit),
+        "eval": (expression,),
+    }
+    return {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
+
+
+def _chrome_observations(target, checks, *, viewport=None, device="", expression=None, role="", limit=200,
+                         link_kind="all", selector=None, style_props=None, budget_ms=None,
+                         timeout_s=30.0, executable=None, no_sandbox=False) -> dict:
+    """One fresh profile, page and navigation for all selected observations."""
+    selected, device_profile = _validate_observation_options(
+        checks, viewport=viewport, device=device, expression=expression, limit=limit,
+        link_kind=link_kind, selector=selector, budget_ms=budget_ms, timeout_s=timeout_s,
+    )
+    url = _chromium_target(target)
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        if viewport is not None:
-            width, height = viewport
-            _cdp_viewport(client, width, height)
-        for domain in dict.fromkeys(domain for name in selected for domain in _CHROME_DOMAINS[name]):
-            client.call(f"{domain}.enable")
-        navigation = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        observers = {
-            "console": _observe_console, "net": _observe_net, "security": _observe_security,
-            "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
-            "frames": _observe_frames, "eval": _observe_eval,
-        }
-        extra = {"security": (navigation,), "layout": viewport, "a11y": (role.strip().casefold(), limit), "eval": (expression,)}
-        result = {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
-        return result
+        return _run_observations_on_client(
+            resolved, client, url, selected, viewport=viewport, device_profile=device_profile,
+            expression=expression, role=role, limit=limit, link_kind=link_kind,
+            selector=selector, style_props=style_props, budget_ms=budget_ms, timeout_s=timeout_s,
+        )
 
 
 def chrome_inspect(
@@ -5744,27 +6104,98 @@ def chrome_inspect(
     *,
     checks: tuple[str, ...] | None = None,
     expression: str | None = None,
-    width: int = 1280,
-    height: int = 720,
+    width: int | None = None,
+    height: int | None = None,
+    device: str = "",
     role: str = "",
     limit: int = 200,
+    link_kind: str = "all",
+    selector: str | None = None,
+    style_props: tuple[str, ...] | list[str] | None = None,
     budget_ms: int = 200,
     timeout_s: float = 30.0,
     executable: Path | None = None,
     no_sandbox: bool = False,
 ) -> dict:
-    """Observe one document at one viewport and budget, evaluating optional JS last.
+    """Observe one document at one viewport or device preset, evaluating optional JS last.
 
     Default: console, net, security, layout, a11y and storage, plus optional eval.
-    Select frames explicitly for the currently attached page frame tree.
-    Use independent calls for different URLs, viewports or observation budgets.
+    Select frames, perf, links, forms, meta, media, fonts, headers, query or style explicitly.
     Heap and timing counters describe the chosen measurement, and may vary by domain.
     """
     if checks is None:
         checks = (*_CHROME_DEFAULT_CHECKS, "eval") if expression is not None else _CHROME_DEFAULT_CHECKS
-    return _chrome_observations(target, checks, viewport=(width, height), expression=expression,
-                                role=role, limit=limit, budget_ms=budget_ms, timeout_s=timeout_s,
-                                executable=executable, no_sandbox=no_sandbox)
+    if device:
+        viewport = (width, height) if (width is not None or height is not None) else None
+    else:
+        viewport = (1280 if width is None else width, 720 if height is None else height)
+    return _chrome_observations(
+        target, checks, viewport=viewport, device=device, expression=expression,
+        role=role, limit=limit, link_kind=link_kind, selector=selector, style_props=style_props,
+        budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+    )
+
+
+def chrome_inspect_batch(
+    targets,
+    *,
+    checks: tuple[str, ...] | None = None,
+    site_root: Path | None = None,
+    expression: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    device: str = "",
+    role: str = "",
+    limit: int = 200,
+    link_kind: str = "all",
+    selector: str | None = None,
+    style_props: tuple[str, ...] | list[str] | None = None,
+    budget_ms: int = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> list[dict]:
+    """Inspect multiple pages/URLs in one Chromium launch with isolated contexts per target."""
+    if isinstance(targets, (str, bytes)) or not isinstance(targets, (list, tuple)) or not targets:
+        raise ValueError("provide a nonempty sequence of HTML files or URLs")
+    if checks is None:
+        checks = (*_CHROME_DEFAULT_CHECKS, "eval") if expression is not None else _CHROME_DEFAULT_CHECKS
+    if device:
+        viewport = (width, height) if (width is not None or height is not None) else None
+    else:
+        viewport = (1280 if width is None else width, 720 if height is None else height)
+    selected, device_profile = _validate_observation_options(
+        checks, viewport=viewport, device=device, expression=expression, limit=limit,
+        link_kind=link_kind, selector=selector, budget_ms=budget_ms, timeout_s=timeout_s,
+    )
+    root = Path(site_root).resolve(strict=True) if site_root is not None else None
+    prepared = []
+    for target in targets:
+        if root is None:
+            prepared.append((_chromium_target(str(target)), None))
+        else:
+            path = Path(target).resolve(strict=True)
+            if not path.is_file():
+                raise ValueError("inspect target must be a regular file")
+            prepared.append((urllib.parse.quote(path.relative_to(root).as_posix(), safe="/"), path))
+    with contextlib.ExitStack() as stack:
+        base = stack.enter_context(serve_static(root)) if root is not None else None
+        resolved, browser = stack.enter_context(_open_cdp_page(
+            executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s, browser=True))
+        rows: list[dict] = []
+        for target_entry, local_file in prepared:
+            url = base + "/" + target_entry if base is not None else target_entry
+            with _isolated_preview_page(browser, timeout_s=timeout_s) as client:
+                obs = _run_observations_on_client(
+                    resolved, client, url, selected, viewport=viewport, device_profile=device_profile,
+                    expression=expression, role=role, limit=limit, link_kind=link_kind,
+                    selector=selector, style_props=style_props, budget_ms=budget_ms, timeout_s=timeout_s,
+                )
+            row = {"target": url, **obs}
+            if local_file is not None:
+                row["html_path"] = str(local_file)
+            rows.append(row)
+        return rows
 
 
 def chrome_console(
@@ -6130,12 +6561,6 @@ def chrome_preview_batch(targets, *, site_root=None, site_roots=None, output_dir
         return rows
 
 
-_DEFAULT_STYLE_PROPS = (
-    "display", "position", "width", "height", "margin", "padding",
-    "color", "backgroundColor", "fontSize", "fontFamily", "visibility", "opacity", "zIndex",
-)
-
-
 def chrome_query(
     target: str,
     selector: str,
@@ -6149,45 +6574,10 @@ def chrome_query(
     no_sandbox: bool = False,
 ) -> dict:
     """Query DOM elements matching ``selector`` via CDP with attributes, text, visibility, and rect."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    if min(width, height) < 1:
-        raise ValueError("width and height must be positive")
-    url = _chromium_target(target)
-    js = (
-        "(function(sel, lim){"
-        " const all = Array.from(document.querySelectorAll(sel));"
-        " const elements = all.slice(0, lim).map((el, index) => {"
-        "  const r = el.getBoundingClientRect();"
-        "  const attrs = {};"
-        "  for (const a of Array.from(el.attributes)) { attrs[a.name] = a.value; }"
-        "  const visible = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);"
-        "  return {"
-        "   index,"
-        "   tag: el.tagName.toLowerCase(),"
-        "   id: el.id || '',"
-        "   classes: Array.from(el.classList || []),"
-        "   attrs,"
-        "   text: (el.textContent || '').trim().slice(0, 200),"
-        "   visible,"
-        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height}"
-        "  };"
-        " });"
-        " return {matched: all.length, elements};"
-        f"}})({json.dumps(selector)}, {int(limit)})"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        _cdp_viewport(client, width, height)
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "query failed") or {}
-        return {
-            **resolved,
-            "target": url,
-            "selector": selector,
-            "matched": int(val.get("matched", 0)),
-            "elements": val.get("elements", []),
-        }
+    return _chrome_observations(
+        target, ("query",), viewport=(width, height), selector=selector, limit=limit,
+        budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+    )["query"]
 
 
 def chrome_style(
@@ -6204,48 +6594,10 @@ def chrome_style(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect computed styles and bounding rects for elements matching ``selector`` via CDP."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    if min(width, height) < 1:
-        raise ValueError("width and height must be positive")
-    prop_list = [p.strip() for p in (props or _DEFAULT_STYLE_PROPS) if p and p.strip()]
-    if not prop_list:
-        prop_list = list(_DEFAULT_STYLE_PROPS)
-    url = _chromium_target(target)
-    js = (
-        "(function(sel, propNames, lim){"
-        " const all = Array.from(document.querySelectorAll(sel));"
-        " const elements = all.slice(0, lim).map((el, index) => {"
-        "  const cs = window.getComputedStyle(el);"
-        "  const r = el.getBoundingClientRect();"
-        "  const computed = {};"
-        "  for (const p of propNames) { computed[p] = cs[p] !== undefined ? cs[p] : cs.getPropertyValue(p); }"
-        "  return {"
-        "   index,"
-        "   tag: el.tagName.toLowerCase(),"
-        "   id: el.id || '',"
-        "   classes: Array.from(el.classList || []),"
-        "   inline_style: el.getAttribute('style') || '',"
-        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height},"
-        "   computed"
-        "  };"
-        " });"
-        " return {matched: all.length, elements};"
-        f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        _cdp_viewport(client, width, height)
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "style failed") or {}
-        return {
-            **resolved,
-            "target": url,
-            "selector": selector,
-            "properties": prop_list,
-            "matched": int(val.get("matched", 0)),
-            "elements": val.get("elements", []),
-        }
+    return _chrome_observations(
+        target, ("style",), viewport=(width, height), selector=selector, style_props=props,
+        limit=limit, budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+    )["style"]
 
 
 def chrome_perf(
@@ -6257,36 +6609,8 @@ def chrome_perf(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect CDP ``Performance.getMetrics`` and navigation/resource timing without Playwright."""
-    url = _chromium_target(target)
-    js = (
-        "(function(){"
-        " const nav = (performance.getEntriesByType('navigation') || [])[0];"
-        " const resources = performance.getEntriesByType('resource') || [];"
-        " return {"
-        "  navigation: nav ? {"
-        "   dom_interactive_ms: Math.round(nav.domInteractive * 100) / 100,"
-        "   dom_content_loaded_ms: Math.round(nav.domContentLoadedEventEnd * 100) / 100,"
-        "   load_event_ms: Math.round(nav.loadEventEnd * 100) / 100,"
-        "   transfer_size: nav.transferSize || 0"
-        "  } : null,"
-        "  resource_count: resources.length"
-        " };"
-        "})()"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Performance.enable")
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        metrics_raw = client.call("Performance.getMetrics").get("metrics", [])
-        metrics = {m["name"]: m["value"] for m in metrics_raw if "name" in m and "value" in m}
-        timing = _cdp_eval(client, js, "perf failed") or {}
-        return {
-            **resolved,
-            "target": url,
-            "metrics": metrics,
-            "navigation": timing.get("navigation"),
-            "resource_count": int(timing.get("resource_count", 0)),
-        }
+    return _chrome_observations(target, ("perf",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["perf"]
 
 
 def chrome_links(
@@ -6300,46 +6624,9 @@ def chrome_links(
     no_sandbox: bool = False,
 ) -> dict:
     """Extract links and asset URLs (a, link, script, img) via CDP without Playwright."""
-    if kind not in ("all", "a", "link", "script", "img"):
-        raise ValueError("kind must be one of: all, a, link, script, img")
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    url = _chromium_target(target)
-    js = (
-        "(function(kind, lim){"
-        " const origin = window.location.origin;"
-        " const specs = ["
-        "  ['a', 'a[href]', el => el.href || el.getAttribute('href') || '', el => (el.textContent || '').trim().slice(0, 120)],"
-        "  ['link', 'link[href]', el => el.href || el.getAttribute('href') || '', el => el.rel || ''],"
-        "  ['script', 'script[src]', el => el.src || el.getAttribute('src') || '', el => el.type || ''],"
-        "  ['img', 'img[src]', el => el.src || el.getAttribute('src') || '', el => (el.alt || '').trim().slice(0, 120)]"
-        " ];"
-        " const items = [];"
-        " for (const [k, sel, getUrl, getLabel] of specs) {"
-        "  if (kind !== 'all' && kind !== k) continue;"
-        "  for (const el of Array.from(document.querySelectorAll(sel))) {"
-        "   const resolved = getUrl(el);"
-        "   let external = false;"
-        "   try { external = origin !== 'null' && resolved.startsWith('http') && new URL(resolved).origin !== origin; } catch (e) {}"
-        "   items.push({kind: k, url: resolved, label: getLabel(el), external});"
-        "  }"
-        " }"
-        " return {total: items.length, items: items.slice(0, lim)};"
-        f"}})({json.dumps(kind)}, {int(limit)})"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "links failed") or {}
-        items = val.get("items", [])
-        return {
-            **resolved,
-            "target": url,
-            "kind": kind,
-            "total": int(val.get("total", len(items))),
-            "external_count": sum(1 for item in items if item.get("external")),
-            "items": items,
-        }
+    return _chrome_observations(target, ("links",), link_kind=kind, limit=limit,
+                                budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["links"]
 
 
 def chrome_forms(
@@ -6351,45 +6638,8 @@ def chrome_forms(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect forms and input controls (labels, placeholders, required, disabled) via CDP."""
-    url = _chromium_target(target)
-    js = (
-        "(function(){"
-        " const labelFor = {};"
-        " for (const lb of Array.from(document.querySelectorAll('label[for]'))) {"
-        "  labelFor[lb.getAttribute('for')] = (lb.textContent || '').trim();"
-        " }"
-        " const fieldInfo = el => {"
-        "  const tag = el.tagName.toLowerCase();"
-        "  const id = el.id || '';"
-        "  const wrapLabel = el.closest('label');"
-        "  const label = (el.getAttribute('aria-label') || (id && labelFor[id]) || (wrapLabel ? wrapLabel.textContent : '') || '').trim();"
-        "  const type = tag === 'input' ? (el.getAttribute('type') || 'text') : tag;"
-        "  const placeholder = el.getAttribute('placeholder') || '';"
-        "  return {"
-        "   tag, type, id, name: el.getAttribute('name') || '',"
-        "   placeholder, label, required: !!el.required, disabled: !!el.disabled,"
-        "   missing_label: !label && !['hidden', 'submit', 'button', 'reset'].includes(type),"
-        "   missing_placeholder: ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'textarea'].includes(type) && !placeholder"
-        "  };"
-        " };"
-        " const forms = Array.from(document.querySelectorAll('form')).map((f, index) => ({"
-        "  index, id: f.id || '', action: f.getAttribute('action') || '', method: (f.getAttribute('method') || 'get').toLowerCase(),"
-        "  fields: Array.from(f.querySelectorAll('input, select, textarea, button')).map(fieldInfo)"
-        " }));"
-        " const allFields = Array.from(document.querySelectorAll('input, select, textarea, button')).map(fieldInfo);"
-        " return {"
-        "  form_count: forms.length, forms,"
-        "  field_count: allFields.length, fields: allFields,"
-        "  missing_label_count: allFields.filter(x => x.missing_label).length,"
-        "  missing_placeholder_count: allFields.filter(x => x.missing_placeholder).length"
-        " };"
-        "})()"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "forms failed") or {}
-        return {**resolved, "target": url, **val}
+    return _chrome_observations(target, ("forms",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["forms"]
 
 
 def chrome_meta(
@@ -6401,32 +6651,8 @@ def chrome_meta(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect document metadata (title, lang, meta tags, canonical, icon, heading outline) via CDP."""
-    url = _chromium_target(target)
-    js = (
-        "(function(){"
-        " const metas = {};"
-        " for (const m of Array.from(document.querySelectorAll('meta'))) {"
-        "  const k = m.getAttribute('name') || m.getAttribute('property') || m.getAttribute('http-equiv');"
-        "  if (k) metas[k] = m.getAttribute('content') || '';"
-        " }"
-        " const canonical = (document.querySelector('link[rel=\"canonical\"]') || {}).href || '';"
-        " const icon = (document.querySelector('link[rel~=\"icon\"]') || {}).href || '';"
-        " const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6')).slice(0, 100).map(h => ({"
-        "  level: Number(h.tagName.slice(1)), text: (h.textContent || '').trim().slice(0, 160)"
-        " }));"
-        " return {"
-        "  title: document.title || '',"
-        "  lang: document.documentElement ? (document.documentElement.getAttribute('lang') || '') : '',"
-        "  charset: document.characterSet || '',"
-        "  canonical, icon, metas, headings"
-        " };"
-        "})()"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "meta failed") or {}
-        return {**resolved, "target": url, **val}
+    return _chrome_observations(target, ("meta",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["meta"]
 
 
 def chrome_media(
@@ -6439,42 +6665,8 @@ def chrome_media(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect images, SVGs, video/audio, and canvas elements (natural size, broken, missing alt) via CDP."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    url = _chromium_target(target)
-    js = (
-        "(function(lim){"
-        " const imgs = Array.from(document.querySelectorAll('img')).map(im => {"
-        "  const r = im.getBoundingClientRect();"
-        "  const alt = im.getAttribute('alt');"
-        "  return {"
-        "   src: im.currentSrc || im.getAttribute('src') || '',"
-        "   alt: alt || '', missing_alt: alt === null,"
-        "   complete: !!im.complete,"
-        "   natural_width: im.naturalWidth || 0, natural_height: im.naturalHeight || 0,"
-        "   rendered_width: Math.round(r.width), rendered_height: Math.round(r.height),"
-        "   broken: !!im.complete && im.naturalWidth === 0"
-        "  };"
-        " });"
-        " const canvases = Array.from(document.querySelectorAll('canvas')).map(c => ({id: c.id || '', width: c.width, height: c.height}));"
-        " return {"
-        "  image_count: imgs.length,"
-        "  broken_count: imgs.filter(x => x.broken).length,"
-        "  missing_alt_count: imgs.filter(x => x.missing_alt).length,"
-        "  svg_count: document.querySelectorAll('svg').length,"
-        "  video_count: document.querySelectorAll('video').length,"
-        "  audio_count: document.querySelectorAll('audio').length,"
-        "  canvas_count: canvases.length,"
-        "  images: imgs.slice(0, lim),"
-        "  canvases: canvases.slice(0, lim)"
-        " };"
-        f"}})({int(limit)})"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "media failed") or {}
-        return {**resolved, "target": url, **val}
+    return _chrome_observations(target, ("media",), limit=limit, budget_ms=budget_ms,
+                                timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox)["media"]
 
 
 def chrome_fonts(
@@ -6486,31 +6678,8 @@ def chrome_fonts(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect ``document.fonts`` status and computed font-family usage via CDP."""
-    url = _chromium_target(target)
-    js = (
-        "(async function(){"
-        " if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) {} }"
-        " const faces = Array.from(document.fonts || []).map(f => ({"
-        "  family: f.family, status: f.status, weight: f.weight, style: f.style"
-        " }));"
-        " const used = [];"
-        " const seen = new Set();"
-        " for (const el of Array.from(document.querySelectorAll('body,h1,h2,h3,p,a,button,input')).slice(0, 200)) {"
-        "  const ff = window.getComputedStyle(el).fontFamily;"
-        "  if (ff && !seen.has(ff)) { seen.add(ff); used.push(ff); }"
-        " }"
-        " return {"
-        "  face_count: faces.length,"
-        "  loaded_count: faces.filter(f => f.status === 'loaded').length,"
-        "  faces, used_families: used"
-        " };"
-        "})()"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "fonts failed") or {}
-        return {**resolved, "target": url, **val}
+    return _chrome_observations(target, ("fonts",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["fonts"]
 
 
 _PROBE_KINDS = ("card-heights", "glyphs", "fetch-failure", "hash-cycle")
@@ -6613,34 +6782,8 @@ def chrome_headers(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect main document HTTP status, protocol, and response headers via CDP."""
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Network.enable")
-        nav = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        doc_ev = None
-        for ev in client.events:
-            if ev.get("method") != "Network.responseReceived":
-                continue
-            p = ev.get("params", {})
-            if p.get("type") == "Document" and p.get("frameId") == nav.get("frameId"):
-                doc_ev = p
-        if doc_ev is None:
-            for ev in client.events:
-                if ev.get("method") == "Network.responseReceived" and ev.get("params", {}).get("type") == "Document":
-                    doc_ev = ev.get("params", {})
-                    break
-        resp = (doc_ev or {}).get("response") or {}
-        headers = {str(k).lower(): str(v) for k, v in (resp.get("headers") or {}).items()}
-        return {
-            **resolved,
-            "target": url,
-            "document_url": resp.get("url", url),
-            "status": resp.get("status"),
-            "status_text": resp.get("statusText", ""),
-            "mime_type": resp.get("mimeType", ""),
-            "protocol": resp.get("protocol", ""),
-            "headers": headers,
-        }
+    return _chrome_observations(target, ("headers",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["headers"]
 
 
 def _v8_script_coverage(functions: list[dict]) -> tuple[int, int]:
@@ -7300,7 +7443,41 @@ def chrome_act(
         }
 
 
-def chrome_cli(argv: list[str]) -> int:
+def _chrome_runtime_args(parser, *, budget=None, describe_budget=False):
+    """Common standard-library CDP runtime options, kept in their CLI order."""
+    if describe_budget:
+        parser.add_argument("--budget-ms", type=int, help="virtual time budget in milliseconds")
+    else:
+        parser.add_argument("--budget-ms", type=int, default=budget)
+    parser.add_argument("--timeout-s", type=float, default=30.0)
+    parser.add_argument("--executable", type=Path)
+    parser.add_argument("--no-sandbox", action="store_true")
+
+
+def _chrome_viewport_args(parser):
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+
+
+def _chrome_target_arg(parser):
+    parser.add_argument("target", help="URL or local HTML file path")
+
+
+def _chrome_observation_parser(sub, name, help_text, *, budget=None, viewport=False, fail=False, arguments=()):
+    """Declare a single-page observation without repeating target, runtime and output flags."""
+    parser = sub.add_parser(name, help=help_text)
+    _chrome_target_arg(parser)
+    for option, spec in arguments:
+        parser.add_argument(option, **spec)
+    if viewport:
+        _chrome_viewport_args(parser)
+    _chrome_runtime_args(parser, budget=budget)
+    if fail:
+        parser.add_argument("--fail-on-error", action="store_true")
+    parser.add_argument("--json", action="store_true")
+
+
+def _chrome_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
 
@@ -7310,93 +7487,48 @@ def chrome_cli(argv: list[str]) -> int:
 
     for name, need_out in (("dom", False), ("shot", True), ("pdf", True)):
         p = sub.add_parser(name, help=f"run Chromium --{'dump-dom' if name == 'dom' else 'screenshot' if name == 'shot' else 'print-to-pdf'}")
-        p.add_argument("target", help="URL or local HTML file path")
+        _chrome_target_arg(p)
         p.add_argument("--out", type=Path, required=need_out, help="output file path")
         if name == "shot":
-            p.add_argument("--width", type=int, default=1280)
-            p.add_argument("--height", type=int, default=720)
-        p.add_argument("--budget-ms", type=int, help="virtual time budget in milliseconds")
-        p.add_argument("--timeout-s", type=float, default=30.0)
-        p.add_argument("--executable", type=Path)
-        p.add_argument("--no-sandbox", action="store_true")
+            _chrome_viewport_args(p)
+        _chrome_runtime_args(p, describe_budget=True)
         if name != "dom":
             p.add_argument("--json", action="store_true")
 
     p_eval = sub.add_parser("eval", help="evaluate one JS expression in Chromium via CDP without Playwright")
-    p_eval.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_eval)
     p_eval.add_argument("expression", help="JavaScript expression to evaluate")
-    p_eval.add_argument("--budget-ms", type=int)
-    p_eval.add_argument("--timeout-s", type=float, default=30.0)
-    p_eval.add_argument("--executable", type=Path)
-    p_eval.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_eval)
     p_eval.add_argument("--json", action="store_true")
 
-    p_con = sub.add_parser("console", help="collect console logs and uncaught JS exceptions via CDP without Playwright")
-    p_con.add_argument("target", help="URL or local HTML file path")
-    p_con.add_argument("--budget-ms", type=int, default=200)
-    p_con.add_argument("--timeout-s", type=float, default=30.0)
-    p_con.add_argument("--executable", type=Path)
-    p_con.add_argument("--no-sandbox", action="store_true")
-    p_con.add_argument("--fail-on-error", action="store_true")
-    p_con.add_argument("--json", action="store_true")
+    _chrome_observation_parser(sub, "console", "collect console logs and uncaught JS exceptions via CDP without Playwright",
+                               budget=200, fail=True)
+    _chrome_observation_parser(sub, "layout", "inspect layout size, overflow, and metrics via CDP without Playwright", viewport=True)
+    _chrome_observation_parser(sub, "a11y", "extract named accessibility tree nodes via CDP without Playwright", arguments=(
+        ("--role", {"default": "", "help": "filter by ARIA role (e.g. button, link, heading)"}),
+        ("--limit", {"type": int, "default": 200}),
+    ))
+    _chrome_observation_parser(sub, "net", "inspect network requests, statuses, and load failures via CDP without Playwright",
+                               budget=200, fail=True)
+    _chrome_observation_parser(sub, "security", "inspect TLS certificate details and SecurityState via CDP without Playwright")
+    _chrome_observation_parser(sub, "storage", "inspect cookie metadata (values redacted) and storage keys via CDP")
 
-    p_lay = sub.add_parser("layout", help="inspect layout size, overflow, and metrics via CDP without Playwright")
-    p_lay.add_argument("target", help="URL or local HTML file path")
-    p_lay.add_argument("--width", type=int, default=1280)
-    p_lay.add_argument("--height", type=int, default=720)
-    p_lay.add_argument("--budget-ms", type=int)
-    p_lay.add_argument("--timeout-s", type=float, default=30.0)
-    p_lay.add_argument("--executable", type=Path)
-    p_lay.add_argument("--no-sandbox", action="store_true")
-    p_lay.add_argument("--json", action="store_true")
-
-    p_a11y = sub.add_parser("a11y", help="extract named accessibility tree nodes via CDP without Playwright")
-    p_a11y.add_argument("target", help="URL or local HTML file path")
-    p_a11y.add_argument("--role", default="", help="filter by ARIA role (e.g. button, link, heading)")
-    p_a11y.add_argument("--limit", type=int, default=200)
-    p_a11y.add_argument("--budget-ms", type=int)
-    p_a11y.add_argument("--timeout-s", type=float, default=30.0)
-    p_a11y.add_argument("--executable", type=Path)
-    p_a11y.add_argument("--no-sandbox", action="store_true")
-    p_a11y.add_argument("--json", action="store_true")
-
-    p_net = sub.add_parser("net", help="inspect network requests, statuses, and load failures via CDP without Playwright")
-    p_net.add_argument("target", help="URL or local HTML file path")
-    p_net.add_argument("--budget-ms", type=int, default=200)
-    p_net.add_argument("--timeout-s", type=float, default=30.0)
-    p_net.add_argument("--executable", type=Path)
-    p_net.add_argument("--no-sandbox", action="store_true")
-    p_net.add_argument("--fail-on-error", action="store_true")
-    p_net.add_argument("--json", action="store_true")
-
-    p_sec = sub.add_parser("security", help="inspect TLS certificate details and SecurityState via CDP without Playwright")
-    p_sec.add_argument("target", help="URL or local HTML file path")
-    p_sec.add_argument("--budget-ms", type=int)
-    p_sec.add_argument("--timeout-s", type=float, default=30.0)
-    p_sec.add_argument("--executable", type=Path)
-    p_sec.add_argument("--no-sandbox", action="store_true")
-    p_sec.add_argument("--json", action="store_true")
-
-    p_stg = sub.add_parser("storage", help="inspect cookie metadata (values redacted) and storage keys via CDP")
-    p_stg.add_argument("target", help="URL or local HTML file path")
-    p_stg.add_argument("--budget-ms", type=int)
-    p_stg.add_argument("--timeout-s", type=float, default=30.0)
-    p_stg.add_argument("--executable", type=Path)
-    p_stg.add_argument("--no-sandbox", action="store_true")
-    p_stg.add_argument("--json", action="store_true")
-
-    p_inspect = sub.add_parser("inspect", help="share one Chromium navigation across selected CDP observations")
-    p_inspect.add_argument("target", help="URL or local HTML file path")
+    p_inspect = sub.add_parser("inspect", help="share one Chromium launch across selected CDP observations and targets")
+    p_inspect.add_argument("target", nargs="+", help="URL(s) or local HTML file path(s)")
+    p_inspect.add_argument("--site-root", type=Path, help="serve local HTML target(s) over loopback from this root")
     p_inspect.add_argument("--checks", nargs="+", choices=_CHROME_CHECKS)
     p_inspect.add_argument("--expression", help="JavaScript expression (evaluated last)")
-    p_inspect.add_argument("--width", type=int, default=1280)
-    p_inspect.add_argument("--height", type=int, default=720)
+    p_inspect.add_argument("--device", choices=tuple(_CHROME_DEVICE_PRESETS), default="",
+                           help="emulate a preset device (desktop, pixel, iphone, ipad)")
+    p_inspect.add_argument("--width", type=int)
+    p_inspect.add_argument("--height", type=int)
     p_inspect.add_argument("--role", default="")
     p_inspect.add_argument("--limit", type=int, default=200)
-    p_inspect.add_argument("--budget-ms", type=int, default=200)
-    p_inspect.add_argument("--timeout-s", type=float, default=30.0)
-    p_inspect.add_argument("--executable", type=Path)
-    p_inspect.add_argument("--no-sandbox", action="store_true")
+    p_inspect.add_argument("--link-kind", choices=("all", "a", "link", "script", "img"), default="all",
+                           help="filter for --checks links")
+    p_inspect.add_argument("--selector", help="CSS selector for --checks query / style")
+    p_inspect.add_argument("--prop", action="append", help="CSS property for --checks style (repeatable)")
+    _chrome_runtime_args(p_inspect, budget=200)
     p_inspect.add_argument("--fail-on-error", action="store_true", help="fail on observed console or network errors")
 
     p_ext = sub.add_parser("ext", help="validate a Chrome extension manifest.json and referenced files")
@@ -7404,7 +7536,7 @@ def chrome_cli(argv: list[str]) -> int:
     p_ext.add_argument("--json", action="store_true")
 
     p_patch = sub.add_parser("patch", help="patch element tag/attributes/HTML via CDP and preview DOM/PNG/layout")
-    p_patch.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_patch)
     p_patch.add_argument("selector", help="CSS selector for target element(s)")
     p_patch.add_argument("--attr", action="append", default=[], help="set attribute KEY=VALUE (repeatable)")
     p_patch.add_argument("--remove-attr", action="append", default=[], help="remove attribute KEY (repeatable)")
@@ -7413,12 +7545,8 @@ def chrome_cli(argv: list[str]) -> int:
     p_patch.add_argument("--tag", help="replace element tag name preserving attributes and children")
     p_patch.add_argument("--shot", type=Path, help="save PNG preview after patching")
     p_patch.add_argument("--dom", action="store_true", help="print patched outerHTML")
-    p_patch.add_argument("--width", type=int, default=1280)
-    p_patch.add_argument("--height", type=int, default=720)
-    p_patch.add_argument("--budget-ms", type=int)
-    p_patch.add_argument("--timeout-s", type=float, default=30.0)
-    p_patch.add_argument("--executable", type=Path)
-    p_patch.add_argument("--no-sandbox", action="store_true")
+    _chrome_viewport_args(p_patch)
+    _chrome_runtime_args(p_patch)
     p_patch.add_argument("--json", action="store_true")
 
     p_prev = sub.add_parser("preview", help="preview a URL, HTML file, or stdin snippet (-) with layout, errors, and PNG")
@@ -7426,125 +7554,51 @@ def chrome_cli(argv: list[str]) -> int:
     p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path (single preview)")
     p_prev.add_argument("--site-root", type=Path, help="serve finished HTML files from this publication root in batch mode")
     p_prev.add_argument("--output-dir", type=Path, help="optional directory for numbered batch PNGs")
-    p_prev.add_argument("--width", type=int, default=1280)
-    p_prev.add_argument("--height", type=int, default=720)
-    p_prev.add_argument("--budget-ms", type=int, default=200)
-    p_prev.add_argument("--timeout-s", type=float, default=30.0)
-    p_prev.add_argument("--executable", type=Path)
-    p_prev.add_argument("--no-sandbox", action="store_true")
+    _chrome_viewport_args(p_prev)
+    _chrome_runtime_args(p_prev, budget=200)
     p_prev.add_argument("--json", action="store_true")
 
-    p_query = sub.add_parser("query", help="query DOM elements by CSS selector via CDP (tags, attrs, visibility, rect)")
-    p_query.add_argument("target", help="URL or local HTML file path")
-    p_query.add_argument("selector", help="CSS selector")
-    p_query.add_argument("--limit", type=int, default=50)
-    p_query.add_argument("--width", type=int, default=1280)
-    p_query.add_argument("--height", type=int, default=720)
-    p_query.add_argument("--budget-ms", type=int)
-    p_query.add_argument("--timeout-s", type=float, default=30.0)
-    p_query.add_argument("--executable", type=Path)
-    p_query.add_argument("--no-sandbox", action="store_true")
-    p_query.add_argument("--json", action="store_true")
-
-    p_style = sub.add_parser("style", help="inspect computed styles and bounding rects for a CSS selector via CDP")
-    p_style.add_argument("target", help="URL or local HTML file path")
-    p_style.add_argument("selector", help="CSS selector")
-    p_style.add_argument("--prop", action="append", default=[], help="CSS property name (repeatable)")
-    p_style.add_argument("--limit", type=int, default=20)
-    p_style.add_argument("--width", type=int, default=1280)
-    p_style.add_argument("--height", type=int, default=720)
-    p_style.add_argument("--budget-ms", type=int)
-    p_style.add_argument("--timeout-s", type=float, default=30.0)
-    p_style.add_argument("--executable", type=Path)
-    p_style.add_argument("--no-sandbox", action="store_true")
-    p_style.add_argument("--json", action="store_true")
-
-    p_perf = sub.add_parser("perf", help="inspect CDP Performance.getMetrics and navigation timing without Playwright")
-    p_perf.add_argument("target", help="URL or local HTML file path")
-    p_perf.add_argument("--budget-ms", type=int, default=200)
-    p_perf.add_argument("--timeout-s", type=float, default=30.0)
-    p_perf.add_argument("--executable", type=Path)
-    p_perf.add_argument("--no-sandbox", action="store_true")
-    p_perf.add_argument("--json", action="store_true")
-
-    p_links = sub.add_parser("links", help="extract links and asset URLs (a, link, script, img) via CDP")
-    p_links.add_argument("target", help="URL or local HTML file path")
-    p_links.add_argument("--kind", choices=("all", "a", "link", "script", "img"), default="all")
-    p_links.add_argument("--limit", type=int, default=200)
-    p_links.add_argument("--budget-ms", type=int)
-    p_links.add_argument("--timeout-s", type=float, default=30.0)
-    p_links.add_argument("--executable", type=Path)
-    p_links.add_argument("--no-sandbox", action="store_true")
-    p_links.add_argument("--json", action="store_true")
-
-    p_forms = sub.add_parser("forms", help="inspect forms and input controls (labels, placeholders, required) via CDP")
-    p_forms.add_argument("target", help="URL or local HTML file path")
-    p_forms.add_argument("--budget-ms", type=int)
-    p_forms.add_argument("--timeout-s", type=float, default=30.0)
-    p_forms.add_argument("--executable", type=Path)
-    p_forms.add_argument("--no-sandbox", action="store_true")
-    p_forms.add_argument("--json", action="store_true")
-
-    p_meta = sub.add_parser("meta", help="inspect document metadata (title, lang, meta tags, canonical, headings) via CDP")
-    p_meta.add_argument("target", help="URL or local HTML file path")
-    p_meta.add_argument("--budget-ms", type=int)
-    p_meta.add_argument("--timeout-s", type=float, default=30.0)
-    p_meta.add_argument("--executable", type=Path)
-    p_meta.add_argument("--no-sandbox", action="store_true")
-    p_meta.add_argument("--json", action="store_true")
-
-    p_media = sub.add_parser("media", help="inspect images, SVGs, video/audio, and canvas elements via CDP")
-    p_media.add_argument("target", help="URL or local HTML file path")
-    p_media.add_argument("--limit", type=int, default=100)
-    p_media.add_argument("--budget-ms", type=int)
-    p_media.add_argument("--timeout-s", type=float, default=30.0)
-    p_media.add_argument("--executable", type=Path)
-    p_media.add_argument("--no-sandbox", action="store_true")
-    p_media.add_argument("--json", action="store_true")
-
-    p_fonts = sub.add_parser("fonts", help="inspect document.fonts status and computed font-family usage via CDP")
-    p_fonts.add_argument("target", help="URL or local HTML file path")
-    p_fonts.add_argument("--budget-ms", type=int)
-    p_fonts.add_argument("--timeout-s", type=float, default=30.0)
-    p_fonts.add_argument("--executable", type=Path)
-    p_fonts.add_argument("--no-sandbox", action="store_true")
-    p_fonts.add_argument("--json", action="store_true")
+    _chrome_observation_parser(sub, "query", "query DOM elements by CSS selector via CDP (tags, attrs, visibility, rect)",
+                               viewport=True, arguments=(("selector", {"help": "CSS selector"}),
+                                                         ("--limit", {"type": int, "default": 50})))
+    _chrome_observation_parser(sub, "style", "inspect computed styles and bounding rects for a CSS selector via CDP",
+                               viewport=True, arguments=(("selector", {"help": "CSS selector"}),
+                                                         ("--prop", {"action": "append", "default": [], "help": "CSS property name (repeatable)"}),
+                                                         ("--limit", {"type": int, "default": 20})))
+    _chrome_observation_parser(sub, "perf", "inspect CDP Performance.getMetrics and navigation timing without Playwright", budget=200)
+    _chrome_observation_parser(sub, "links", "extract links and asset URLs (a, link, script, img) via CDP", arguments=(
+        ("--kind", {"choices": ("all", "a", "link", "script", "img"), "default": "all"}),
+        ("--limit", {"type": int, "default": 200}),
+    ))
+    _chrome_observation_parser(sub, "forms", "inspect forms and input controls (labels, placeholders, required) via CDP")
+    _chrome_observation_parser(sub, "meta", "inspect document metadata (title, lang, meta tags, canonical, headings) via CDP")
+    _chrome_observation_parser(sub, "media", "inspect images, SVGs, video/audio, and canvas elements via CDP",
+                               arguments=(("--limit", {"type": int, "default": 100}),))
+    _chrome_observation_parser(sub, "fonts", "inspect document.fonts status and computed font-family usage via CDP")
 
     p_probe = sub.add_parser("probe", help="🧪 runtime regression probes: card heights, glyph tofu, fetch-failure residue, hash-cycle DOM growth")
     p_probe.add_argument("kind", choices=_PROBE_KINDS)
-    p_probe.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_probe)
     p_probe.add_argument("--selector", default=".ui-shelf-row > li", help="card-heights cards / fetch-failure residue elements")
     p_probe.add_argument("--glyph", action="append", help="glyphs: one glyph to draw (repeatable; default ✕ ☰)")
     p_probe.add_argument("--fail-url", default="", help="fetch-failure: reject fetch URLs containing this (default all)")
     p_probe.add_argument("--text", default="Loading...", help="fetch-failure: residual text to look for")
     p_probe.add_argument("--hash", action="append", help="hash-cycle: next location.hash (repeatable, in order)")
-    p_probe.add_argument("--budget-ms", type=int, default=200)
-    p_probe.add_argument("--timeout-s", type=float, default=30.0)
-    p_probe.add_argument("--executable", type=Path)
-    p_probe.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_probe, budget=200)
     p_probe.add_argument("--json", action="store_true")
 
-    p_hdr = sub.add_parser("headers", help="inspect main document HTTP status, protocol, and response headers via CDP")
-    p_hdr.add_argument("target", help="URL or local HTML file path")
-    p_hdr.add_argument("--budget-ms", type=int, default=200)
-    p_hdr.add_argument("--timeout-s", type=float, default=30.0)
-    p_hdr.add_argument("--executable", type=Path)
-    p_hdr.add_argument("--no-sandbox", action="store_true")
-    p_hdr.add_argument("--json", action="store_true")
+    _chrome_observation_parser(sub, "headers", "inspect main document HTTP status, protocol, and response headers via CDP", budget=200)
 
     p_cov = sub.add_parser("coverage", help="measure live JS and CSS code usage via CDP Profiler and CSS domains")
-    p_cov.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_cov)
     p_cov.add_argument("--kind", choices=("all", "js", "css"), default="all")
     p_cov.add_argument("--min-js", type=float, help="minimum JS byte usage percentage (0-100)")
     p_cov.add_argument("--min-css", type=float, help="minimum CSS byte usage percentage (0-100)")
-    p_cov.add_argument("--budget-ms", type=int, default=200)
-    p_cov.add_argument("--timeout-s", type=float, default=30.0)
-    p_cov.add_argument("--executable", type=Path)
-    p_cov.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_cov, budget=200)
     p_cov.add_argument("--json", action="store_true")
 
     p_emul = sub.add_parser("emulate", help="test dark mode, reduced-motion, print media, or device presets via CDP Emulation")
-    p_emul.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_emul)
     p_emul.add_argument("--device", default="", help="preset device (desktop, pixel, iphone, ipad)")
     p_emul.add_argument("--devices", nargs="+", choices=tuple(_CHROME_DEVICE_PRESETS), help="compare multiple presets in one Chromium launch")
     p_emul.add_argument("--color-scheme", choices=("light", "dark"), default="")
@@ -7559,10 +7613,7 @@ def chrome_cli(argv: list[str]) -> int:
     p_emul.add_argument("--expression", help="optional JS expression evaluated after navigation")
     p_emul.add_argument("--out", type=Path, help="optional PNG screenshot output path (single device)")
     p_emul.add_argument("--output-dir", type=Path, help="optional PNG directory for --devices batch mode")
-    p_emul.add_argument("--budget-ms", type=int, default=200)
-    p_emul.add_argument("--timeout-s", type=float, default=30.0)
-    p_emul.add_argument("--executable", type=Path)
-    p_emul.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_emul, budget=200)
     p_emul.add_argument("--fail-on-error", action="store_true")
     p_emul.add_argument("--fail-on-overflow", action="store_true")
     p_emul.add_argument("--json", action="store_true")
@@ -7576,7 +7627,7 @@ def chrome_cli(argv: list[str]) -> int:
             steps.append((option_string.lstrip("-"), values))
 
     p_act = sub.add_parser("act", help="run Playwright-free click/fill/key steps, hit-checks, and assertions via CDP")
-    p_act.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_act)
     p_act.add_argument("--click", action=_OrderedStepAction, dest="steps", metavar="SELECTOR", help="click unique visible element via CDP Input")
     p_act.add_argument("--fill", action=_OrderedStepAction, dest="steps", metavar="SELECTOR=VALUE", help="focus and fill input/textarea/select")
     p_act.add_argument("--key", action=_OrderedStepAction, dest="steps", metavar="KEY", help="dispatch keyDown/keyUp via CDP Input")
@@ -7584,117 +7635,145 @@ def chrome_cli(argv: list[str]) -> int:
     p_act.add_argument("--expect-text", action="append", default=[], metavar="SELECTOR=SUBSTR")
     p_act.add_argument("--expression", help="optional JS expression evaluated after steps")
     p_act.add_argument("--out", type=Path, help="optional PNG screenshot output path after steps")
-    p_act.add_argument("--width", type=int, default=1280)
-    p_act.add_argument("--height", type=int, default=720)
+    _chrome_viewport_args(p_act)
     p_act.add_argument("--settle-ms", type=int, default=100)
-    p_act.add_argument("--budget-ms", type=int, default=200)
-    p_act.add_argument("--timeout-s", type=float, default=30.0)
-    p_act.add_argument("--executable", type=Path)
-    p_act.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_act, budget=200)
     p_act.add_argument("--fail-on-error", action="store_true")
     p_act.add_argument("--fail-on-overflow", action="store_true")
     p_act.add_argument("--json", action="store_true")
     p_act.set_defaults(steps=[])
+    return parser
 
-    args = parser.parse_args(argv)
+
+def _chrome_element_lines(info, *, style=False):
+    yield f"matched={info['matched']}"
+    for el in info["elements"]:
+        ident = f"#{el['id']}" if el["id"] else ""
+        if style:
+            detail = " ".join(f"{k}={v}" for k, v in el["computed"].items())
+        else:
+            detail = f"visible={el['visible']} {el['text']!r}"
+        yield f"[{el['index']}] <{el['tag']}{ident}> {detail}"
+
+
+def _chrome_link_lines(info):
+    yield f"total={info['total']} external={info['external_count']}"
+    for item in info["items"]:
+        yield f"[{item['kind']}] {item['url']} ({item['label']})"
+
+
+def _chrome_observation_cli(args, runtime):
+    """One JSON/text output path for the simple, single-page CDP observers."""
+    # Positional and keyword names keep the existing public API calls explicit.
+    # Renderers are lazy: JSON mode must not evaluate the text-only fields.
+    observers = {
+        "console": (chrome_console, (), (), lambda i: (f"[{m['level']}] {m['text']}" for m in i["messages"])),
+        "layout": (chrome_layout, (), ("width", "height"), lambda i:
+                   f"{i['content_size']['width']}x{i['content_size']['height']} overflow={i['horizontal_overflow']} nodes={i['nodes']}"),
+        "a11y": (chrome_a11y, (), ("role", "limit"), lambda i: (f"{n['role']}: {n['name']}" for n in i["nodes"])),
+        "net": (chrome_net, (), (), lambda i:
+                (f"{'FAILED' if r['failed'] else r['status']} {r['method']} {r['url']}" for r in i["requests"])),
+        "security": (chrome_security, (), (), lambda i:
+                     f"{i['security_state']}" + (f" {i['certificate']['protocol']} {i['certificate']['issuer']}" if i["certificate"] else "")),
+        "storage": (chrome_storage, (), (), lambda i:
+                    f"cookies={i['cookie_count']} localStorage={i['local_storage_keys']} sessionStorage={i['session_storage_keys']}"),
+        "query": (chrome_query, ("selector",), ("limit", "width", "height"), _chrome_element_lines),
+        "style": (chrome_style, ("selector",), ("limit", "width", "height"), lambda i: _chrome_element_lines(i, style=True)),
+        "perf": (chrome_perf, (), (), lambda i:
+                 f"dcl={(i.get('navigation') or {}).get('dom_content_loaded_ms')}ms "
+                 f"load={(i.get('navigation') or {}).get('load_event_ms')}ms resources={i['resource_count']} nodes={i['metrics'].get('Nodes')}"),
+        "links": (chrome_links, (), ("kind", "limit"), _chrome_link_lines),
+        "forms": (chrome_forms, (), (), lambda i:
+                  f"forms={i['form_count']} fields={i['field_count']} missing_label={i['missing_label_count']} missing_placeholder={i['missing_placeholder_count']}"),
+        "meta": (chrome_meta, (), (), lambda i:
+                 f"title={i['title']!r} lang={i['lang']!r} metas={len(i['metas'])} headings={len(i['headings'])}"),
+        "media": (chrome_media, (), ("limit",), lambda i:
+                  f"images={i['image_count']} broken={i['broken_count']} missing_alt={i['missing_alt_count']} svg={i['svg_count']} canvas={i['canvas_count']}"),
+        "fonts": (chrome_fonts, (), (), lambda i:
+                  f"faces={i['face_count']} loaded={i['loaded_count']} used={len(i['used_families'])}"),
+        "headers": (chrome_headers, (), (), lambda i:
+                    f"status={i['status']} protocol={i['protocol']} headers={len(i['headers'])}"),
+    }
+    if args.action not in observers:
+        return None
+    function, positional, keywords, render = observers[args.action]
+    options = {key: getattr(args, key) for key in keywords}
+    if args.action == "style":
+        options["props"] = args.prop or None
+    info = function(args.target, *(getattr(args, key) for key in positional), **options, **runtime)
+    if args.json:
+        sys.stdout.write(dumps(info))
+    else:
+        rows = render(info)
+        for line in (rows,) if isinstance(rows, str) else rows:
+            print(line)
+    return int(args.action in ("console", "net") and args.fail_on_error and info["error_count"] > 0)
+
+
+def chrome_cli(argv: list[str]) -> int:
+    args = _chrome_parser().parse_args(argv)
+    runtime = {key: getattr(args, key) for key in ("budget_ms", "timeout_s", "executable", "no_sandbox")
+               if hasattr(args, key)}
     try:
+        observed = _chrome_observation_cli(args, runtime)
+        if observed is not None:
+            return observed
         if args.action == "which":
             info = chrome_which(args.executable)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"{info['path']} ({info['source']}) - {info['version']}")
             return 0
         if args.action == "dom":
-            info = chrome_dump_dom(args.target, out=args.out, budget_ms=args.budget_ms,
-                                   timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_dump_dom(args.target, out=args.out, **runtime)
             if args.out is None:
                 sys.stdout.write(info["html"])
             else:
                 print(f"{args.out} ({info['bytes']} B)")
             return 0
         if args.action == "inspect":
-            info = chrome_inspect(args.target, checks=tuple(args.checks) if args.checks is not None else None, expression=args.expression,
-                                  width=args.width, height=args.height, role=args.role, limit=args.limit,
-                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
-            print(json.dumps(info, ensure_ascii=False, indent=2))
+            common = {
+                "checks": tuple(args.checks) if args.checks is not None else None,
+                "expression": args.expression,
+                "width": args.width,
+                "height": args.height,
+                "device": args.device,
+                "role": args.role,
+                "limit": args.limit,
+                "link_kind": args.link_kind,
+                "selector": args.selector,
+                "style_props": args.prop or None,
+                **runtime,
+            }
+            if len(args.target) > 1 or args.site_root is not None:
+                rows = chrome_inspect_batch(args.target, site_root=args.site_root, **common)
+                sys.stdout.write(dumps(rows))
+                return int(args.fail_on_error and any(
+                    row.get(name, {}).get("error_count", 0)
+                    for row in rows for name in ("console", "net")
+                ))
+            info = chrome_inspect(args.target[0], **common)
+            sys.stdout.write(dumps(info))
             return int(args.fail_on_error and any(info.get(name, {}).get("error_count", 0)
                                                  for name in ("console", "net")))
         if args.action == "eval":
-            info = chrome_eval(args.target, args.expression, budget_ms=args.budget_ms,
-                               timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_eval(args.target, args.expression, **runtime)
             print(json.dumps(info if args.json else info["value"], ensure_ascii=False, indent=2 if args.json else None))
-            return 0
-        if args.action == "console":
-            info = chrome_console(args.target, budget_ms=args.budget_ms,
-                                  timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                for msg in info["messages"]:
-                    print(f"[{msg['level']}] {msg['text']}")
-            return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
-        if args.action == "layout":
-            info = chrome_layout(args.target, width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                 timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                cs = info["content_size"]
-                print(f"{cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} nodes={info['nodes']}")
-            return 0
-        if args.action == "a11y":
-            info = chrome_a11y(args.target, role=args.role, limit=args.limit, budget_ms=args.budget_ms,
-                               timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                for n in info["nodes"]:
-                    print(f"{n['role']}: {n['name']}")
-            return 0
-        if args.action == "net":
-            info = chrome_net(args.target, budget_ms=args.budget_ms,
-                              timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                for r in info["requests"]:
-                    st = "FAILED" if r["failed"] else r["status"]
-                    print(f"{st} {r['method']} {r['url']}")
-            return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
-        if args.action == "security":
-            info = chrome_security(args.target, budget_ms=args.budget_ms,
-                                   timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                cert = info["certificate"]
-                extra = f" {cert['protocol']} {cert['issuer']}" if cert else ""
-                print(f"{info['security_state']}{extra}")
-            return 0
-        if args.action == "storage":
-            info = chrome_storage(args.target, budget_ms=args.budget_ms,
-                                  timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"cookies={info['cookie_count']} localStorage={info['local_storage_keys']} sessionStorage={info['session_storage_keys']}")
             return 0
         if args.action == "ext":
             info = chrome_ext(args.path)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"{info['name']} v{info['version']} (mv{info['manifest_version']}) valid={info['valid']} missing={len(info['missing_files'])}")
             return 0 if info["valid"] else 1
         if args.action == "patch":
             info = chrome_patch(args.target, args.selector, attrs=args.attr, remove_attrs=args.remove_attr,
                                 text=args.text, html=args.html, tag=args.tag, shot=args.shot,
-                                width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+                                width=args.width, height=args.height, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             elif args.dom:
                 sys.stdout.write(info["html"])
             else:
@@ -7706,108 +7785,28 @@ def chrome_cli(argv: list[str]) -> int:
                 if args.out is not None:
                     raise ValueError("batch preview uses --output-dir, not --out")
                 rows = chrome_preview_batch(args.target, site_root=args.site_root, output_dir=args.output_dir,
-                                            width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                            timeout_s=args.timeout_s, executable=args.executable,
-                                            no_sandbox=args.no_sandbox)
+                                            width=args.width, height=args.height, **runtime)
                 if args.json:
-                    print(json.dumps(rows, ensure_ascii=False, indent=2))
+                    sys.stdout.write(dumps(rows))
                 else:
                     for row in rows:
                         cs = row["content_size"]
                         print(f"{row['target']} title={row['title']!r} {cs['width']}x{cs['height']} overflow={row['horizontal_overflow']} errors={row['error_count']}")
                 return 0
             info = chrome_preview(args.target[0], out=args.out, width=args.width, height=args.height,
-                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
+                                  **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 cs = info["content_size"]
                 print(f"title={info['title']!r} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
             return 0
-        if args.action == "query":
-            info = chrome_query(args.target, args.selector, limit=args.limit, width=args.width, height=args.height,
-                                budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"matched={info['matched']}")
-                for el in info["elements"]:
-                    ident = f"#{el['id']}" if el["id"] else ""
-                    print(f"[{el['index']}] <{el['tag']}{ident}> visible={el['visible']} {el['text']!r}")
-            return 0
-        if args.action == "style":
-            info = chrome_style(args.target, args.selector, props=args.prop or None, limit=args.limit,
-                                width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"matched={info['matched']}")
-                for el in info["elements"]:
-                    ident = f"#{el['id']}" if el["id"] else ""
-                    props_str = " ".join(f"{k}={v}" for k, v in el["computed"].items())
-                    print(f"[{el['index']}] <{el['tag']}{ident}> {props_str}")
-            return 0
-        if args.action == "perf":
-            info = chrome_perf(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                               executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                nav = info.get("navigation") or {}
-                print(f"dcl={nav.get('dom_content_loaded_ms')}ms load={nav.get('load_event_ms')}ms resources={info['resource_count']} nodes={info['metrics'].get('Nodes')}")
-            return 0
-        if args.action == "links":
-            info = chrome_links(args.target, kind=args.kind, limit=args.limit, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"total={info['total']} external={info['external_count']}")
-                for it in info["items"]:
-                    print(f"[{it['kind']}] {it['url']} ({it['label']})")
-            return 0
-        if args.action == "forms":
-            info = chrome_forms(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"forms={info['form_count']} fields={info['field_count']} missing_label={info['missing_label_count']} missing_placeholder={info['missing_placeholder_count']}")
-            return 0
-        if args.action == "meta":
-            info = chrome_meta(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                               executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"title={info['title']!r} lang={info['lang']!r} metas={len(info['metas'])} headings={len(info['headings'])}")
-            return 0
-        if args.action == "media":
-            info = chrome_media(args.target, limit=args.limit, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"images={info['image_count']} broken={info['broken_count']} missing_alt={info['missing_alt_count']} svg={info['svg_count']} canvas={info['canvas_count']}")
-            return 0
-        if args.action == "fonts":
-            info = chrome_fonts(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"faces={info['face_count']} loaded={info['loaded_count']} used={len(info['used_families'])}")
-            return 0
         if args.action == "probe":
             info = chrome_probe(args.target, args.kind, selector=args.selector,
                                 glyphs=tuple(args.glyph or ("✕", "☰")), fail_url=args.fail_url, text=args.text,
-                                hashes=tuple(args.hash or ()), budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
+                                hashes=tuple(args.hash or ()), **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 summary = {"card-heights": lambda: f"matched={info.get('matched')} max_spread={info.get('max_spread')}",
                            "glyphs": lambda: " ".join(f"{g['glyph']}:{'tofu' if g['same_as_notdef'] else 'blank' if g['blank'] else 'ink'}"
@@ -7816,20 +7815,11 @@ def chrome_cli(argv: list[str]) -> int:
                            "hash-cycle": lambda: f"steps={len(info.get('steps', []))} final_delta={info.get('final_delta')}"}
                 print(f"{args.kind}: {summary[args.kind]()}")
             return 0
-        if args.action == "headers":
-            info = chrome_headers(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
-            if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
-            else:
-                print(f"status={info['status']} protocol={info['protocol']} headers={len(info['headers'])}")
-            return 0
         if args.action == "coverage":
             info = chrome_coverage(args.target, kind=args.kind, min_js=args.min_js, min_css=args.min_css,
-                                   budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                   executable=args.executable, no_sandbox=args.no_sandbox)
+                                   **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 js_pct = info["js"]["used_pct"] if info["js"] else "-"
                 css_pct = info["css"]["used_pct"] if info["css"] else "-"
@@ -7843,13 +7833,12 @@ def chrome_cli(argv: list[str]) -> int:
                     args.target, devices=args.devices, color_scheme=args.color_scheme,
                     reduced_motion=args.reduced_motion, contrast=args.contrast,
                     media=args.media, expression=args.expression, output_dir=args.output_dir,
-                    budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                    executable=args.executable, no_sandbox=args.no_sandbox,
+                    **runtime,
                 )
                 ok = not (args.fail_on_error and info["error_count"] > 0) and not (
                     args.fail_on_overflow and info["overflow_count"] > 0)
                 if args.json:
-                    print(json.dumps(info, ensure_ascii=False, indent=2))
+                    sys.stdout.write(dumps(info))
                 else:
                     for row in info["results"]:
                         cs = row["content_size"]
@@ -7861,12 +7850,11 @@ def chrome_cli(argv: list[str]) -> int:
                                   media=args.media, width=args.width, height=args.height,
                                   scale=args.scale, mobile=args.mobile, user_agent=args.user_agent,
                                   expression=args.expression, out=args.out,
-                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
+                                  **runtime)
             ok = not (args.fail_on_error and info["error_count"] > 0) and not (
                 args.fail_on_overflow and info["horizontal_overflow"])
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 cs = info["content_size"]
                 print(f"media={info['emulation']['media']} dark={info['matched'].get('dark')} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
@@ -7875,27 +7863,24 @@ def chrome_cli(argv: list[str]) -> int:
             info = chrome_act(args.target, steps=args.steps, expect_visible=args.expect_visible,
                               expect_text=args.expect_text, expression=args.expression, out=args.out,
                               width=args.width, height=args.height, settle_ms=args.settle_ms,
-                              budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                              executable=args.executable, no_sandbox=args.no_sandbox)
+                              **runtime)
             if args.fail_on_error and info["error_count"] > 0:
                 info["failed"].append("console_error")
             if args.fail_on_overflow and info["horizontal_overflow"]:
                 info["failed"].append("horizontal_overflow")
             info["ok"] = not info["failed"]
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"ok={info['ok']} steps={len(info['steps'])} checks={len(info['checks'])} errors={info['error_count']} failed={info['failed']}")
             return 0 if info["ok"] else 1
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
-                                     budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                     executable=args.executable, no_sandbox=args.no_sandbox)
+                                     **runtime)
         else:
-            info = chrome_pdf(args.target, out=args.out, budget_ms=args.budget_ms,
-                              timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_pdf(args.target, out=args.out, **runtime)
         if args.json:
-            print(json.dumps(info, ensure_ascii=False, indent=2))
+            sys.stdout.write(dumps(info))
         else:
             print(f"{info['path']} ({info['bytes']} B)")
         return 0

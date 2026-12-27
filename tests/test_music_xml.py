@@ -57,6 +57,11 @@ def test_a_minor_key_keeps_its_mode():
         text = u.write_score({"key": key, "bpm": 120, "tracks": [one]})
         assert f"<key><fifths>{fifths}</fifths>{'<mode>minor</mode>' if key.endswith('m') else ''}</key>" in text
         assert u.read_score(text)["key"] == key.replace("b", "♭").replace("#", "♯")
+    # 🎼 a key no signature reaches is written with its enharmonic one (nine flats → three sharps); the caller may spell it either way
+    for key, fifths, read in (("G♭m", 3, "F♯m"), ("D♭m", 4, "C♯m"), ("Gbm", 3, "F♯m"), ("D♯", -3, "E♭"), ("A♯", -2, "B♭")):
+        text = u.write_score({"key": key, "bpm": 120, "tracks": [one]})
+        assert f"<key><fifths>{fifths}</fifths>{'<mode>minor</mode>' if key.endswith('m') else ''}</key>" in text
+        assert u.read_score(text)["key"] == read
     for key in ("Hm", "Amm", "am", "A minor"):
         with pytest.raises(ValueError, match="invalid key"):
             u.write_score({"key": key, "bpm": 120, "tracks": [one]})

@@ -18,6 +18,25 @@ from ironlib import xml_structure
 
 _KEYS = "C♭ G♭ D♭ A♭ E♭ B♭ F C G D A E B F♯ C♯".split()                      # the major keys by their fifths, −7 … 7,
 _MINOR = "A♭m E♭m B♭m Fm Cm Gm Dm Am Em Bm F♯m C♯m G♯m D♯m A♯m".split()        # and their relative minors (the circle of fifths)
+def _signed(key):
+    """The key as the one of the fifteen signatures (−7 … 7 fifths) that writes it, or None for a name that is no key.
+
+    A key spelled where no signature reaches (``G♭m`` would take nine flats, ``D♭m`` eight, ``D♯`` nine sharps) is the same
+    key as its enharmonic one that a signature does write (``F♯m``, ``C♯m``, ``E♭``): the signature is this module's to
+    choose, so a caller may spell a key either way. The notes keep the spelling they were given.
+    """
+    import re
+    named = re.fullmatch(r"([A-G])([♭♯b#]?)(m?)", key) if isinstance(key, str) else None
+    if not named:
+        return None
+    spelled = named[1] + named[2].replace("b", "♭").replace("#", "♯") + named[3]
+    listed = _MINOR if named[3] else _KEYS
+    if spelled in listed:
+        return spelled
+    tone = lambda name: ("C D EF G A B".index(name[0]) + {"♭": -1, "♯": 1}.get(name[1:2], 0)) % 12
+    return next((other for other in listed if tone(other) == tone(spelled)), None)
+
+
 _TYPES = {16: "whole", 8: "half", 4: "quarter", 2: "eighth", 1: "16th"}        # a length in sixteenths → its note type
 
 
@@ -35,12 +54,12 @@ def write_score(score):
     ``notes`` is the track's timed score as typed, before its transposition: ``[{note, start_us, duration_us}]`` with
     ``note`` a name (``C4`` / ``C#4`` / ``Eb4``) or None for a rest, in start order. Times are read at ``bpm`` (30…300)
     to the nearest sixteenth; a silent gap becomes rests. 1…16 tracks; ``key`` is a major or minor key name (``C``,
-    ``B♭``, ``Am``, ``F♯m`` …).
+    ``B♭``, ``Am``, ``F♯m`` …); one that no signature reaches (``G♭m``, ``D♭m``) is written with its enharmonic signature.
     The result is read back before it is returned, so a song too large to open again is refused here.
     """
     key, bpm, tracks = (score.get(name) for name in ("key", "bpm", "tracks")) if isinstance(score, dict) else (None,) * 3
-    fifths = isinstance(key, str) and key.replace("b", "♭").replace("#", "♯")
-    if fifths not in _KEYS + _MINOR:
+    fifths = _signed(key)
+    if fifths is None:
         raise ValueError(f"invalid key: {key}")
     if type(bpm) is not int or not 30 <= bpm <= 300:
         raise ValueError("bpm must be an integer from 30 to 300")

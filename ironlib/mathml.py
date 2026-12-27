@@ -1,6 +1,7 @@
 """Bounded presentation MathML for native browser rendering, not a TeX engine."""
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from math import isfinite
 from pathlib import Path
@@ -78,11 +79,20 @@ def mathml_text(source: str, unit=str) -> str:
     def plain(text):   # private-use marks hold a unit's place until the line is laid out
         return text.replace("\ue000", "").replace("\ue001", "")
 
-    def group(text):
+    def enclosed(shown):   # (a+b), not (a)/(b)
+        depth = 0
+        for index, char in enumerate(shown):
+            depth += (char in "([") - (char in ")]")
+            if not depth:
+                return index == len(shown) - 1 > 0
+        return False
+
+    def group(text, below=False):
         shown = plain(text)
         name, opened, inner = shown.partition("(")   # ln(2)/T: a name with its argument is one operand too
         applied = opened and name.isalnum() and inner.endswith(")") and not set("()") & set(inner[:-1])
-        return text if len(shown) == 1 or shown.isalnum() or shown[:1] + shown[-1:] in ("()", "[]") or applied else f"({text})"
+        word = shown.isalnum() and not (below and re.match(r"\d+[^\W\d]", shown))   # T1, 12; under a bar not the 2s of 10/(2s)
+        return text if len(shown) == 1 or word or enclosed(shown) or applied else f"({text})"
 
     def group_operand(node, text):
         # A root or script attaches to the whole operand, not its printed token.
@@ -100,7 +110,7 @@ def mathml_text(source: str, unit=str) -> str:
 
     def script(text, table, mark):
         text = "".join(plain(text).split())
-        mapped = text.translate(table)
+        mapped = text.replace("−", "-").translate(table)
         if all(a != b for a, b in zip(text, mapped)):
             return mapped
         return f"{mark}{text}" if len(text) == 1 else f"{mark}({text})"
@@ -119,10 +129,14 @@ def mathml_text(source: str, unit=str) -> str:
             shown = f" {symbol} " if symbol in _SPACED else symbol
             return "~~" + shown.strip() + "~~" if node.attrib.get("style") == _STRIKE else shown
         parts = [walk(child) for child in kids]
+        for index, kid in enumerate(kids):   # on one line a fraction beside something, or after ÷, needs the grouping its bar drew
+            if name in ("math", "mrow", "mtd") and tag(kid) == "mfrac" and (
+                    index + 1 < len(kids) and tag(kids[index + 1]) != "mo" or index and kids[index - 1].text == "÷"):
+                parts[index] = f"({parts[index]})"
         if name in ("math", "mrow", "mtd"):
             return "".join(parts)
         if name == "mfrac":
-            return f"{group(parts[0].strip())}/{group(parts[1].strip())}"
+            return f"{group(parts[0].strip())}/{group(parts[1].strip(), below=True)}"
         if name == "msqrt":
             radicand = (group_operand(kids[0], parts[0]) if len(kids) == 1
                         else f"({''.join(parts).strip()})")
@@ -391,8 +405,9 @@ def formula(spec) -> str:
     Strings are identifiers; finite numbers are numeric tokens. An operation
     is a single-key dictionary: frac/sub/sup/root/under/over take two children,
     subsup/underover take three, row takes a nonempty list, and sqrt takes one
-    expression. op/text/unit contain scalar tokens (unit is a text the host's
-    stylesheet sets apart, class="md-unit"); matrix contains rectangular
+    expression. op/text/unit/number contain scalar tokens (unit is a text the host's
+    stylesheet sets apart, class="md-unit"; number is one written with digits a
+    float would drop, ``1.50``); matrix contains rectangular
     rows whose cells are expressions. strike marks every token under one
     expression with a line through it, for a cancelled unit. No source code
     or markup is evaluated.
@@ -428,8 +443,8 @@ def formula(spec) -> str:
         name, argument = next(iter(value.items()))
         if type(name) is not str:
             raise ValueError("formula operation must be a name")
-        if name in ("op", "text"):
-            return (mo if name == "op" else mtext)(scalar(argument))
+        if name in ("op", "text", "number"):
+            return {"op": mo, "text": mtext, "number": mn}[name](scalar(argument))
         if name == "unit":
             token = mtext(scalar(argument))
             token.set("class", _UNIT)
@@ -494,6 +509,14 @@ def _shown(node):
     return {"row": [{"op": "("}, _shown(node[0]), {"op": ")"}]} if isinstance(node, _Group) else node
 
 
+def _number(node):
+    """A number as a formula line reads it: a digit token, or one drawn in two parts (1.5×10^3)."""
+    if not isinstance(node, dict):
+        return type(node) in (int, float)
+    row = node.get("row", ())
+    return "number" in node or len(row) == 3 and _number(row[0]) and isinstance(row[2], dict) and row[2].get("sup", (0,))[0] == 10
+
+
 def _single(node):
     """A term or an explicit factor: parentheses around one self-contained item (a number, a name, a text, a
     fraction, a root, a scripted item) say nothing the layout does not, so they are not drawn. ``2*("m")`` is ``2 × m``;
@@ -501,6 +524,14 @@ def _single(node):
     if isinstance(node, _Group) and (not isinstance(node[0], (dict, _Group)) or not {"row", "op"} & set(node[0])):
         return _shown(node[0])
     return _shown(node)
+
+
+def _only_text(node):
+    """Whether an expression is quoted words and what joins them (``("mol"*"K")``), with no number or name of its own."""
+    if isinstance(node, dict):
+        (name, argument), = node.items()
+        return name in ("text", "unit", "op") or all(map(_only_text, argument[:1] if name == "sup" else argument)) and isinstance(argument, (list, tuple))
+    return isinstance(node, _Group) and _only_text(node[0])
 
 
 def _as_unit(node, is_unit):
@@ -525,6 +556,9 @@ def parse_formula_line(source, units=None):
     A name with a parenthesis right after it is one operand, its argument included: ``ln(2)/T`` is ``ln(2)`` over
     ``T``, and ``1/ln(2)`` keeps ``ln(2)`` below. A known function (``ln``, ``sin``) may have a space before the
     parenthesis; after any other name a space keeps the two apart (``1/a (b)`` is ``1/a`` beside ``(b)``).
+    So is a name with the digits right after it (``T1/T2``, ``log10(x)/2``). A script takes its sign with it
+    (``e^-x``, ``10^-3``, ``x⁻²``, ``x₀``); a sign with nothing after it, or between two ions (``Na^+Cl^-``), is a charge.
+    ``1.5e-3`` and ``1.5×10^-3`` are one number, ``1,000`` too. ``**`` is ``^``. ``2^3^2`` is refused: write ``(2^3)^2`` or ``2^(3^2)``.
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
@@ -553,6 +587,12 @@ def formula_line(source, units=None) -> str:
     return formula(parse_formula_line(source, units))
 
 
+# One number as written: 1,000 / 1.50 / 1.5e-3 / 1.5×10^-3 (a × b*10^3 written with * stays a product)
+_LINE_NUMBER = re.compile(
+    r"(?P<plain>\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?|\d+(?:\.\d*)?|\.\d+)(?:[eE](?P<e>[-+−]?\d+))?")
+_LINE_POWER = re.compile(r"\s*×\s*10\s*(?:\^\s*(?:\(\s*([-+−]?\d+)\s*\)|([-+−]?\d+))|([⁺⁻]?[⁰¹²³⁴-⁹]+))(?![\d.⁰¹²³⁴-⁹]|\s*(?:\^|\*\*))")
+_ION = re.compile(r"(\"|[A-Z][A-Za-z]*)(?:_?\d+|_\(\d+\))?\s*\^\s*\Z")
+
 _TEX_GROUP = r"\{([^{}]*)\}"
 
 
@@ -568,8 +608,6 @@ def formula_inline(source, units=None) -> str:
     """
     if not isinstance(source, str):
         raise ValueError("formula line requires text")
-    import re
-
     line = source
     for _ in range(_MAX_DEPTH):   # innermost groups first, so nesting settles in a few passes
         new = re.sub(r"\\frac\s*" + _TEX_GROUP + r"\s*" + _TEX_GROUP, r"(\1)/(\2)", line)
@@ -593,6 +631,8 @@ class _LineParser:
         self.text = text
         self.units = units
         self.index = 0
+        raised, lowered = _notation()[2:4]
+        self.small = {char: (kind, chr(plain)) for kind, table in (("^", raised), ("_", lowered)) for plain, char in table.items()}
 
     def skip(self):
         while self.index < len(self.text) and self.text[self.index].isspace():
@@ -636,7 +676,7 @@ class _LineParser:
         parts = [self.product()]
         while self._starts_primary():
             part = self.product()
-            if self.units is not None and type(parts[-1]) in (int, float):   # 5 "kg"
+            if self.units is not None and _number(parts[-1]):   # 5 "kg"
                 part = _as_unit(part, self.units) or part
             parts.append(part)
         # 🤝 f(x): what follows with no operator keeps its parentheses, they are the application
@@ -645,7 +685,7 @@ class _LineParser:
     def product(self):
         node = self.unary()
         parts = None
-        last = "number" if type(node) in (int, float) else ""   # what stands before the next operator, for its unit
+        last = "number" if _number(node) else ""   # what stands before the next operator, for its unit
         while True:
             mark = self.index
             op = self.take_op()
@@ -656,7 +696,7 @@ class _LineParser:
             unit = None
             if self.units is not None and last in (("unit", "number") if op in "/÷" else ("", "number")):
                 unit = _as_unit(right, self.units)
-            right, last = (unit, "per" if op in "/÷" else "unit") if unit else (right, "number" if type(right) in (int, float) else "")
+            right, last = (unit, "per" if op in "/÷" else "unit") if unit else (right, "number" if _number(right) else "")
             if op == "/":
                 if parts is not None:
                     node = {"row": parts}
@@ -685,58 +725,114 @@ class _LineParser:
         node = self.primary()
         whole = self.scripts(node)
         quoted = isinstance(node, dict) and "text" in node and not (self.units and self.units(node["text"]))
+        if self.units and _number(node):
+            unit = self.unit_chain()   # 10/2 "s" is 10/(2 s): a number and the unit beside it are one operand
+            return {"row": [_shown(whole), unit]} if unit else whole
+        named = isinstance(node, str) or isinstance(node, dict) and isinstance(node.get("row", [0])[0], str)   # f, or T1
         if isinstance(node, str) and node in _notation()[4]:
             self.skip()
-        if (quoted or isinstance(node, str)) and self.text.startswith("(", self.index):
+        if (quoted or named) and self.text.startswith("(", self.index):
             return {"row": [whole, _shown(self.scripts(self.primary()))]}   # 🤝 f(x): one operand of the / or * after it
         return whole
 
+    def unit_chain(self):
+        """The quoted unit right after a number, with the units joined to it (``5 "kg"/"m"^3``, ``8 "J"/("mol"*"K")``), or None."""
+        def one(strict):
+            mark = self.index
+            if self.peek() and (self.text[self.index] == '"' or self.text.startswith('~~"', self.index)
+                                or not strict and self.text[self.index] == "("):
+                node = self.scripts(self.primary())
+                marked = _as_unit(node, self.units)
+                if marked or not strict and _only_text(node):
+                    return marked or node
+            self.index = mark
+            return None
+
+        chain = one(True)
+        while chain is not None:
+            mark = self.index
+            op = self.take_op()
+            part = one(op != "/") if op in ("*", "/", "×", "·") else None
+            if part is None:
+                self.index = mark
+                break
+            chain = {"frac": [chain, _bare(part)]} if op == "/" else {"row": [chain, {"op": "×" if op == "*" else op}, part]}
+        return chain
+
     def scripts(self, node):
+        if isinstance(node, dict) and "row" in node and not isinstance(node["row"][0], str):
+            raised = _Group((node,))   # (1.5×10^3)^2: a number written in two parts takes a power whole
+        else:
+            raised = node
         sub = sup = None
         while True:
             mark = self.index
             self.skip()
-            if self.index < len(self.text) and self.text[self.index] in "_^":
-                kind = self.text[self.index]
-                self.index += 1
-                script = self.script()
+            char = self.text[self.index:self.index + 1]
+            if char and (char in "_^" or self.text.startswith("**", self.index) or char in self.small):
+                kind = char if char in "_^" else self.small.get(char, "^")[0]
+                if char in self.small:   # x⁻², H₂O: the characters are the script
+                    script = self.small_script(kind)
+                else:
+                    self.index += 1 if char in "_^" else 2
+                    script = self.script()
                 if kind == "_" and sub is None:
                     sub = script
                 elif kind == "^" and sup is None:
                     sup = script
                 else:
-                    raise ValueError("formula line repeats a script")
+                    raise ValueError("formula line repeats a script: write (a^b)^c or a^(b^c)")
             else:
                 self.index = mark
                 break
         if sub is not None and sup is not None:
-            return {"subsup": [_shown(node), sub, sup]}
+            return {"subsup": [_shown(raised), sub, sup]}
         if sub is not None:
-            return {"sub": [_shown(node), sub]}
+            return {"sub": [_shown(raised), sub]}
         if sup is not None:
-            return {"sup": [_shown(node), sup]}
+            return {"sup": [_shown(raised), sup]}
         return node
+
+    def small_script(self, kind):
+        start = self.index
+        while self.small.get(self.text[self.index:self.index + 1], "  ")[0] == kind:
+            self.index += 1
+        inner = _LineParser("".join(self.small[char][1] for char in self.text[start:self.index]), self.units)
+        parts = []
+        while inner.peek():   # 2+ (a charge), -2, n
+            op = inner.take_op()
+            parts.append({"op": op} if op else inner.primary())
+        return parts[0] if len(parts) == 1 else {"row": parts}
 
     def script(self):
         self.skip()
-        if self.index < len(self.text) and self.text[self.index] == "(":
+        char = self.text[self.index:self.index + 1]
+        if char == "(":
             return _bare(self.primary())
-        if self.index < len(self.text) and self.text[self.index] in "+-−":
-            op = "−" if self.text[self.index] in "-−" else "+"
+        if char and char in "+-−":
+            op = "−" if char in "-−" else "+"
+            ion = _ION.search(self.text[:self.index])
             self.index += 1
-            # A standalone sign is a chemical charge (Na^+, HCO_3^-).
-            # An immediately following number or explicit group is a signed
-            # script, not a baseline juxtaposition. Preserve the sign in the
-            # same script row without changing the numeric token.
-            if self.index < len(self.text):
-                char = self.text[self.index]
-                if char == "(" or char.isdigit() or (char == "." and self.index + 1 < len(self.text)
-                                                   and self.text[self.index + 1].isdigit()):
-                    return {"row": [{"op": op}, _shown(self.primary())]}
+            # A standalone sign is a chemical charge (Na^+, HCO_3^-), and so is one between two ions
+            # (Na^+Cl^-, "Na"^+"Cl"^-). Any other sign belongs to what comes right after it: e^-x, 10^-3, x^-(1/2).
+            after = self.text[self.index:self.index + 1]
+            charge = ion and (after == '"' == ion[1] or op == "+" and after.isupper() and ion[1] != '"')
+            if after and not after.isspace() and not charge and self._starts_primary():
+                return {"row": [{"op": op}, _shown(self.applied())]}
+            if after and after in "+-−" and not ion:
+                raise ValueError("formula line repeats a sign in a script")
             return {"op": op}
-        return _shown(self.primary())
+        return _shown(self.applied())
 
-    def primary(self):
+    def applied(self):
+        """A script's own operand: a known function takes its argument with it (``2^sin(x)``)."""
+        node = self.primary(power=False)
+        name = node["row"][0] if isinstance(node, dict) and "row" in node else node   # log, or the log of log10
+        if isinstance(name, str) and name in _notation()[4] and self.text.startswith("(", self.index):
+            return {"row": [node, _shown(self.primary())]}
+        return node
+
+    def primary(self, power=True):
         self.skip()
         if self.index >= len(self.text):
             raise ValueError("formula line ended early")
@@ -750,22 +846,27 @@ class _LineParser:
             if self.index >= len(self.text) or self.text[self.index] != ")":
                 raise ValueError("formula line has an unclosed parenthesis")
             self.index += 1
-            return _Group((node,))
+            return node if isinstance(node, _Group) else _Group((node,))   # ((a+b)) is (a+b)
         if char == "√":
             self.index += 1
             return {"sqrt": _bare(self.primary())}
         if char == '"':
             return self.quoted()
-        if char.isdigit() or (char == "." and self.index + 1 < len(self.text) and self.text[self.index + 1].isdigit()):
-            return self.number()
-        if char.isalpha():
+        if _LINE_NUMBER.match(self.text, self.index):
+            return self.number(power)
+        if char.isalpha() and char not in self.small:
             name = self.name()
             if name == "sqrt":
                 self.skip()
                 if self.index >= len(self.text) or self.text[self.index] != "(":
                     raise ValueError("sqrt requires a parenthesized radicand")
                 return {"sqrt": _bare(self.primary())}
-            return name
+            parts = [name]
+            while self.index < len(self.text) and (self.text[self.index].isdecimal() or self.text[self.index].isalpha()) and self.text[self.index] not in self.small:
+                digits = re.compile(r"\d*").match(self.text, self.index)[0]   # T1, log10, H2O: one name, its digits in it
+                self.index += len(digits)
+                parts.append({"number": digits} if digits else self.name())
+            return name if len(parts) == 1 else {"row": parts}
         raise ValueError("formula line has an unexpected character")
 
     def struck(self):
@@ -786,18 +887,29 @@ class _LineParser:
         self.index = end + 1
         return {"text": text}
 
-    def number(self):
-        start = self.index
-        while self.index < len(self.text) and (self.text[self.index].isdigit() or self.text[self.index] == "."):
-            self.index += 1
-        token = self.text[start:self.index]
-        if token.count(".") > 1 or token == ".":
+    def number(self, power=True):
+        found = _LINE_NUMBER.match(self.text, self.index)
+        self.index = found.end()
+        if self.text.startswith(".", self.index):
             raise ValueError("formula line has an invalid number")
-        return float(token) if "." in token else int(token)
+        token, exponent = found["plain"], found["e"]
+        times = _LINE_POWER.match(self.text, self.index) if power and exponent is None else None
+        if times:
+            self.index = times.end()
+            exponent = times[1] or times[2] or "".join(self.small[char][1] for char in times[3])
+        token = "0" + token if token[0] == "." else token
+        value = float(token) if "." in token else int(token.replace(",", ""))
+        if str(value) != token:   # 1.50, 0.00001, 1,000: the digits stay as written
+            value = {"number": token}
+        if exponent is None:
+            return value
+        digits = int(exponent.lstrip("+-−"))
+        return {"row": [value, {"op": "×"}, {"sup": [10, {"row": [{"op": "−"}, digits]} if exponent[0] in "-−" else digits]}]}
 
     def name(self):
         start = self.index
-        while self.index < len(self.text) and (self.text[self.index].isalpha() or self.index > start and combining(self.text[self.index])):
+        while self.index < len(self.text) and (
+                self.text[self.index].isalpha() and self.text[self.index] not in self.small or self.index > start and combining(self.text[self.index])):
             self.index += 1
         return self.text[start:self.index]
 
@@ -805,4 +917,4 @@ class _LineParser:
         char = self.peek()
         if self.text.startswith("~~", self.index):
             return True
-        return bool(char) and (char in "(\"√" or char.isdigit() or char.isalpha() or char == ".")
+        return bool(char) and char not in self.small and (char in "(\"√." or char.isdecimal() or char.isalpha())

@@ -222,7 +222,8 @@ hold one formula line, with no `math:` key: bare letters are italic,
 quoted text is upright, `_` and `^` are scripts, `/` is a fraction, and
 `sqrt(...)` is a root, and `~~...~~` draws a line through a cancelled
 expression. A name with a parenthesis right after it is one operand:
-`ln(2)/T` is `ln(2)` over `T`. `formula_line` reads that line into the same data
+`ln(2)/T` is `ln(2)` over `T`. Written together is drawn together: `T1/T2`,
+`e^-x`, `x⁻²`, `1.5e-3`, `10/2 "s"` (a number and its unit). `formula_line` reads that line into the same data
 model. LaTeX conversion belongs to MAKIMONO's existing Temml integration,
 not another XML engine.
 

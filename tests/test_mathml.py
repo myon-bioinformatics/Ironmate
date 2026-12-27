@@ -1,5 +1,8 @@
 """Plain formula data shares the native MathML validation and output contract."""
+import random
+import re
 import unittest
+from fractions import Fraction
 from xml.etree import ElementTree as ET
 
 from ironlib import mathml as m
@@ -429,6 +432,68 @@ class FormulaLineGroupingTests(unittest.TestCase):
         # A space following a charge preserves the existing juxtaposition grammar.
         self.assertEqual(m.parse_formula_line('"Na"^+ 2'), {"row": [{"sup": [{"text": "Na"}, {"op": "+"}]}, 2]})
 
+    def test_a_script_holds_all_of_its_own_operand(self):
+        """e^-x, x⁻², T1/T2: what is written together is drawn together."""
+        read = lambda source: m.mathml_text(m.formula_line(source))
+        for source, same in (("e^-x", "e^(-x)"), ("x_-n", "x_(-n)"), ("x^+n", "x⁺ⁿ"), ("e^-k*t", "e^(-k)*t"), ("e^-√2", "e^(-sqrt(2))"),
+                             ("x⁻²", "x^-2"), ("10⁻³", "10^-3"), ("x²⁺ⁿ", "x^(2+n)"), ("H₂O", "H_2 O"),
+                             ("x**-2", "x^-2"), ("2^sin(x)", "2^(sin(x))"), ("((a+b))*c", "(a+b)*c")):
+            with self.subTest(source=source):
+                self.assertEqual(m.formula_line(source), m.formula_line(same))
+        for source, shown in (("Na^+Cl^-", "Na⁺Cl⁻"), ("NH_4^+Cl^-", "NH₄⁺Cl⁻"), ('"Na"^+"Cl"^-', "Na⁺Cl⁻"), ("SO₄²⁻", "SO₄²⁻"), ("H^+ + e^-", "H⁺ + e⁻"),
+                              ("T1/T2", "T1/T2"), ("a/x2y", "a/x2y"), ("log10(x)/2", "log10(x)/2"), ("x2^3", "(x2)³"),
+                              ("1.50+0.00001", "1.50 + 0.00001"), ("1,000/2", "(1,000)/2"), ("f(1,2)", "f(1,2)"),
+                              ("1.5e-3*x", "1.5 × 10⁻³ × x"), ("1/1.5×10^3", "1/(1.5 × 10³)"), ("1/1.5*10^3", "1/(1.5) × 10³"), ("2e3^2", "(2 × 10³)²"),
+                              ("a÷(b/c)", "a ÷ (b/c)")):
+            with self.subTest(source=source):
+                self.assertEqual(read(source), shown)
+        for refused in ("2^3^2", "x²³^2", "1.2.3", "2^--3"):
+            with self.subTest(refused=refused), self.assertRaises(ValueError):
+                m.formula_line(refused)
+
+    def test_a_number_and_the_unit_beside_it_are_one_operand(self):
+        units = {"s", "m", "kg", "J", "mol", "K"}.__contains__
+        read = lambda source: m.mathml_text(m.formula_line(source, units))
+        for source, shown in (('10/2 "s"', "10/(2s)"), ('10 "m"/2 "s"', "10m/(2s)"), ('1/5 "J"/("mol"*"K")', "1/(5J/(mol × K))"), ('6 "m"^2/3', "6m²/3")):
+            with self.subTest(source=source):
+                self.assertEqual(read(source), shown)
+        self.assertEqual(m.parse_formula_line('5 "kg"/"m"^3', units), {"row": [5, {"frac": [{"unit": "kg"}, {"sup": [{"unit": "m"}, 3]}]}]})
+
+    def test_random_arithmetic_is_drawn_with_the_structure_it_computes_with(self):
+        """🎲 Python's own reading is the oracle: the drawing, put back on one line, has the same value."""
+        rng = random.Random(20261227)
+        small = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+
+        def number():
+            return rng.choice((str(rng.randint(1, 9)), f"{rng.randint(1, 9)}.{rng.randint(10, 99)}", f"{rng.randint(1, 9)}e{rng.randint(-3, 3)}",
+                               f"{rng.randint(1, 9)}×10^{rng.randint(-3, 3)}", f"2.5×10{str(rng.randint(-3, 3)).translate(small)}", f"1,{rng.randint(0, 999):03d}"))
+
+        def expression(depth):
+            if not depth or rng.random() < .15:
+                return number()
+            one, kind = expression(depth - 1), rng.random()
+            if kind < .55:
+                return one + rng.choice("* / + - × ÷ · −".split()) + expression(depth - 1)
+            if kind < .65:
+                return rng.choice(("(%s)", "-%s")) % one
+            power = rng.randint(-3, 3)
+            return rng.choice((f"({one})", str(rng.randint(2, 9)))) + rng.choice(
+                (f"^{power}", f"^({power})", f"**{power}", str(power).translate(small), f"^({power + 2}-2)", f"^-({abs(power)}/1)"))
+
+        def value(line):
+            line = re.sub("[⁰¹²³⁴-⁹⁻]+", lambda run: "**(" + "".join(m._LineParser("").small[c][1] for c in run[0]) + ")", line)
+            line = re.sub(r"(\d(?:[\d,]*\d)?(?:\.\d+)?) ?× ?10(?:\^|\*\*)(?:\((-?\d+)\)|(-?\d+))", r"\1e\2\3", line).replace("^", "**")
+            line = re.sub(r"\d[\d,]*(?:\.\d+)?(?:e-?\d+)?", lambda found: f"F('{found[0].replace(',', '')}')", line)
+            try:
+                return eval(line.translate(str.maketrans("×·÷−", "**/-")).replace(" ", ""), {"F": Fraction})
+            except ZeroDivisionError:
+                return "÷0"
+
+        for _ in range(3000):
+            source = expression(rng.randint(1, 4))
+            drawn = m.mathml_text(m.formula_line(source))
+            self.assertEqual(value(source), value(drawn), (source, drawn))
+
     def test_root_sign_and_more_relations(self):
         self.assertEqual(m.parse_formula_line("T = 2π√(m/k)"), m.parse_formula_line("T = 2π sqrt(m/k)"))
         self.assertEqual(m.parse_formula_line("√2"), {"sqrt": 2})
@@ -478,7 +543,7 @@ class SingleItemParenthesesTests(unittest.TestCase):
                     self.assertEqual(m.parse_formula_line(source), spec)
         for source, shown in (("k = ln(2)/T", "k = ln(2)/T"), ("t = ln(a/b)/(a-b)", "t = ln(a/b)/(a − b)"), ("ln(a)/ln(b)", "ln(a)/ln(b)"),
                               ("sin(x)^2/2", "(sin(x)²)/2"), ("e^(-ln(2)*t/T)", "e^((−ln(2)×t)/T)"), ("sin(x)/x*2", "sin(x)/x × 2"),
-                              ("2sin(x)/x", "2sin(x)/x"), ("ln (2)/T", "ln(2)/T"), ("1/a (b)", "1/a(b)"), ("(1)/(2)(a)", "1/2(a)")):
+                              ("2sin(x)/x", "2sin(x)/x"), ("ln (2)/T", "ln(2)/T"), ("1/a (b)", "(1/a)(b)"), ("(1)/(2)(a)", "(1/2)(a)")):
             with self.subTest(source=source):
                 self.assertEqual(read(source), shown)
         self.assertEqual(m.formula_inline(r"\ln(2)/T"), m.formula_inline(r"\frac{\ln(2)}{T}"))

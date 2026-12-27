@@ -19,6 +19,9 @@ _MAX_DEPTH = 24
 # The one presentation attribute a token may carry. Chrome draws this
 # text decoration; menclose is in the MathML vocabulary and is not drawn.
 _STRIKE = "text-decoration:line-through"
+# The one class a text token may carry: a unit, for the host's stylesheet to tell from numbers and names.
+_UNIT = "md-unit"
+_TOKEN_LOOKS = ({"style": _STRIKE}, {"class": _UNIT}, {"class": _UNIT, "style": _STRIKE})
 
 
 def mathml_fence_html(source: str) -> str:
@@ -54,21 +57,26 @@ def _notation():
 _SPACED = frozenset("=+-−±×÷·<>≤≥≠≈≒≡∝→←↔⇒⇔⇌∈∉⊂⊆∪∩")
 
 
-def mathml_text(source: str) -> str:
+def mathml_text(source: str, unit=str) -> str:
     """🖥️ The same validated MathML as one line of plain text for a terminal.
 
     The fence contract is checked first (the same subset and limits as
     mathml_fence_html). Fractions read a/b, scripts use Unicode super- and
     subscripts where every character has one (otherwise ^(…) and _(…)), roots
-    read √, and a table reads [a b; c d]. Not a typesetter or a TeX converter.
+    read √, and a table reads [a b; c d]. ``unit`` draws each token marked as a unit
+    (a terminal color); it does not change the layout. Not a typesetter or a TeX converter.
     """
     root = ET.fromstring(_render_math(_parse_mathml(source)))
 
     def tag(node):
         return node.tag.rsplit("}", 1)[-1]
 
+    def plain(text):   # private-use marks hold a unit's place until the line is laid out
+        return text.replace("\ue000", "").replace("\ue001", "")
+
     def group(text):
-        return text if len(text) == 1 or text.isalnum() or text[:1] + text[-1:] in ("()", "[]") else f"({text})"
+        shown = plain(text)
+        return text if len(shown) == 1 or shown.isalnum() or shown[:1] + shown[-1:] in ("()", "[]") else f"({text})"
 
     def group_operand(node, text):
         # A root or script attaches to the whole operand, not its printed token.
@@ -85,7 +93,7 @@ def mathml_text(source: str) -> str:
         return f"({text})"
 
     def script(text, table, mark):
-        text = "".join(text.split())
+        text = "".join(plain(text).split())
         mapped = text.translate(table)
         if all(a != b for a, b in zip(text, mapped)):
             return mapped
@@ -95,6 +103,8 @@ def mathml_text(source: str) -> str:
         name, kids = tag(node), list(node)
         if name in ("mi", "mn", "mtext", "mo"):
             text = node.text.strip()
+            if node.attrib.get("class") == _UNIT:
+                text = f"\ue000{text}\ue001"
             if node.attrib.get("style") == _STRIKE:
                 text = "~~" + text + "~~"
             if name != "mo":
@@ -123,7 +133,8 @@ def mathml_text(source: str) -> str:
             return " ".join(parts)
         return "[" + "; ".join(parts) + "]"  # mtable
 
-    return " ".join(walk(root).split())
+    parts = " ".join(walk(root).split()).replace("\ue001", "\ue000").split("\ue000")
+    return "".join(unit(part) if index % 2 else part for index, part in enumerate(parts))
 
 
 def _parse_mathml(source: str) -> ET.Element:
@@ -211,7 +222,7 @@ def _render_math(root: ET.Element, *, extra_nodes=0, extra_depth=0) -> str:
         if depth and tag == "math":
             raise ValueError("unsupported nested MathML attributes or root")
         if depth and node.attrib and not (
-                tag in _TOKENS and node.attrib == {"style": _STRIKE}):
+                tag in _TOKENS and node.attrib in _TOKEN_LOOKS and (tag == "mtext" or "class" not in node.attrib)):
             raise ValueError("unsupported nested MathML attributes or root")
         if (tag in ("mtr", "mtd") and _TABLE_CHILD.get(parent) != tag
                 or parent in _TABLE_CHILD and tag != _TABLE_CHILD[parent]):
@@ -224,8 +235,7 @@ def _render_math(root: ET.Element, *, extra_nodes=0, extra_depth=0) -> str:
             if children or not (node.text or "").strip():
                 raise ValueError("MathML token requires text only")
             result.text = node.text
-            if node.attrib:
-                result.set("style", _STRIKE)
+            result.attrib.update(node.attrib)
         else:
             if (node.text or "").strip() or not children:
                 raise ValueError("MathML container requires child elements")
@@ -375,7 +385,8 @@ def formula(spec) -> str:
     Strings are identifiers; finite numbers are numeric tokens. An operation
     is a single-key dictionary: frac/sub/sup/root/under/over take two children,
     subsup/underover take three, row takes a nonempty list, and sqrt takes one
-    expression. op/text contain scalar tokens; matrix contains rectangular
+    expression. op/text/unit contain scalar tokens (unit is a text the host's
+    stylesheet sets apart, class="md-unit"); matrix contains rectangular
     rows whose cells are expressions. strike marks every token under one
     expression with a line through it, for a cancelled unit. No source code
     or markup is evaluated.
@@ -413,6 +424,10 @@ def formula(spec) -> str:
             raise ValueError("formula operation must be a name")
         if name in ("op", "text"):
             return (mo if name == "op" else mtext)(scalar(argument))
+        if name == "unit":
+            token = mtext(scalar(argument))
+            token.set("class", _UNIT)
+            return token
         if name == "sqrt":
             return msqrt(build(argument, depth + 1))
         if name == "strike":
@@ -482,7 +497,18 @@ def _single(node):
     return _shown(node)
 
 
-def parse_formula_line(source):
+def _as_unit(node, is_unit):
+    """The factor with its quoted text marked as a unit (struck or raised to a power too), or None when it is not one."""
+    if not isinstance(node, dict):
+        return None
+    (name, argument), = node.items()
+    if name == "text" and is_unit(argument):
+        return {"unit": argument}
+    inner = _as_unit(argument if name == "strike" else argument[0] if name == "sup" else None, is_unit)
+    return inner and {name: inner if name == "strike" else [inner, argument[1]]}
+
+
+def parse_formula_line(source, units=None):
     """Read one handwritten formula line into the existing formula data.
 
     Bare letters are italic identifiers, quoted text is upright, ``_`` and
@@ -493,13 +519,18 @@ def parse_formula_line(source):
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
+
+    ``units`` (``is_unit(text)``, the caller's vocabulary) marks quoted units with
+    no other notation: the text after a quantity and ``*`` (``500*"mL"``,
+    ``"体重"*~~"kg"~~``, ``5 "kg"``) and after that ``/`` (``*"mg"/"錠"``). A quantity
+    itself is never one, even where its name spells a unit (``"V"*"mL"``).
     """
     if not isinstance(source, str):
         raise ValueError("formula line requires text")
     text = source.strip()
     if not text or len(text.encode("utf-8")) > _MAX_BYTES:
         raise ValueError("formula line requires nonempty text within the MathML byte limit")
-    parser = _LineParser(text)
+    parser = _LineParser(text, units)
     spec = _shown(parser.relation())
     parser.skip()
     if parser.index != len(text):
@@ -508,15 +539,15 @@ def parse_formula_line(source):
     return spec
 
 
-def formula_line(source) -> str:
-    """Render one handwritten formula line as display MathML."""
-    return formula(parse_formula_line(source))
+def formula_line(source, units=None) -> str:
+    """Render one handwritten formula line as display MathML (``units``: see parse_formula_line)."""
+    return formula(parse_formula_line(source, units))
 
 
 _TEX_GROUP = r"\{([^{}]*)\}"
 
 
-def formula_inline(source) -> str:
+def formula_inline(source, units=None) -> str:
     """Render a formula written inside a sentence (Markdown's ``$...$``) as inline MathML.
 
     The text is a handwritten formula line. The handful of TeX spellings people
@@ -545,12 +576,13 @@ def formula_inline(source) -> str:
                   lambda found: found.group(2) + accents[found.group(1)] if found.group(1) in accents else found.group(0), line)
     line = re.sub(r"\\[,;:! ]", " ", line)
     line = re.sub(_TEX_GROUP, r"(\1)", line)
-    return formula_line(line).replace(' display="block"', "", 1)
+    return formula_line(line, units).replace(' display="block"', "", 1)
 
 
 class _LineParser:
-    def __init__(self, text):
+    def __init__(self, text, units=None):
         self.text = text
+        self.units = units
         self.index = 0
 
     def skip(self):
@@ -594,13 +626,17 @@ class _LineParser:
     def juxt(self):
         parts = [self.product()]
         while self._starts_primary():
-            parts.append(self.product())
+            part = self.product()
+            if self.units is not None and type(parts[-1]) in (int, float):   # 5 "kg"
+                part = _as_unit(part, self.units) or part
+            parts.append(part)
         # 🤝 f(x): what follows with no operator keeps its parentheses, they are the application
         return parts[0] if len(parts) == 1 else {"row": [_single(parts[0]), *(_shown(part) for part in parts[1:])]}
 
     def product(self):
         node = self.unary()
         parts = None
+        last = "number" if type(node) in (int, float) else ""   # what stands before the next operator, for its unit
         while True:
             mark = self.index
             op = self.take_op()
@@ -608,6 +644,10 @@ class _LineParser:
                 self.index = mark
                 break
             right = self.unary()
+            unit = None
+            if self.units is not None and last in (("unit", "number") if op in "/÷" else ("", "number")):
+                unit = _as_unit(right, self.units)
+            right, last = (unit, "per" if op in "/÷" else "unit") if unit else (right, "number" if type(right) in (int, float) else "")
             if op == "/":
                 if parts is not None:
                     node = {"row": parts}
@@ -717,7 +757,7 @@ class _LineParser:
             raise ValueError("formula line has an unclosed or empty strikethrough")
         inner = self.text[self.index:end]
         self.index = end + 2
-        return {"strike": parse_formula_line(inner)}
+        return {"strike": parse_formula_line(inner, self.units)}
 
     def quoted(self):
         self.index += 1

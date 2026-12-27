@@ -127,19 +127,18 @@ def _same_toon_source(module, package):
 
     Independent fixed-SHA consumers can ship the exact same codec at different
     checkout paths (for example DRAW and NagoyAction in Aoi). Do not load two
-    copies or accept a mixed package. Keep the path fast path for one consumer.
+    copies or accept a mixed package. Skip byte comparisons for one consumer, not origin checks.
     """
     try:
         loaded = Path(module.__file__).resolve()
         expected = package.resolve()
-        if loaded == expected:
-            return True
         if loaded.name != "__init__.py" or [Path(p).resolve() for p in module.__path__] != [loaded.parent]:
             return False
-        wanted = {p.name: p for p in expected.parent.glob("*.py")}
         actual = {p.name: p for p in loaded.parent.glob("*.py")}
-        if wanted.keys() != actual.keys() or any(actual[name].read_bytes() != path.read_bytes() for name, path in wanted.items()):
-            return False
+        if loaded != expected:
+            wanted = {p.name: p for p in expected.parent.glob("*.py")}
+            if wanted.keys() != actual.keys() or any(actual[name].read_bytes() != path.read_bytes() for name, path in wanted.items()):
+                return False
         # The source comparison alone cannot detect a submodule imported from
         # another checkout. Verify the origin of every loaded child as well.
         for name, child in tuple(sys.modules.items()):

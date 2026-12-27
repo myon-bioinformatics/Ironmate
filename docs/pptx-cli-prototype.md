@@ -433,7 +433,7 @@ Both options together are rejected. The configuration example below requires fou
 slides and uses synthetic `comparison.csv`. CSV references in the TOON file resolve
 relative to its directory.
 
-Each pattern requires `pattern`, 1-based `slide`, `x`, `y`, `width`, `height`.
+Each pattern requires `pattern`, 1-based `slide`, `x`, `y`, `width`, `height` (the last four in inches).
 Optional `gap` defaults to 0.2 inches, `font_size` to 14 points, and `accent` to
 black. Native tables accept `rows` or `csv` (not both). Optional `header_fill`,
 `header_text`, `row_fills` and `border_color` change colors; otherwise the

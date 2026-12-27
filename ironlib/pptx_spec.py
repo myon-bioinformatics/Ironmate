@@ -195,7 +195,7 @@ def pattern_objects(spec, *, index, slide_count, slide_width, slide_height):
     gap = _number(spec.get('gap', .2), 'gap')
     points = _number(spec.get('font_size', 14), 'font_size', positive=True)
     if not 6 <= points <= 72:
-        raise ValueError('font_size must be between 6 and 72')
+        raise ValueError('font_size must be between 6 and 72 points')
     accent = _hex(spec.get('accent', '#000000'))
     prefix = f'enrich-{index + 1}-{mode}'
     if mode == 'table':

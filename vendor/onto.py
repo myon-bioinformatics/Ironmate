@@ -232,31 +232,56 @@ def _otl(args):
 def _ironmate():
     """📜 Ironmate's JSON/TOON reader and writer (vendor/ironmate, pinned in vendor.lock.json); None without it."""
     path = Path(__file__).resolve().parent / "vendor/ironmate/ironlib/json_structure.py"
-    module = sys.modules.get("onto_ironmate_json_structure")
-    if module is None and path.is_file():
-        spec = importlib.util.spec_from_file_location("onto_ironmate_json_structure", path)
-        module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(module)
-        except BaseException:
-            del sys.modules[spec.name]
-            raise
+    if not path.is_file():
+        return None
+    name = "onto_ironmate_json_structure"
+    previous = sys.modules.get(name)
+    if previous is not None and Path(previous.__file__).resolve() == path.resolve():
+        return previous
+    # A different checkout must never borrow this process's previous provider.
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = sys.modules[name] = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if previous is None:
+            del sys.modules[name]
+        else:
+            sys.modules[name] = previous
+        raise
     return module
+
+
+def _rdf_ontology():
+    try:
+        from ontolib import ontology
+    except ModuleNotFoundError as exc:
+        if exc.name != "ontolib":
+            raise
+        raise ValueError("Install the ONTO package to read or write RDF graphs.") from exc
+    return ontology
 
 
 def _read_graph(path: Path):
     """nodes/edges as JSON or TOON (JSON alone where the vendored reader is not shipped: an installed wheel), or as the Turtle that
     ``--format turtle`` writes. 🗂️ A definition whose ``graph`` entry says what its columns are is read as that graph."""
-    from ontolib import knowledgegraph, ontology
-
     if path.suffix.lower() in (".ttl", ".nt", ".rdf"):
+        ontology = _rdf_ontology()
         return ontology.typed_graph(ontology.read_graph(path))
     text, reader = sys.stdin.read() if path == Path("-") else path.read_text(encoding="utf-8"), _ironmate()
     try:
         data = json.loads(text) if reader is None else reader.parse_json_or_toon(text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{exc} (TOON input needs a source checkout with vendor/ironmate)") from exc
-    return knowledgegraph.table_graph(data) if isinstance(data, dict) and isinstance(data.get("graph"), dict) else data
+    if not isinstance(data, dict) or not isinstance(data.get("graph"), dict):
+        return data
+    try:
+        from ontolib import knowledgegraph
+    except ModuleNotFoundError as exc:
+        if exc.name != "ontolib":
+            raise
+        raise ValueError("Install the ONTO package to project table definitions.") from exc
+    return knowledgegraph.table_graph(data)
 
 
 def _dump(result, form: str) -> str:
@@ -266,9 +291,7 @@ def _dump(result, form: str) -> str:
     if form == "turtle":
         if not isinstance(result, dict) or not {"nodes", "edges"} <= set(result):
             raise ValueError("--format turtle writes a nodes/edges graph")
-        from ontolib import ontology
-
-        return ontology.turtle(result).removesuffix("\n")
+        return _rdf_ontology().turtle(result).removesuffix("\n")
     if form == "json":
         return json.dumps(result, ensure_ascii=False, indent=2)
     writer = _ironmate()

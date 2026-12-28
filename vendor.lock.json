@@ -4,11 +4,11 @@
     {
       "repository": "myon-bioinformatics/markdown",
       "ref": "main",
-      "commit": "577123f628b2f3ef68d2ad22ef75b2d058c41f7a",
+      "commit": "c64d634aff8db40b8a3739f734908d76db39193c",
       "source": "markdown.py",
       "destination": "vendor/markdown.py",
-      "blob_sha": "0401b7a84f84744ce2752ce6a34cee9473dd4c20",
-      "sha256": "859e4945c7e8e880455e298b0a972d89f089f67eb61a5b26b7af178958beba20"
+      "blob_sha": "4463488dd927871947e5b5de985a2b4b17c3ddcd",
+      "sha256": "b9e65601f0cff18a9e82368aa967004badc85f0890b5cad091acae98f788a481"
     },
     {
       "repository": "myon-bioinformatics/markdown",
@@ -193,11 +193,11 @@
     {
       "repository": "myon-bioinformatics/ONTO",
       "ref": "main",
-      "commit": "afa09d8e8d5e7b5913445fe88e849e705343a9f2",
+      "commit": "e158b0ad37f388d6e5394649e3da8f103505a9e4",
       "source": "onto.py",
       "destination": "vendor/onto.py",
-      "blob_sha": "505bc752dd81e21b33eec1e801b4107dec9b1422",
-      "sha256": "063d2472ffba2096e32df61154a5fddfb29de6e86d0ed4a430e578c711954cff"
+      "blob_sha": "e1b72b746e34a05a1eeff27e0676aa5c48c5eee9",
+      "sha256": "dfd8b8bef9465f83603e43ba2dffbc04c8b9cc0f6d0550b88ab9bd9383c56366"
     },
     {
       "repository": "myon-bioinformatics/ONTO",

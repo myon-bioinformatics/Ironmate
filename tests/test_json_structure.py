@@ -182,6 +182,62 @@ assert {name: mod for name, mod in sys.modules.items() if name == "toon_format" 
     assert result.returncode == 0, result.stderr
 
 
+def test_first_toon_load_is_serialized_across_fixed_source_consumers(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for name in ("one", "two"):
+        vendor = tmp_path / name / "vendor"
+        (vendor / "ironlib").mkdir(parents=True)
+        shutil.copyfile(root / "ironlib/json_structure.py", vendor / "ironlib/json_structure.py")
+        shutil.copytree(root / "vendor/toon_format", vendor / "toon_format",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    code = r'''
+import _imp, importlib.util, sys, threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+root = Path(sys.argv[1])
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, root / name / "vendor/ironlib/json_structure.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+a, b = load("one"), load("two")
+original = importlib.util.spec_from_file_location
+initializations = []
+def instrument(name, *args, **kwargs):
+    spec = original(name, *args, **kwargs)
+    if name == "toon_format":
+        execute = spec.loader.exec_module
+        def run(module):
+            # This is the precise window where sys.modules contains a module
+            # without loads. Lock acquisition must already precede it.
+            assert _imp.lock_held()
+            initializations.append(module)
+            execute(module)
+        spec.loader.exec_module = run
+    return spec
+importlib.util.spec_from_file_location = instrument
+barrier = threading.Barrier(4, timeout=10)
+def parse(reader):
+    barrier.wait()
+    value = {"a": 1, "text": "日本語"}
+    assert reader.parse_toon(reader.dump_toon(value)) == value
+    return reader._toon()
+with ThreadPoolExecutor(max_workers=4) as pool:
+    models = list(pool.map(parse, [a,b,a,b]))
+assert len(initializations) == 1
+assert all(model is initializations[0] for model in models)
+assert not _imp.lock_held()
+'''
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(tmp_path)],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def test_toon_keeps_random_small_numbers():
     # A×10^-N with A and N drawn at random, not a hand-picked 1e-3 ladder.
     rng = random.Random()

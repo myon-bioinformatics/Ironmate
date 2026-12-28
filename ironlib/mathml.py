@@ -5,7 +5,7 @@ import re
 from functools import lru_cache
 from math import isfinite
 from pathlib import Path
-from unicodedata import combining
+from unicodedata import combining, normalize
 from xml.etree import ElementTree as ET
 
 _NAMESPACE = "http://www.w3.org/1998/Math/MathML"
@@ -488,9 +488,9 @@ def formula(spec) -> str:
 _LINE_OPS = (
     "<=", ">=", "!=", "->",
     "≤", "≥", "≠", "≈", "≒", "≡", "∝", "→", "←", "↔", "⇒", "⇔", "⇌",
-    "+", "-", "−", "*", "/", "=", "<", ">", "±", "×", "÷", "·", ";", ",",
+    "+", "-", "−", "*", "/", "⁄", "∕", "=", "<", ">", "±", "×", "÷", "·", ";", ",",
 )
-_LINE_OP_TEXT = {"<=": "≤", ">=": "≥", "!=": "≠", "->": "→", "-": "−"}
+_LINE_OP_TEXT = {"<=": "≤", ">=": "≥", "!=": "≠", "->": "→", "-": "−", "⁄": "/", "∕": "/"}
 _LINE_REL = frozenset(("=", "<", ">", "≤", "≥", "≠", "≈", "≒", "≡", "∝", "→", "←", "↔", "⇒", "⇔", "⇌", ";", ","))
 
 
@@ -558,8 +558,8 @@ def parse_formula_line(source, units=None):
     parenthesis; after any other name a space keeps the two apart (``1/a (b)`` is ``1/a`` beside ``(b)``).
     So is a name with the digits right after it (``T1/T2``, ``log10(x)/2``). A script takes its sign with it
     (``e^-x``, ``10^-3``, ``x⁻²``, ``x₀``); a sign with nothing after it, or between two ions (``Na^+Cl^-``), is a charge.
-    ``1.5e-3`` and ``1.5×10^-3`` are one number, ``1,000`` too, and so are ``½`` and ``2½`` (two and a half); ``½2``, ``2.5½``
-    and ``2 ½`` are refused. ``**`` is ``^``. ``2^3^2`` is refused: write ``(2^3)^2`` or ``2^(3^2)``.
+    ``1.5e-3`` and ``1.5×10^-3`` are one number, ``1,000`` too, and so are ``½`` and ``2½`` (two and a half),
+    ``¹²/₉₇`` and ``2¹/₇`` (two and a seventh); ``½2``, ``2.5½``, ``2 ½`` and ``10²¹/₇`` (not a proper fraction) are refused. ``**`` is ``^``. ``2^3^2`` is refused: write ``(2^3)^2`` or ``2^(3^2)``.
     ``~~...~~`` draws a line through the enclosed expression, the same
     mark Markdown uses for strikethrough. Adjacent pieces with no operator
     stay in one row. This is not TeX.
@@ -590,7 +590,7 @@ def formula_line(source, units=None) -> str:
 
 # One number as written: 1,000 / 1.50 / 1.5e-3 / 1.5×10^-3 (a × b*10^3 written with * stays a product)
 _LINE_NUMBER = re.compile(
-    r"(?P<mixed>(?:\d{1,3}(?:,\d{3})+|\d+)?[¼-¾⅐-⅞↉])"   # ½, 2½: one number, as written
+    r"(?P<mixed>(?P<whole>\d{1,3}(?:,\d{3})+|\d+)?(?:[¼-¾⅐-⅞↉]|(?:(?P<above>[⁰¹²³⁴-⁹]+)[/⁄∕]|⅟)(?P<below>[₀-₉]+)))"   # ½, 2½, ¹²/₉₇, 2¹/₇: one number, as written
     r"|(?P<plain>\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?|\d+(?:\.\d*)?|\.\d+)(?:[eE](?P<e>[-+−]?\d+))?")
 _LINE_POWER = re.compile(r"\s*×\s*10\s*(?:\^\s*(?:\(\s*([-+−]?\d+)\s*\)|([-+−]?\d+))|([⁺⁻]?[⁰¹²³⁴-⁹]+))(?![\d.⁰¹²³⁴-⁹]|\s*(?:\^|\*\*))")
 _ION = re.compile(r"(\"|[A-Z][A-Za-z]*)(?:_?\d+|_\(\d+\))?\s*\^\s*\Z")
@@ -893,7 +893,8 @@ class _LineParser:
         found = _LINE_NUMBER.match(self.text, self.index)
         self.index = found.end()
         if self.text.startswith(".", self.index) or found["mixed"] and (
-                re.match(r",?\d|[eE][-+−]?\d", self.text[self.index:]) or re.search(r"[)\d⁰¹²³⁴-⁹¼-¾⅐-⅞↉]\s*\Z", self.text[:found.start()])):
+                re.match(r",?\d|[eE][-+−]?\d", self.text[self.index:]) or re.search(r"[)\d⁰¹²³⁴-⁹¼-¾⅐-⅞↉₀-₉]\s*\Z", self.text[:found.start()])
+                or found["whole"] and found["below"] and not int(normalize("NFKC", found["above"] or "1")) < int(normalize("NFKC", found["below"]))):   # 10²¹/₇ is 10 + ²¹/₇ or 10²¹ over 7
             raise ValueError("formula line has an invalid number")
         token, exponent = found["mixed"] or found["plain"], found["e"]
         times = _LINE_POWER.match(self.text, self.index) if power and exponent is None else None

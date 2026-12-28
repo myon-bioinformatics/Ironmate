@@ -3,6 +3,7 @@ import random
 import re
 import unittest
 from fractions import Fraction
+from unicodedata import normalize
 from xml.etree import ElementTree as ET
 
 from ironlib import mathml as m
@@ -445,15 +446,28 @@ class FormulaLineGroupingTests(unittest.TestCase):
                               ("1.50+0.00001", "1.50 + 0.00001"), ("1,000/2", "(1,000)/2"), ("f(1,2)", "f(1,2)"),
                               ("1.5e-3*x", "1.5 × 10⁻³ × x"), ("1/1.5×10^3", "1/(1.5 × 10³)"), ("1/1.5*10^3", "1/(1.5) × 10³"), ("2e3^2", "(2 × 10³)²"),
                               ("a÷(b/c)", "a ÷ (b/c)"), ("-½k*x", "− ½k × x"), ("2½×10^3", "2½ × 10³"), ("1/2½", "1/(2½)"), ("4^½", "4^½"), ("½²", "½²"),
-                              ("√2¼", "√2¼"), ("1,000½/2", "(1,000½)/2"), ("ln(2)/T½", "ln(2)/T½"), ("(a+b)/½", "(a + b)/½")):
+                              ("√2¼", "√2¼"), ("1,000½/2", "(1,000½)/2"), ("ln(2)/T½", "ln(2)/T½"), ("(a+b)/½", "(a + b)/½"),
+                              ("6/¹²/₉₇", "6/(¹²/₉₇)"), ("a+2¹/₇*b", "a + 2¹/₇ × b"), ("4^¹/₂", "4^(¹/₂)"), ("¹/₇²", "(¹/₇)²"), ("¹²⁄₈×10^3", "¹²⁄₈ × 10³"), ("⅟₇", "⅟₇"), ("1⁄12", "1/12")):
             with self.subTest(source=source):
                 self.assertEqual(read(source), shown)
         # ½ and 2½ are one number as written; what could be read two ways, or not at all, is refused
         self.assertEqual(m.parse_formula_line("2½/3"), {"frac": [{"number": "2½"}, 3]})
         self.assertEqual(m.parse_formula_line('½ "kg"', {"kg"}.__contains__), {"row": [{"number": "½"}, {"unit": "kg"}]})
-        for refused in ("2^3^2", "x²³^2", "1.2.3", "2^--3", "2 ½", "½2", "½½", "½.5", "½,000", "½e3", "2.5½", "(2)½", "10²½", "⅟2"):
+        for refused in ("2^3^2", "x²³^2", "1.2.3", "2^--3", "2 ½", "½2", "½½", "½.5", "½,000", "½e3", "2.5½", "(2)½", "10²½", "⅟2",
+                        "2 ¹/₇", "10²¹/₇", "x²¹/₇", "(2)¹/₇", "2⁻¹/₇", "2.5¹/₇", "¹/₇2", "¹/₇.5", "¹/₇½", "½¹/₇", "½²/₇", "¹/₇e3", "₇", "m¹/₂", "2¹/₀"):
             with self.subTest(refused=refused), self.assertRaises(ValueError):
                 m.formula_line(refused)
+
+        # ¹/₇ to ⁹⁹/₉₉ are one number each; a whole number joins a proper fraction only (2¹/₇, never 2¹ over 7)
+        small = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"), str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+        for above in range(1, 100):
+            for below in range(1, 100):
+                written = f"{str(above).translate(small[0])}/{str(below).translate(small[1])}"
+                self.assertEqual(m.parse_formula_line(written), {"number": written})
+                if above < below:
+                    self.assertEqual(m.parse_formula_line("2" + written), {"number": "2" + written})
+                else:
+                    self.assertRaises(ValueError, m.parse_formula_line, "2" + written)
 
     def test_a_number_and_the_unit_beside_it_are_one_operand(self):
         units = {"s", "m", "kg", "J", "mol", "K"}.__contains__
@@ -470,7 +484,7 @@ class FormulaLineGroupingTests(unittest.TestCase):
 
         def number():
             return rng.choice((str(rng.randint(1, 9)), f"{rng.randint(1, 9)}.{rng.randint(10, 99)}", f"{rng.randint(1, 9)}e{rng.randint(-3, 3)}",
-                               f"{rng.randint(1, 9)}×10^{rng.randint(-3, 3)}", f"2.5×10{str(rng.randint(-3, 3)).translate(small)}", f"1,{rng.randint(0, 999):03d}", rng.choice(("", "2", "1,234")) + rng.choice("¼½¾")))
+                               f"{rng.randint(1, 9)}×10^{rng.randint(-3, 3)}", f"2.5×10{str(rng.randint(-3, 3)).translate(small)}", f"1,{rng.randint(0, 999):03d}", rng.choice(("", "2", "1,234")) + rng.choice(("¼", "½", "¾", "¹/₇", "¹²/₉₇", "⅟₁₂"))))
 
         def expression(depth):
             if not depth or rng.random() < .15:
@@ -484,17 +498,30 @@ class FormulaLineGroupingTests(unittest.TestCase):
             return rng.choice((f"({one})", str(rng.randint(2, 9)))) + rng.choice(
                 (f"^{power}", f"^({power})", f"**{power}", str(power).translate(small), f"^({power + 2}-2)", f"^-({abs(power)}/1)"))
 
+        kept = []
+
+        def keep(found):   # 2¹/₇ stands as a number of its own until the line is computed
+            above, below = (int(normalize("NFKC", part or "1")) for part in found.groups()[1:])
+            kept.append(int((found[1] or "0").replace(",", "")) + Fraction(above, below))
+            return str(10 ** 6 + len(kept) - 1)
+
+        def known(text):
+            number, _, power = text.partition("e")
+            return (kept[int(number) - 10 ** 6] if number.isdigit() and int(number) >= 10 ** 6 else Fraction(number)) * Fraction(10) ** int(power or 0)
+
         def value(line):
+            line = re.sub("([\\d,]*)(?:([⁰¹²³⁴-⁹]+)/|⅟)([₀-₉]+)", keep, line)
             line = re.sub("([\\d,]*)([¼½¾])", lambda found: (found[1] or "0") + {"¼": ".25", "½": ".5", "¾": ".75"}[found[2]], line)
             line = re.sub("[⁰¹²³⁴-⁹⁻]+", lambda run: "**(" + "".join(m._LineParser("").small[c][1] for c in run[0]) + ")", line)
             line = re.sub(r"(\d(?:[\d,]*\d)?(?:\.\d+)?) ?× ?10(?:\^|\*\*)(?:\((-?\d+)\)|(-?\d+))", r"\1e\2\3", line).replace("^", "**")
             line = re.sub(r"\d[\d,]*(?:\.\d+)?(?:e-?\d+)?", lambda found: f"F('{found[0].replace(',', '')}')", line)
             try:
-                return eval(line.translate(str.maketrans("×·÷−", "**/-")).replace(" ", ""), {"F": Fraction})
+                return eval(line.translate(str.maketrans("×·÷−", "**/-")).replace(" ", ""), {"F": known})
             except ZeroDivisionError:
                 return "÷0"
 
         for _ in range(3000):
+            kept.clear()
             source = expression(rng.randint(1, 4))
             drawn = m.mathml_text(m.formula_line(source))
             self.assertEqual(value(source), value(drawn), (source, drawn))

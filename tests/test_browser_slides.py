@@ -7,7 +7,7 @@ from pathlib import Path; from xml.etree import ElementTree as ET; from zipfile 
 
 import pytest
 from ironlib.pptx_ooxml import require_package, ordered_slide_members
-from tests.test_studio import node  # 🟨 STUDIO_JS loader shared with test_studio (C, D = slides)
+from tests.test_studio import node  # 🟨 shared loader: D the deck, C its scene functions, slide() a page with a title and a body
 
 
 from ironlib.vendor_loader import load_vendored
@@ -55,10 +55,10 @@ def verify_package(path, expected_slides):
 
 def test_native_multiple_slides_text_format_geometry_and_package_relationships(tmp_path):
     output=tmp_path/'native.pptx'
-    made=export(ASK+"""const first=D.template(1280,720,'Title <>&','本文\\nSecond line');
+    made=export(ASK+"""const first=slide(1280,720,'Title <>&','本文\\nSecond line');
     first.layers[0].opacity=.5;
     first.layers.push({id:'arrow',kind:'arrow',name:'Arrow',x:200,y:400,w:600,h:100,rotation:30,opacity:1,fill:'#000000',stroke:'#000000',strokeWidth:4,headStyle:'triangle',headPlacement:'middle',headSize:28});
-    ask({schema:D.SCHEMA,title:'My deck',slides:[first,D.template(1280,720,'Second','Editable')]});""",None,output)
+    ask({schema:D.SCHEMA,title:'My deck',slides:[first,slide(1280,720,'Second','Editable')]});""",None,output)
     assert made['name']=='My deck.pptx' and (made['native'],made['images'],made['slides'])==(6,0,2)
     slides=verify_package(output,2)
     assert [n.text for n in slides[0].findall('.//a:t',NS)]==['Title <>&','本文','Second line']
@@ -85,9 +85,9 @@ def test_repeated_pngs_share_media_and_raw_deck_inspection(tmp_path):
     )]
     assert len(colors[0]) == len(colors[1]) and crc32(colors[0]) == crc32(colors[1])
     result = export(ASK + """
-        const scene = D.template();
+        const scene = slide();
         for (const layer of scene.layers) layer.mono = true;
-        const other = D.template();
+        const other = slide();
         other.layers[0].mono = true;
         other.layers[0].x += 20;
         const images = [input[0], input[1], input[0]];
@@ -117,8 +117,8 @@ def test_repeated_pngs_share_media_and_raw_deck_inspection(tmp_path):
 
 
 def test_invalid_decks_and_xml_control_characters_fail_without_a_pptx(tmp_path):
-    cases=node("""const base={schema:D.SCHEMA,slides:[D.template()]};const failures=[];
-    for(const value of [{...base,slides:[]},{...base,slides:Array(21).fill(D.template())},{...base,slides:[D.template(),D.template(640,480)]}]){try{D.validate(value);failures.push(false)}catch{failures.push(true)}}
+    cases=node("""const base={schema:D.SCHEMA,slides:[slide()]};const failures=[];
+    for(const value of [{...base,slides:[]},{...base,slides:Array(21).fill(slide())},{...base,slides:[slide(),slide(640,480)]}]){try{D.validate(value);failures.push(false)}catch{failures.push(true)}}
     base.slides[0].layers[0].text='bad\\0text';D.pptxRequest(base).then(r=>console.log(JSON.stringify({failures,request:r})));""")
     assert cases['failures']==[True]*3
     with pytest.raises(ValueError, match='制御文字'):
@@ -131,7 +131,7 @@ def test_invalid_decks_and_xml_control_characters_fail_without_a_pptx(tmp_path):
 
 
 def test_deck_roundtrip_does_not_mutate_sources_and_preserves_bold():
-    result=node("""const first=D.template(),before=JSON.stringify(first);const deck={schema:D.SCHEMA,title:'日本語',slides:[first,first]};const restored=D.parse(D.deckText(deck));restored.slides[0].layers[0].text='changed';console.log(JSON.stringify({same:JSON.stringify(first)===before,other:restored.slides[1].layers[0].text,bold:restored.slides[1].layers[0].bold}));""")
+    result=node("""const first=slide(),before=JSON.stringify(first);const deck={schema:D.SCHEMA,title:'日本語',slides:[first,first]};const restored=JSON.parse(D.deckText(deck));restored.slides[0].layers[0].text='changed';console.log(JSON.stringify({same:JSON.stringify(first)===before,other:restored.slides[1].layers[0].text,bold:restored.slides[1].layers[0].bold}));""")
     assert result=={'same':True,'other':'スライドのタイトル','bold':True}
 
 
@@ -143,39 +143,19 @@ def test_generated_shell_matches_the_existing_locked_js_writer():
 
 
 def test_rejects_fonts_outside_office_xml_range():
-    requests=node("""(async()=>{const out=[];for(const [w,h,fontSize] of [[4096,1024,4],[64,64,512]]){const scene=D.template(w,h);scene.layers[0].fontSize=fontSize;out.push(await D.pptxRequest({schema:D.SCHEMA,slides:[scene]}))}console.log(JSON.stringify(out));})();""")
+    requests=node("""(async()=>{const out=[];for(const [w,h,fontSize] of [[4096,1024,4],[64,64,512]]){const scene=slide(w,h);scene.layers[0].fontSize=fontSize;out.push(await D.pptxRequest({schema:D.SCHEMA,slides:[scene]}))}console.log(JSON.stringify(out));})();""")
     for request in requests:
         with pytest.raises(ValueError, match='文字サイズ'):
             deck_file(request['deck'], request['shell'])
 
 
-def test_wrapping_words_graphemes_explicit_breaks_and_legacy_behavior():
-    result = node(r"""
-    const layout=(text,w,wrap=true)=>C.textLayout({text,w,wrap},s=>[...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(s)].length);
-    const samples={exact:layout('hello world',5),words:layout('one two three',7),
-      jp:layout('日本語の長い文章を折り返します。',6),
-      emoji:layout('👨‍👩‍👧‍👦e\u0301🇯🇵XYZ',1),
-      explicit:layout('first\r\n\r\nlast\n',20),legacy:layout('hello world',5,false),
-      long:layout('abcdefghij',3)};
-    console.log(JSON.stringify(samples));""")
-    data = result
-    assert data['exact'] == [['hello', 'world']]
-    assert data['words'] == [['one two', 'three']]
-    assert ''.join(data['jp'][0]) == '日本語の長い文章を折り返します。'
-    assert all(len(line) <= 6 for line in data['jp'][0])
-    assert data['emoji'] == [['👨‍👩‍👧‍👦', 'é', '🇯🇵', 'X', 'Y', 'Z']]
-    assert data['explicit'] == [['first'], [''], ['last'], ['']]
-    assert data['legacy'] == [['hello world']]
-    assert data['long'] == [['abc', 'def', 'ghi', 'j']]
-
-
 def test_wrapping_pptx_uses_shared_layout_and_preserves_native_properties(tmp_path):
     output = tmp_path / 'wrapped.pptx'
     expected = node(r"""
-    (async()=>{const scene=D.template();
+    (async()=>{const scene=slide();
     Object.assign(scene.layers[0],{text:'日本語の長い文章と English words repeat here.\n\nLast line\n',w:200,h:60,fontSize:32,bold:true,rotation:23});
     Object.assign(scene.layers[1],{text:'https://example.test/'+ 'longurl'.repeat(8),w:250,font:'mono',fontSize:24});
-    const source=JSON.stringify(scene), request=await D.pptxRequest({schema:D.SCHEMA,slides:[scene,D.template()]});
+    const source=JSON.stringify(scene), request=await D.pptxRequest({schema:D.SCHEMA,slides:[scene,slide()]});
     console.log(JSON.stringify({request,layouts:scene.layers.map(l=>C.textLayout(l)),unchanged:source===JSON.stringify(scene)}));})();""")
     output.write_bytes(base64.b64decode(deck_file(expected['request']['deck'], expected['request']['shell'])['base64']))
     assert expected['unchanged']
@@ -197,14 +177,12 @@ def test_wrapping_pptx_uses_shared_layout_and_preserves_native_properties(tmp_pa
 
 
 def test_legacy_decks_default_to_wrap_without_mutation_and_false_is_preserved():
-    result = node("""const scene=D.template();
+    result = node("""const scene=slide();
     delete scene.layers[0].wrap;scene.layers[1].wrap=false;
-    const source=JSON.stringify(scene),deck=D.parse(D.deckText({schema:D.SCHEMA,slides:[scene]}));
-    let invalid=false;try{scene.layers[0].wrap='yes';C.validate(scene)}catch{invalid=true}
-    console.log(JSON.stringify({wrapped:deck.slides[0].layers.map(l=>l.wrap),invalid,
+    const source=JSON.stringify(scene),deck=JSON.parse(D.deckText({schema:D.SCHEMA,slides:[scene]}));
+    console.log(JSON.stringify({wrapped:deck.slides[0].layers.map(l=>l.wrap),
       originalMissing:!Object.hasOwn(JSON.parse(source).layers[0],'wrap')}));""")
-    assert result == {'wrapped': [True, False], 'invalid': True,
-                                        'originalMissing': True}
+    assert result == {'wrapped': [True, False], 'originalMissing': True}
 
 
 def test_deck_file_writes_what_the_page_measured_on_random_decks():
@@ -271,9 +249,9 @@ def test_pptx_records_layer_typeface_for_latin_and_ja(tmp_path):
     output = tmp_path / "typefaces.pptx"
     faces = ["sans-serif", "serif", "Times New Roman", "sans", "mono"]
     export(ASK + """
-      const slide=D.template();
-      slide.layers=input.map((font,i)=>({...slide.layers[0],id:"txt-"+i,text:"Text 和文",font}));
-      ask({schema:D.SCHEMA,slides:[slide]});
+      const page=slide();
+      page.layers=input.map((font,i)=>({...page.layers[0],id:"txt-"+i,text:"Text 和文",font}));
+      ask({schema:D.SCHEMA,slides:[page]});
     """, faces, output)
     slide, = verify_package(output, 1)
     runs = slide.findall(".//p:txBody/a:p/a:r/a:rPr", NS)

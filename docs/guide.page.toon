@@ -53,9 +53,8 @@ blocks[3]:
         blocks[1]:
           - type: section
             title: 目的から選ぶ
-            blocks[2]{type,title,text,action,href}:
-              card,画像を編集する,画像の道具は PySaiyanWeBoo が持ち、ポートフォリオの Image Studio で開く。PNG・JPEG・WebP を選び、レイヤーを編集して保存する。,Image Studio を開く,"https://myon-bioinformatics.github.io/tools/#image-studio"
-              card,スライドを作る,Slide Studio でスライドに文字や図形を置く。編集用にはデッキ JSON、共有用には PPTX を保存する。スマホでも PC でも同じ画面で、同じデッキ JSON を開ける。,Slide Studio を開く,"https://myon-bioinformatics.github.io/tools/#slide-studio"
+            blocks[1]{type,title,text,action,href}:
+              card,画像・スライドを作る,画像・スライド工房で、写真・文字・図形をページに置いて編集する。画面の道具は PySaiyanWeBoo が持つ。編集用には TOON、共有用には PNG や PPTX を保存する。スマホでも PC でも同じ画面で、同じ TOON を開ける。,画像・スライド工房を開く,"https://myon-bioinformatics.github.io/tools/#slide-studio"
   - type: links
     items[1]{label,href}:
       🧭 ポートフォリオ,"https://myon-bioinformatics.github.io/#projects"

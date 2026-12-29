@@ -149,7 +149,8 @@ styles, lists, tables, emphasis, links). A workbook and a deck are for reading o
 📽🐍 `deck_pptx(deck, shell, picture, text_lines=..., arrow_points=...)` is the one writer of a scene editor's deck (text boxes,
 rectangles, ellipses, triangles, arrows; anything else a PNG): the editor checks the deck, measures its text and draws its pictures,
 this says the rest in Office's XML and packs it with `zip_stored` (same deck, same bytes). PySaiyanWeBoo vendors it at a fixed SHA;
-the JS writer in `studio_model.cjs` must write the same bytes (`tests/test_browser_slides.py`).
+on the page `ironlib/studio_model.cjs` only checks the deck and measures it (`pptxRequest`, with PySaiyanWeBoo's `StudioCore`), and
+`deck_file(deck, shell)` writes that PPTX here (`tests/test_browser_slides.py`).
 
 Following markdown.py's separation of native parsing and projection,
 `parse_xml_document` returns a bounded native DOM (caller must use with/unlink),

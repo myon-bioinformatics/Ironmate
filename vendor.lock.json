@@ -175,11 +175,11 @@
     {
       "repository": "myon-bioinformatics/myon-bioinformatics",
       "ref": "main",
-      "commit": "4c40dbbb4e2a894a52e00641d02d834264ff6d94",
+      "commit": "7e54e4706820ea51c261e76d0cf33007533d257f",
       "source": "templates/agents/Ironmate.md",
       "destination": "AGENTS.md",
-      "blob_sha": "6b148819023fb1e2c31c19fe8bfe78e93cea9f45",
-      "sha256": "af4b3d4e9a94e0d163ba0fcbb945449f75c382c5dd9fc186fe6c9fbda698fb10"
+      "blob_sha": "656827a39e75287ce5c2ae0181cdfacef0d72bef",
+      "sha256": "728cca0eeb638bef45596f223d986e4e48e81474b04de42ff480f8bd64c02978"
     },
     {
       "repository": "myon-bioinformatics/markdown",

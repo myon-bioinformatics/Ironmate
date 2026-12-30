@@ -486,16 +486,25 @@ def _matrix_colors(colors, height, width):
 
 
 def matrix_workbook(matrix, *, name='Matrix', max_cells=4096):
-    """Make a labelled workbook spec from a raw PSWB/Plotly matrix {z,x,y[,colors]}.
+    """Make a labelled workbook spec from a raw PSWB/Plotly matrix {z,x,y[,colors][,name]}.
 
     Always retain the original logical order. There is a header row and column,
     even for numbered axes. Empty labels are literal empty strings, which also
     keep the positions of trailing missing cells when written to OOXML.
     Optional ``colors`` is explicit cell paint, independent of values/formulas.
+    Optional ``name`` is the table's own name: the text of the A1 corner (where a
+    labelled CSV keeps it), and the sheet's name too when Excel accepts it as one.
     """
-    unknown = set(matrix) - {'z', 'x', 'y', 'colors'}
+    unknown = set(matrix) - {'z', 'x', 'y', 'colors', 'name'}
     if unknown:
-        raise ValueError('expected a matrix object with only z, x, y and optional colors')
+        raise ValueError('expected a matrix object with only z, x, y and optional colors and name')
+    title = matrix.get('name')
+    if title is not None and (not isinstance(title, str) or not title):
+        raise ValueError('matrix name must be non-empty text')
+    try:
+        name = _check_sheet_name(title) if title else name
+    except ValueError:
+        pass                                    # too long or with \/?*[]: for a sheet's name: the corner still says it
     z, x, y = (matrix.get(k) for k in ('z', 'x', 'y'))
     if (not isinstance(z, list) or not z or not isinstance(z[0], list) or not z[0]
             or len(z) * len(z[0]) > max_cells
@@ -519,7 +528,7 @@ def matrix_workbook(matrix, *, name='Matrix', max_cells=4096):
             item = dict(item or {})
             item['fill'] = paint
         return item
-    rows = [[None, *map(_matrix_label, x)]]
+    rows = [[_matrix_label(title) if title else None, *map(_matrix_label, x)]]
     for index, (label, row) in enumerate(zip(y, z, strict=True)):
         paint_row = paints[index] if paints is not None else (None,) * width
         rows.append([_matrix_label(label), *(cell(value, paint)
@@ -538,8 +547,9 @@ def matrix_from_workbook(spec, *, max_cells=4096):
     if (len(rows) < 2 or len(rows[0]) < 2 or (len(rows)-1)*(len(rows[0])-1) > max_cells
             or any(len(row) != len(rows[0]) for row in rows)):
         raise ValueError('expected a bounded labelled worksheet at B2')
-    if rows[0][0] and ('f' in rows[0][0] or rows[0][0].get('v') not in (None, '')):
-        raise ValueError('matrix workbook requires a blank A1 corner')
+    corner = (rows[0][0] or {}).get('v')
+    if rows[0][0] and ('f' in rows[0][0] or not isinstance(corner, (str, type(None)))):
+        raise ValueError('matrix workbook corner A1 is blank or the table name as text')
     height, width = len(rows)-1, len(rows[0])-1
     def label(cell):
         if cell and 'f' in cell:
@@ -564,4 +574,6 @@ def matrix_from_workbook(spec, *, max_cells=4096):
               'y': [label(row[0]) for row in rows[1:]]}
     if any(color is not None for row in colors for color in row):
         result['colors'] = colors
+    if corner:
+        result['name'] = _matrix_label(corner)['v']
     return result

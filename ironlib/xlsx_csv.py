@@ -72,8 +72,8 @@ def main(argv=None):
             if pair == ('.json', '.xlsx'):
                 matrix = parse_json(args.matrix.read_text(encoding='utf-8-sig'))
                 if (not isinstance(matrix, dict)
-                        or not {'z', 'x', 'y'} <= matrix.keys() <= {'z', 'x', 'y', 'colors'}):
-                    raise ValueError('expected a matrix object with only z, x, y and optional colors')
+                        or not {'z', 'x', 'y'} <= matrix.keys() <= {'z', 'x', 'y', 'colors', 'name'}):
+                    raise ValueError('expected a matrix object with only z, x, y and optional colors and name')
                 payload = write_matrix(matrix)
             elif pair == ('.xlsx', '.json'):
                 matrix = read_matrix(args.matrix.read_bytes())

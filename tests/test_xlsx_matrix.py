@@ -30,6 +30,29 @@ def test_matrix_formula_and_labels_roundtrip():
         assert b'dimension ref="A1:E4"' in archive.read("xl/worksheets/sheet1.xml")
 
 
+def test_matrix_name_is_the_corner_and_the_sheet_name_when_excel_takes_it():
+    """🏷️ The table's name stands in A1, where a labelled CSV keeps it; it names the sheet too unless Excel refuses it."""
+    matrix = {"name": "出欠", "x": ["朝", "夜"], "y": ["月"], "z": [[1, "=A1*2"]]}
+    sheet, = read_spec(write_matrix(matrix))["sheets"]
+    assert sheet["name"] == "出欠" and sheet["rows"][0][0] == {"v": "出欠"} and sheet["rows"][1][2] == {"f": "B2*2"}
+    assert read_matrix(write_matrix(matrix)) == matrix
+    assert json.loads(matrix_from_base64(matrix_to_base64(json.dumps(matrix)))) == matrix
+    for refused in ("売上/月", "x" * 32):                      # not a sheet's name: the corner still says it
+        named = matrix | {"name": refused}
+        sheet, = read_spec(write_matrix(named))["sheets"]
+        assert sheet["name"] == "Matrix" and sheet["rows"][0][0] == {"v": refused} and read_matrix(write_matrix(named)) == named
+    plain = {key: value for key, value in matrix.items() if key != "name"}
+    assert read_spec(write_matrix(plain))["sheets"][0]["rows"][0][0] is None and "name" not in read_matrix(write_matrix(plain))
+    for bad in ("", 3, None, ["出欠"]):
+        with pytest.raises(ValueError, match="matrix name|only z, x, y"):
+            write_matrix(plain | {"name": bad}) if bad is not None else write_matrix(plain | {"title": "出欠"})
+    spec = read_spec(write_matrix(plain))
+    for corner in ({"v": 3}, {"f": "1+1"}):                    # a number or a formula in the corner is not a name
+        spec["sheets"][0]["rows"][0][0] = corner
+        with pytest.raises(ValueError, match="corner A1"):
+            matrix_from_workbook(spec)
+
+
 def test_matrix_with_no_fill_table_keeps_prior_read_behavior():
     matrix = {"x": ["a"], "y": ["b"], "z": [[1]]}
     amended = io.BytesIO()

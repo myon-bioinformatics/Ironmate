@@ -125,7 +125,11 @@ Plotly/PSWB, preserving strings used as labels and missing values. Optional
 `colors` is a same-shaped rectangle of `#RRGGBB` or `null`: explicit cell paint
 independent of `z` values and formulas (recoloring never rewrites `z`). Omit
 `colors`, or use all `null`, when there is no paint; round-trips drop an
-all-null overlay. The formula grammar is the existing allowlist; only local
+all-null overlay. Optional `name` is the table's own name (non-empty text):
+it is written in the A1 corner, where a labelled CSV keeps it, and is the
+sheet's name too when Excel accepts it as one (1..31 characters, none of
+`\/?*[]:`); otherwise the sheet stays `Matrix` and the corner alone says it.
+`read_matrix` returns it from the corner. The formula grammar is the existing allowlist; only local
 relative references are accepted and references to the headers/outside the
 matrix are rejected. A matrix has at most 4096 data cells by default. Formula
 caches are not a calculation engine. Shared/array formulas are rejected rather

@@ -1881,7 +1881,88 @@ def _python_import_calls(source, tree):
     return result
 
 
-def python_call_references(source, *, names, argument_patterns=(), resolve_imports=False):
+def _python_call_context(tree):
+    """Annotate existing AST call sites; no binding, execution or purity inference."""
+    nodes = list(ast.walk(tree))
+    parents = {child: parent for parent in nodes for child in ast.iter_child_nodes(parent)}
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    comprehensions = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+    def location(node):
+        return {"line": node.lineno, "column": node.col_offset + 1}
+
+    def frame(node):
+        loops, guarded, scope = [], False, None
+        child, previous = node, None
+        while (parent := parents.get(child)) is not None:
+            if ((isinstance(parent, definitions) and child in parent.body)
+                    or (isinstance(parent, ast.Lambda) and child is parent.body)):
+                scope = parent
+                break
+            if ((isinstance(parent, (ast.For, ast.AsyncFor)) and child in parent.body)
+                    or (isinstance(parent, ast.While) and (child in parent.body or child is parent.test))):
+                loops.append({"kind": type(parent).__name__, **location(parent)})
+            if isinstance(parent, (ast.Try, ast.TryStar)) and child in parent.body and parent.handlers:
+                guarded = True
+            if isinstance(parent, comprehensions):
+                # The first iterable is evaluated once. The result, filters and
+                # subsequent generators are lexical repeated regions.
+                first = parent.generators[0]
+                if child is not first or previous is not first.iter:
+                    loops.append({"kind": type(parent).__name__, **location(parent)})
+            previous, child = child, parent
+        return scope, loops, guarded
+
+    # Index direct lexical argument uses in repeated regions once. A Name
+    # passed as an argument is not proof the callee invokes that function;
+    # this index intentionally does not infer bindings, aliases or reachability.
+    calls, argument_sites = {}, {}
+    site_limit = 32  # bounded per-call context; keep the observed lexical count
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        scope, loops, guarded = frame(node)
+        calls[node] = (scope, loops, guarded)
+        if not loops:
+            continue
+        names = {value.id for value in (*node.args, *(kw.value for kw in node.keywords))
+                 if isinstance(value, ast.Name)}
+        for name in names:
+            candidate = {"call": _python_dotted_name(node.func), **location(node), "loops": loops}
+            argument_sites.setdefault((scope, name), []).append(candidate)
+
+    def observe(node):
+        scope, loops, guarded = calls[node]
+        # Only a directly nested function definition in its enclosing function
+        # can be considered here. Same-spelling argument use is reported
+        # explicitly as lexical, never as a resolved callback call.
+        outer = parents.get(scope)
+        sites = ()
+        if (isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and isinstance(outer, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and scope in outer.body):
+            sites = argument_sites.get((outer, scope.name), ())
+        parent = parents.get(node)
+        if isinstance(parent, ast.Await):
+            parent = parents.get(parent)
+        ordered_sites = sorted(sites, key=lambda row: (row["line"], row["column"], row["call"]))
+        return {
+            "discarded_result": isinstance(parent, ast.Expr),
+            "try_body_with_handler": guarded,
+            "scope": None if scope is None else {
+                "kind": type(scope).__name__, "name": getattr(scope, "name", "<lambda>"),
+                **location(scope),
+            },
+            "lexical_loops": loops,
+            "lexical_function_argument_sites": ordered_sites[:site_limit],
+            "lexical_function_argument_site_count": len(ordered_sites),
+        }
+
+    return observe
+
+
+def python_call_references(source, *, names, argument_patterns=(), resolve_imports=False,
+                           include_context=False):
     """Find explicitly named Python calls and selected argument string constants.
 
     Names are exact lexical dotted spellings, not resolved bindings. Optional
@@ -1895,6 +1976,14 @@ def python_call_references(source, *, names, argument_patterns=(), resolve_impor
     Calls in annotations are excluded; unsupported compiler scopes raise
     ValueError. Import timing, object mutation, computed callables and paths
     are not inferred. No source is imported or executed.
+    With include_context=True, annotate selected sites with directly discarded
+    expression-statement result (including an awaited call), try-body handler,
+    enclosing lexical loops and same-spelling nested function argument sites
+    in outer loops. At most 32 sites are returned per call with the total
+    lexical site count, not a runtime count. These are review clues only:
+    passing a name is not proof of invoking the function, a loop does not
+    prove repetition, and ignored results may be intentional validation or
+    effects. No argument values, purity, costs or equal runtime inputs inferred.
     """
     names = _import_names(names)
     patterns = _globs(argument_patterns)
@@ -1902,8 +1991,11 @@ def python_call_references(source, *, names, argument_patterns=(), resolve_impor
         raise TypeError("source must be str or bytes")
     if type(resolve_imports) is not bool:
         raise TypeError("resolve_imports must be bool")
+    if type(include_context) is not bool:
+        raise TypeError("include_context must be bool")
     tree = ast.parse(source)
     resolved = _python_import_calls(source, tree) if resolve_imports else None
+    observe = _python_call_context(tree) if include_context else None
     rows = []
     for node in resolved if resolved is not None else ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -1925,6 +2017,8 @@ def python_call_references(source, *, names, argument_patterns=(), resolve_impor
                "column": node.col_offset + 1, "matched_literals": literals}
         if resolve_imports:
             row["spelling"] = spelling
+        if observe is not None:
+            row["context"] = observe(node)
         rows.append(row)
     return sorted(rows, key=lambda row: (row["line"], row["column"], row["name"]))
 
@@ -2691,12 +2785,14 @@ def discover_import_references(root=".", *, names, python_code_calls=(), include
 def discover_call_references(root=".", *, names, argument_patterns=(), include=("*.py",),
                              exclude_dirs=_DEFAULT_EXCLUDE, include_hidden=False,
                              max_files=5000, max_bytes=1_000_000, max_references=1000,
-                             resolve_imports=False):
+                             resolve_imports=False, include_context=False):
     """Reuse bounded Python source discovery for selected call sites."""
     names = _import_names(names)
     argument_patterns = _globs(argument_patterns)
     if type(resolve_imports) is not bool:
         raise TypeError("resolve_imports must be bool")
+    if type(include_context) is not bool:
+        raise TypeError("include_context must be bool")
     _limit(max_bytes, "max_bytes")
     _limit(max_references, "max_references")
     return _discover_python_rows(root, include=include, exclude_dirs=exclude_dirs,
@@ -2704,7 +2800,8 @@ def discover_call_references(root=".", *, names, argument_patterns=(), include=(
                                  max_bytes=max_bytes, max_rows=max_references, key="references",
                                  reader=lambda source: python_call_references(
                                      source, names=names, argument_patterns=argument_patterns,
-                                     resolve_imports=resolve_imports))
+                                     resolve_imports=resolve_imports,
+                                     include_context=include_context))
 
 
 def _discover_python_rows(root, *, include, exclude_dirs, include_hidden, max_files,
@@ -4117,6 +4214,8 @@ def main(argv=None):
                         help="--call-reference: select argument string constants; repeat for OR")
     parser.add_argument("--resolve-call-imports", action="store_true",
                         help="--call-reference: resolve unambiguous imported names through lexical scopes")
+    parser.add_argument("--call-context", action="store_true",
+                        help="--call-reference: annotate discarded results and lexical repetition clues (not runtime proof)")
     parser.add_argument("--python-code-call", action="append", metavar="NAME",
                         help="--retired-import: inspect literal Python -c source passed to this exact callable; repeat")
     parser.add_argument("--symbol-pattern", action="append", metavar="GLOB",
@@ -4193,6 +4292,8 @@ def main(argv=None):
         parser.error("--argument-pattern requires --call-reference")
     if args.resolve_call_imports and not args.call_reference:
         parser.error("--resolve-call-imports requires --call-reference")
+    if args.call_context and not args.call_reference:
+        parser.error("--call-context requires --call-reference")
     roots = args.root or ["."]
     try:
         if args.duplicate_symbols:
@@ -4227,7 +4328,8 @@ def main(argv=None):
             options = ({"names": args.retired_import, "python_code_calls": args.python_code_call or ()}
                        if args.retired_import else
                        {"names": args.call_reference, "argument_patterns": args.argument_pattern or (),
-                        "resolve_imports": args.resolve_call_imports})
+                        "resolve_imports": args.resolve_call_imports,
+                        "include_context": args.call_context})
             reports = [scan(
                 root, **options,
                 include=args.include if args.include is not None else ("*.py",),
@@ -4240,6 +4342,13 @@ def main(argv=None):
                     for row in report["references"]:
                         suffix = (" " + json.dumps(row["matched_literals"], ensure_ascii=True)
                                   if row.get("matched_literals") else "")
+                        if row.get("context"):
+                            info = row["context"]
+                            suffix += (" [discarded]" if info["discarded_result"] else " [used]")
+                            if info["try_body_with_handler"]:
+                                suffix += " [try-handler]"
+                            if info["lexical_loops"] or info["lexical_function_argument_sites"]:
+                                suffix += " [lexical repetition clue]"
                         print(f"{prefix}{row['path']}:{row['line']}: {row['kind']} {row['name']}{suffix}")
                     for key in ("errors", "skipped"):
                         for row in report[key]:

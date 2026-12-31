@@ -5,7 +5,7 @@ Markdown into them). A block is ``{kind: heading, level, text}``, ``{kind: text 
 ``{kind: item, depth, mark, text}``, ``{kind: table, rows}``, ``{kind: code, lang, text}`` or ``{kind: rule}``; every
 text is plain words. A heading, text, quote or item may also say its text in ``runs``: pieces ``{text}`` with ``bold``,
 ``italic``, ``strike``, ``code`` (true) and ``href`` (an http, https or mailto address) where they apply; a Word file
-keeps them, a workbook or a deck takes the plain ``text``. This module says them in Office's XML and knows nothing of
+keeps them (table cells can carry optional cell_runs aligned to rows), a workbook or a deck takes the plain ``text``. This module says them in Office's XML and knows nothing of
 pages, Markdown or a browser:
 
 * ``docx`` — a title, headings in Word's own heading styles, paragraphs, list items, tables, code in a fixed-width face;
@@ -51,6 +51,22 @@ def _words(value, name, limit):
     return _INVALID.sub("", value.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def _checked_runs(runs):
+    """Validate the existing native word-run vocabulary for any text or cell."""
+    if not isinstance(runs, list) or len(runs) > 5000 or not all(isinstance(run, dict) for run in runs):
+        raise ValueError("runs is a list of at most 5000 pieces")
+    checked = [{"text": _words(run.get("text"), "a run's text", 1 << 20),
+             **{name: True for name in ("bold", "italic", "strike", "code") if run.get(name) is True},
+             **({"href": run["href"]} if isinstance(run.get("href"), str) and len(run["href"]) <= 2048
+                and re.match(r"(?:https?://|mailto:)[^\s<>\"]+\Z", run["href"]) else {})}
+            for run in runs]
+    return [run for run in checked if run["text"]]
+
+
+def _styled_runs(runs):
+    return runs if any(run.keys() - {"text"} for run in runs) else None
+
+
 def page_blocks(blocks):
     """The blocks as this module writes them, or ValueError: at most 5000, 1 MiB of text in all, a table of at most
     1000 rows by 64 cells. Characters XML cannot carry are dropped; nothing else is changed."""
@@ -67,17 +83,29 @@ def page_blocks(blocks):
                     or any(not isinstance(row, list) or not 1 <= len(row) <= 64 for row in rows)):
                 raise ValueError("a table has 1 to 1000 rows of 1 to 64 cells")
             item = {"kind": kind, "rows": [[_words(cell, "a cell", 32767) for cell in row] for row in rows]}
+            cell_runs = block.get("cell_runs")
+            if cell_runs is not None:
+                if (not isinstance(cell_runs, list) or len(cell_runs) != len(rows)
+                        or any(not isinstance(run_row, list) or len(run_row) != len(row)
+                               for row, run_row in zip(rows, cell_runs))):
+                    raise ValueError("cell_runs must match table rows")
+                checked_cells = []
+                for row, run_row in zip(item["rows"], cell_runs):
+                    checked_row = []
+                    for text, runs in zip(row, run_row):
+                        if runs is not None:
+                            runs = _checked_runs(runs)
+                            if "".join(run["text"] for run in runs) != text:
+                                raise ValueError("cell runs must describe the same words as the table cell")
+                            runs = _styled_runs(runs)
+                        checked_row.append(runs)
+                    checked_cells.append(checked_row)
+                if any(cell is not None for row in checked_cells for cell in row):
+                    item["cell_runs"] = checked_cells
         elif kind in ("heading", "text", "quote", "item", "code"):
             runs = block.get("runs")
             if runs is not None and kind != "code":
-                if not isinstance(runs, list) or len(runs) > 5000 or not all(isinstance(run, dict) for run in runs):
-                    raise ValueError("runs is a list of at most 5000 pieces")
-                runs = [{"text": _words(run.get("text"), "a run's text", 1 << 20),
-                         **{name: True for name in ("bold", "italic", "strike", "code") if run.get(name) is True},
-                         **({"href": run["href"]} if isinstance(run.get("href"), str) and len(run["href"]) <= 2048
-                            and re.match(r"(?:https?://|mailto:)[^\s<>\"]+\Z", run["href"]) else {})} for run in runs]
-                runs = [run for run in runs if run["text"]]
-                runs = runs if any(run.keys() - {"text"} for run in runs) else None      # plain words need no runs
+                runs = _styled_runs(_checked_runs(runs))
             item = {"kind": kind, "text": _words(block["text"] if "text" in block or not block.get("runs") or kind == "code"
                                                  else "".join(str(run.get("text", "")) for run in block["runs"]),
                                                  "a block's text", 1 << 20)}
@@ -162,6 +190,21 @@ def _docx(blocks, title, saved, shown=True):
                 said += run(piece["text"], mine)
         return "<w:p>" + (f"<w:pPr>{layout}</w:pPr>" if layout else "") + said + "</w:p>"
 
+    styled_header = False
+
+    def table_cell(block, text, row, column):
+        nonlocal styled_header
+        runs = (block["cell_runs"][row][column]
+                if "cell_runs" in block and column < len(block["cell_runs"][row]) else None)
+        if runs:
+            # A header's baseline bold is a paragraph style, separate from
+            # the author's inline emphasis. Old plain header bytes stay as-is.
+            if row == 0:
+                styled_header = True
+            return para({"text": text, "runs": runs},
+                        '<w:pStyle w:val="TableCellHeader"/>' if row == 0 else "")
+        return para(text, props="<w:b/>" if row == 0 else "")
+
     body = [para(title, '<w:pStyle w:val="Title"/>')] if shown else []      # a page given no name starts with what it says
     for block in blocks:
         if block["kind"] == "heading":
@@ -182,8 +225,8 @@ def _docx(blocks, title, saved, shown=True):
             body.append(
                 f'<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>{edges}</w:tblBorders></w:tblPr>'
                 f'<w:tblGrid>{"<w:gridCol/>" * width}</w:tblGrid>' + "".join(
-                    "<w:tr>" + "".join(f'<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>{para(cell, props="<w:b/>" if n == 0 else "")}</w:tc>'
-                                       for cell in [*row, *[""] * (width - len(row))]) + "</w:tr>"
+                    "<w:tr>" + "".join(f'<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>{table_cell(block, cell, n, column)}</w:tc>'
+                                       for column, cell in enumerate([*row, *[""] * (width - len(row))])) + "</w:tr>"
                     for n, row in enumerate(block["rows"])) + "</w:tbl>")
         else:
             body.append(para(block))
@@ -199,6 +242,10 @@ def _docx(blocks, title, saved, shown=True):
                   f'<w:rPr><w:b/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>' for n, size in enumerate((36, 32, 28, 24, 22, 21), 1))
         + '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/>'
         '<w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:i/></w:rPr></w:style></w:styles>')
+    if styled_header:
+        styles = styles.removesuffix("</w:styles>") + (
+            '<w:style w:type="paragraph" w:styleId="TableCellHeader"><w:name w:val="Table cell header"/>'
+            '<w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style></w:styles>')
     document = (f'{_HEAD}<w:document xmlns:w="{w}" xmlns:r="{_REL}"><w:body>{"".join(body)}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
                 '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>')
     types = (f'{_HEAD}<Types xmlns="{_PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -392,6 +439,17 @@ def file_blocks(kind, data):
             elif child.tag in (w + "ins", w + "smartTag", w + "sdt", w + "sdtContent"):
                 yield from pieces(child, href, flip)
 
+    def visible_runs(read):
+        runs = []
+        for text, look, unseen in read:
+            if unseen or not text:
+                continue
+            if runs and {k: v for k, v in runs[-1].items() if k != "text"} == look:
+                runs[-1]["text"] += text
+            else:
+                runs.append({"text": text, **look})
+        return runs
+
     def paragraph(node):
         nonlocal title
         layout = node.find(w + "pPr")
@@ -405,14 +463,7 @@ def file_blocks(kind, data):
         quoted, fixed = re.search(r"\bquot", name), re.search(r"preformatted|plain text|\bcode\b", name)      # Word's and LibreOffice's names
         read = list(pieces(node, flip="bold" if headed else "italic" if quoted else ""))
         hidden = "".join(text for text, _, unseen in read if unseen)
-        runs = []
-        for text, look, unseen in read:
-            if unseen or not text:
-                continue
-            if runs and {k: v for k, v in runs[-1].items() if k != "text"} == look:
-                runs[-1]["text"] += text
-            else:
-                runs.append({"text": text, **look})
+        runs = visible_runs(read)
         text = "".join(run["text"] for run in runs)
         listed = layout.find(w + "numPr") if layout is not None else None
         if name == "title" and title is None:
@@ -460,19 +511,39 @@ def file_blocks(kind, data):
                 yield from table_children(child, tag)
 
     def read_table(table):
-        rows, nested = [], []
+        rows, cell_runs, nested = [], [], []
         for row in table_children(table, "tr"):
-            cells = []
+            cells, styles_row = [], []
             for cell in table_children(row, "tc"):
-                cells.append("\n".join(
-                    "".join(text for text, _, unseen in pieces(para) if not unseen)
-                    for para in table_children(cell, "p")).strip())
+                read = []
+                for n, para in enumerate(table_children(cell, "p")):
+                    if n:
+                        read.append(("\n", {}, False))
+                    explicit_header = val(para.find(w + "pPr"), "w:pStyle") == "TableCellHeader"
+                    for text, look, unseen in pieces(para):
+                        if not rows and not explicit_header:
+                            look.pop("bold", None)   # ordinary header baseline, not authored emphasis
+                        read.append((text, look, unseen))
+                runs = visible_runs(read)
+                while runs and not runs[0]["text"].lstrip():
+                    runs.pop(0)
+                while runs and not runs[-1]["text"].rstrip():
+                    runs.pop()
+                if runs:
+                    runs[0]["text"] = runs[0]["text"].lstrip()
+                    runs[-1]["text"] = runs[-1]["text"].rstrip()
+                cells.append("".join(run["text"] for run in runs))
+                styles_row.append(_styled_runs(runs))
                 nested.extend(table_children(cell, "tbl"))
             if cells:
                 rows.append(cells[:64])
-        rows = rows[:1000]
+                cell_runs.append(styles_row[:64])
+        rows, cell_runs = rows[:1000], cell_runs[:1000]
         if rows:
-            blocks.append({"kind": "table", "rows": rows})
+            block = {"kind": "table", "rows": rows}
+            if any(cell is not None for row in cell_runs for cell in row):
+                block["cell_runs"] = cell_runs
+            blocks.append(block)
         for inner in nested:                              # a table inside a cell stays its own table, after the frame
             read_table(inner)
 

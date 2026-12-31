@@ -4,11 +4,11 @@
     {
       "repository": "myon-bioinformatics/markdown",
       "ref": "main",
-      "commit": "e8ec4384687036c74411ffe8ed06e9976661e844",
+      "commit": "69573346ceca82f21c79732c27b3c3edf3b60190",
       "source": "markdown.py",
       "destination": "vendor/markdown.py",
-      "blob_sha": "c2bd43a4f17185fc865720400183397adf3e505a",
-      "sha256": "a907dd551ddf946ffee82bf740866f54dcaee354407a1624551ca5320c5a1635"
+      "blob_sha": "b22d71a074c9c123c484143ff6e0f3bb16cd0257",
+      "sha256": "059895614434667091799e9d833213173018fbb32b52879d5259bb7b1d4468cf"
     },
     {
       "repository": "myon-bioinformatics/markdown",

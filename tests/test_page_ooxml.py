@@ -286,3 +286,31 @@ def test_native_table_runs_keep_code_words_and_other_inline_styles():
         [None, None], [[{"text": "different", "code": True}], None], [None, None], [None, None]]):
         with pytest.raises(ValueError):
             u.page_blocks([{**rich, "cell_runs": bad}])
+
+
+def test_vendored_markdown_native_table_runs_roundtrip_word_without_reinterpretation():
+    from ironlib.vendor_loader import load_vendored
+    markdown = load_vendored("ironmate_markdown", "vendor/markdown.py")
+    assert Path(markdown.__file__).resolve() == ROOT / "vendor/markdown.py"
+    tick = chr(96)
+    source = (
+        "| code | math |\n| --- | --- |\n| " + tick + "$x_T / x_B$" + tick + " | $x_T / x_B$ |\n"
+        "| **太字** *斜体* ~~消し~~ | [参照](https://example.test/) |\n"
+        "| 101325 Pa | 0.5 |\n"
+    )
+    blocks = markdown.markdown_to_blocks(source)
+    block, = blocks
+    assert block["rows"][1] == ["$x_T / x_B$", "$x_T / x_B$"]
+    assert block["cell_runs"][1] == [[{"text": "$x_T / x_B$", "code": True}], None]
+    assert block["cell_runs"][3] == [None, None]
+    data = u.page_bytes("docx", blocks)
+    restored = u.file_blocks("docx", data)["blocks"]
+    assert restored == blocks and u.page_bytes("docx", restored) == data
+    text = markdown.blocks_to_markdown(restored)
+    html = markdown.markdown_to_html(text)
+    assert html == markdown.markdown_to_html(source)
+    assert html.count("<code>$x_T / x_B$</code>") == 1
+    assert "<td>$x_T / x_B$</td>" in html
+    plain = [{"kind": "table", "rows": block["rows"]}]
+    for kind in ("xlsx", "pptx"):
+        assert u.page_bytes(kind, blocks) == u.page_bytes(kind, plain)

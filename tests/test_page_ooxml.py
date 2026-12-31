@@ -254,3 +254,35 @@ def test_a_file_word_itself_wrote_is_read_by_what_it_shows():
             u.file_blocks("docx", bad)
     with pytest.raises(ValueError, match="only a docx"):
         u.file_blocks("pptx", u.page_bytes("pptx", [], "t"))
+
+
+def test_native_table_runs_keep_code_words_and_other_inline_styles():
+    rows = [["code", "title"], ["$x_T / x_B$", "$x_T / x_B$"], ["bold / italic / strike", "link"], ["101325 Pa", "0.5"]]
+    cell_runs = [
+        [[{"text": "code", "code": True}], [{"text": "title", "bold": True}]],
+        [[{"text": "$x_T / x_B$", "code": True}], None],
+        [[{"text": "bold", "bold": True}, {"text": " / "}, {"text": "italic", "italic": True},
+          {"text": " / "}, {"text": "strike", "strike": True}], [{"text": "link", "href": "https://example.test/"}]],
+        [None, None],
+    ]
+    rich = {"kind": "table", "rows": rows, "cell_runs": cell_runs}
+    plain = {"kind": "table", "rows": rows}
+    data = u.page_bytes("docx", [rich])
+    opened = u.file_blocks("docx", data)
+    assert opened == {"title": "", "blocks": [rich]}
+    assert u.page_bytes("docx", opened["blocks"]) == data
+    assert u.file_blocks("docx", u.page_bytes("docx", [plain]))["blocks"] == [plain]
+    xml = parts(data)["word/document.xml"]
+    assert xml.count('w:ascii="Consolas"') == 2
+    assert xml.count("$x_T / x_B$") == 2 and xml.count("<w:hyperlink ") == 1
+    assert "TableCellHeader" in xml and "TableCellHeader" in parts(data)["word/styles.xml"]
+    for kind in ("xlsx", "pptx"):
+        assert u.page_bytes(kind, [rich]) == u.page_bytes(kind, [plain])
+    # Unsafe runs cannot invent external hyperlink targets.
+    unsafe = {**rich, "cell_runs": [[None, None], [None, None],
+        [None, [{"text": "link", "href": "javascript:alert(1)"}]], [None, None]]}
+    assert u.page_blocks([unsafe]) == [plain]
+    for bad in ([], [[None, None]] * 3, [None] * 4, [
+        [None, None], [[{"text": "different", "code": True}], None], [None, None], [None, None]]):
+        with pytest.raises(ValueError):
+            u.page_blocks([{**rich, "cell_runs": bad}])

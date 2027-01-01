@@ -108,9 +108,20 @@ def _local_rename_sites(source, tree, original, names, scope):
             raise ValueError("scope rename cannot rewrite this binding or annotation")
     lines = original.split("\n")
     # AST columns are UTF-8 byte offsets; tokenizer columns are characters.
-    return {(part.lineno, len(lines[part.lineno - 1].encode("utf-8")
-                              [:part.col_offset].decode("utf-8")))
-            for part in parts if isinstance(part, ast.Name) and part.id in names}
+    # Visit byte offsets in physical order so a long generated line is
+    # encoded once and each UTF-8 prefix segment is decoded at most once.
+    positions = sorted({(part.lineno, part.col_offset) for part in parts
+                        if isinstance(part, ast.Name) and part.id in names})
+    sites = set()
+    previous_line = 0
+    for line, offset in positions:
+        if line != previous_line:
+            encoded = lines[line - 1].encode("utf-8")
+            previous_line, previous_offset, column = line, 0, 0
+        column += len(encoded[previous_offset:offset].decode("utf-8"))
+        sites.add((line, column))
+        previous_offset = offset
+    return sites
 
 
 def _decode_mutation_source(source):
@@ -250,26 +261,31 @@ def _delete_python_statements(source, definitions=None, imports=None):
                 or len(set(names)) != len(names)):
             raise ValueError("expected unique explicit Python " + kind + " names")
     try:
-        compile(source, "<xprobe-deletion-source>", "exec", dont_inherit=True)
         tree = ast.parse(source)
+        compile(tree, "<xprobe-deletion-source>", "exec", dont_inherit=True)
     except SyntaxError as exc:
         raise ValueError("deletion source does not compile") from exc
     try:
         original, encoding = _decode_mutation_source(source)
         lines = list(io.StringIO(original, newline=""))
+        # Index only requested names in one pass, retaining declaration order
+        # for validation and one match per statement even for repeated aliases.
+        definition_sites = {name: [] for name in definitions or ()}
+        import_sites = {name: [] for name in imports or ()}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name in definition_sites:
+                    definition_sites[node.name].append(node)
+            elif import_sites and isinstance(node, (ast.Import, ast.ImportFrom)):
+                for name in {alias.asname or alias.name.split(".", 1)[0] for alias in node.names}:
+                    if name in import_sites:
+                        import_sites[name].append(node)
         removed = []
-        for name in definitions or ():
-            matches = [node for node in tree.body
-                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                       and node.name == name]
+        for name, matches in definition_sites.items():
             if len(matches) != 1:
                 raise ValueError("expected one top-level definition: " + name)
             removed.append(matches[0])
-        for name in imports or ():
-            matches = [node for node in tree.body
-                       if isinstance(node, (ast.Import, ast.ImportFrom))
-                       and any((alias.asname or alias.name.split(".", 1)[0]) == name
-                               for alias in node.names)]
+        for name, matches in import_sites.items():
             if (len(matches) != 1 or len(matches[0].names) != 1
                     or (isinstance(matches[0], ast.ImportFrom)
                         and matches[0].level == 0
@@ -289,7 +305,8 @@ def _delete_python_statements(source, definitions=None, imports=None):
                 line = lines[index]
                 lines[index] = line[len(line.rstrip("\r\n")):]
         candidate = "".join(lines).encode(encoding)
-        expected = ast.Module(body=[node for node in tree.body if node not in removed],
+        removed_sites = set(removed)
+        expected = ast.Module(body=[node for node in tree.body if node not in removed_sites],
                               type_ignores=tree.type_ignores)
         candidate_tree = ast.parse(candidate)
         if ast.dump(candidate_tree) != ast.dump(expected):
@@ -298,7 +315,7 @@ def _delete_python_statements(source, definitions=None, imports=None):
         # the module docstring without changing the remaining AST nodes.
         if ast.get_docstring(tree, clean=False) != ast.get_docstring(candidate_tree, clean=False):
             raise ValueError("deletion changes module docstring")
-        compile(candidate, "<xprobe-deletion-candidate>", "exec", dont_inherit=True)
+        compile(candidate_tree, "<xprobe-deletion-candidate>", "exec", dont_inherit=True)
         return candidate
     except SyntaxError as exc:
         raise ValueError("deletion candidate does not compile") from exc
@@ -313,6 +330,7 @@ def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_ord
     statement about execution or mutation effectiveness.
     """
     from hashlib import sha256
+    from heapq import nsmallest
     from itertools import combinations
     from math import comb
 
@@ -339,7 +357,13 @@ def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_ord
     selected = []
     if combination_count:
         combos = (group for size in sizes for group in combinations(names, size))
-        selected = sorted(combos, key=order)[:combination_count]
+        # Sparse selection needs only the best requested ranks, not a full
+        # sorted catalog. For dense selection keep the faster full sort.
+        # Both paths use exactly the same stable key (including tie-breaks).
+        if combination_count <= combo_total // 8:
+            selected = nsmallest(combination_count, combos, key=order)
+        else:
+            selected = sorted(combos, key=order)[:combination_count]
     cases = [(name,) for name in names] + selected
     return {"schema": "xprobe-relocation-factors/1", "seed": seed,
             "max_order": max_order, "combination_count": combination_count,
@@ -551,14 +575,23 @@ def _relocation_probe(root, files, *, observe, max_bytes,
     if python_renames is not None:
         if not isinstance(python_renames, dict) or not python_renames:
             raise ValueError("python_renames must be a nonempty mapping")
-        for name, names in python_renames.items():
+        for name in python_renames:
             if name not in snapshots or not name.endswith(".py"):
                 raise ValueError("rename file must be a declared Python source")
+        # Unchanged files and completed renames form a monotone lower bound
+        # on candidate size. Do not retain more oversized results or process
+        # further files after that bound exceeds the declared aggregate limit.
+        # Unprocessed originals are deliberately excluded: later renames can
+        # shrink them enough to offset earlier growth.
+        remaining_mutated = max_bytes - sum(
+            len(data) for name, (data, _) in mutated.items() if name not in python_renames)
+        for name, names in python_renames.items():
             data, mode = snapshots[name]
             scope = (python_rename_scopes or {}).get(name)
             mutated[name] = (rename_python_names(data, names, max_bytes=max_bytes, scope=scope), mode)
-        if sum(len(data) for data, _ in mutated.values()) > max_bytes:
-            raise ValueError("mutated files exceed max_bytes")
+            remaining_mutated -= len(mutated[name][0])
+            if remaining_mutated < 0:
+                raise ValueError("mutated files exceed max_bytes")
 
     def stage(workspace, layout, contents):
         placements = {}
@@ -1885,6 +1918,11 @@ def _python_call_context(tree):
     """Annotate existing AST call sites; no binding, execution or purity inference."""
     nodes = list(ast.walk(tree))
     parents = {child: parent for parent in nodes for child in ast.iter_child_nodes(parent)}
+    # Parsed statement nodes have one parent; index body edges once instead
+    # of scanning the same statement lists for each selected call.
+    body_children = {child for parent in nodes
+                     if isinstance(body := getattr(parent, "body", None), list)
+                     for child in body}
     definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     comprehensions = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
@@ -1895,14 +1933,15 @@ def _python_call_context(tree):
         loops, guarded, scope = [], False, None
         child, previous = node, None
         while (parent := parents.get(child)) is not None:
-            if ((isinstance(parent, definitions) and child in parent.body)
+            if ((isinstance(parent, definitions) and child in body_children)
                     or (isinstance(parent, ast.Lambda) and child is parent.body)):
                 scope = parent
                 break
-            if ((isinstance(parent, (ast.For, ast.AsyncFor)) and child in parent.body)
-                    or (isinstance(parent, ast.While) and (child in parent.body or child is parent.test))):
+            if ((isinstance(parent, (ast.For, ast.AsyncFor))
+                    and (child in body_children or child is parent.target))
+                    or (isinstance(parent, ast.While) and (child in body_children or child is parent.test))):
                 loops.append({"kind": type(parent).__name__, **location(parent)})
-            if isinstance(parent, (ast.Try, ast.TryStar)) and child in parent.body and parent.handlers:
+            if isinstance(parent, (ast.Try, ast.TryStar)) and child in body_children and parent.handlers:
                 guarded = True
             if isinstance(parent, comprehensions):
                 # The first iterable is evaluated once. The result, filters and
@@ -1931,21 +1970,30 @@ def _python_call_context(tree):
             candidate = {"call": _python_dotted_name(node.func), **location(node), "loops": loops}
             argument_sites.setdefault((scope, name), []).append(candidate)
 
+    # Multiple selected calls in the same nested function share this observation.
+    ordered_argument_sites = {}
+
     def observe(node):
         scope, loops, guarded = calls[node]
         # Only a directly nested function definition in its enclosing function
         # can be considered here. Same-spelling argument use is reported
         # explicitly as lexical, never as a resolved callback call.
         outer = parents.get(scope)
-        sites = ()
+        sites, site_count = [], 0
         if (isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and isinstance(outer, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and scope in outer.body):
-            sites = argument_sites.get((outer, scope.name), ())
+                and scope in body_children):
+            key = (outer, scope.name)
+            if key not in ordered_argument_sites:
+                raw = argument_sites.get(key, ())
+                ordered_argument_sites[key] = (
+                    sorted(raw, key=lambda row: (row["line"], row["column"], row["call"]))[:site_limit],
+                    len(raw),
+                )
+            sites, site_count = ordered_argument_sites[key]
         parent = parents.get(node)
         if isinstance(parent, ast.Await):
             parent = parents.get(parent)
-        ordered_sites = sorted(sites, key=lambda row: (row["line"], row["column"], row["call"]))
         return {
             "discarded_result": isinstance(parent, ast.Expr),
             "try_body_with_handler": guarded,
@@ -1954,8 +2002,8 @@ def _python_call_context(tree):
                 **location(scope),
             },
             "lexical_loops": loops,
-            "lexical_function_argument_sites": ordered_sites[:site_limit],
-            "lexical_function_argument_site_count": len(ordered_sites),
+            "lexical_function_argument_sites": sites.copy(),
+            "lexical_function_argument_site_count": site_count,
         }
 
     return observe
@@ -2387,25 +2435,24 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
              ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
     sites = []
 
-    def main_guard(node):
-        return any(isinstance(part, ast.Constant) and part.value == "__main__"
-                   for part in ast.walk(node))
-
     def visit(node, owner=None, key=None):
+        # Fold the guard exclusion into the existing postorder traversal.
+        # |= visits every child even after finding a protected literal.
+        has_main = isinstance(node, ast.Constant) and node.value == "__main__"
         for field, value in ast.iter_fields(node):
             if isinstance(value, ast.AST):
-                visit(value, node, field)
+                has_main |= visit(value, node, field)
             elif isinstance(value, list):
                 for index, item in enumerate(value):
                     if isinstance(item, ast.AST):
-                        visit(item, value, index)
+                        has_main |= visit(item, value, index)
         kind, replacement = None, None
         if (isinstance(node, ast.Compare) and len(node.ops) == 1
-                and type(node.ops[0]) in flips and not main_guard(node)):
+                and type(node.ops[0]) in flips and not has_main):
             kind = "compare"
             replacement = ast.Compare(left=node.left, ops=[flips[type(node.ops[0])]()],
                                       comparators=node.comparators)
-        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not) and not main_guard(node):
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not) and not has_main:
             kind, replacement = "not", node.operand
         elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
               and node.value != "__main__" and node is not doc):
@@ -2422,6 +2469,7 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
             if kind != "not":
                 replacement = ast.fix_missing_locations(ast.copy_location(replacement, node))
             sites.append((kind, owner, key, node, replacement))
+        return has_main
 
     def put(owner, key, value):
         if isinstance(owner, list):

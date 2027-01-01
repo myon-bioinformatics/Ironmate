@@ -386,7 +386,8 @@ def main(argv=None):
             from ontolib import shacl
             result = shacl.check(rdf, ontology.read_graph(args.shapes), inference=args.inference)
             print(_dump(result, args.format))
-            return 0 if result["conforms"] else 1
+            # 0 conforms / 1 violation / 2 input error (unknown sh: term).
+            return 2 if result.get("error") else (0 if result["conforms"] else 1)
         from ontolib import knowledgegraph as kg
 
         graph = _read_graph(args.graph)

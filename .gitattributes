@@ -9,5 +9,4 @@ vendor/BrowserTestKit-LICENSE -text
 # vendor.lock.json pins sha256 of exact bytes; never convert line endings (Windows core.autocrlf).
 vendor/** -text
 AGENTS.md -text
-tests/fixtures/markdown-slide-split.json -text
 ironlib/math-notation.toon -text

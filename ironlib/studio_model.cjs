@@ -131,7 +131,7 @@ const IronmateSlides = (function (shell) {
   return { SCHEMA, LIMIT, validate, deckText, edit, isNative, pptxRequest, layerPng };
 })(IronmateSlideShell);
 
-// markdown.split_slides is the syntax contract; tests/fixtures/markdown-slide-split.json supplies shared cases.
+// markdown.split_slides is the syntax contract; markdown/fixtures/contracts/slide-split.json supplies its canonical cases.
 // Input limits and layout remain in openMarkdown, after this browser-independent split.
 function splitMarkdownSlides(source) {
   let lines = source.split(/\r\n|[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/);

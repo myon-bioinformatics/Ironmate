@@ -213,7 +213,7 @@ def parse_json_or_toon(source, *, preserve_numbers=False):
         return parse_toon(text, preserve_numbers=preserve_numbers)
 
 
-def dump_toon(value, *, delimiter=",", list_over=None):
+def dump_toon(value, *, delimiter=",", list_over=None, require_native_types=False):
     """Write one JSON value as a TOON document, refusing anything that would not read back as the same value.
 
     delimiter ("," "\\t" or "|") separates array items and table cells; a tab is the most compact for tables of
@@ -221,11 +221,20 @@ def dump_toon(value, *, delimiter=",", list_over=None):
     list_over (characters, default None = the codec's own forms, byte for byte) writes an inline array or a table
     whose header or row line would be longer than that as a list instead: one "- " item per line, so long text
     stays readable and diffs line by line (0 lists every non-empty array and table).
+
+    The canonical codec may write an integral float as an integer token. By default
+    the writer retains the canonical numeric-value contract and its existing bytes.
+    require_native_types=True also requires identical Python types, object order
+    and float bits (including signed zero). It refuses lossy native TOON; use
+    project_typed_json(source) for exact JSON number tokens and typed restoration.
+    This option does not preserve the spelling of numbers already parsed to float.
     """
     if delimiter not in (",", "\t", "|"):
         raise ValueError("TOON delimiter must be a comma, a tab or a pipe")
     if list_over is not None and (type(list_over) is not int or list_over < 0):
         raise ValueError("list_over must be None or a character count of 0 or more")
+    if type(require_native_types) is not bool:
+        raise ValueError("require_native_types must be a boolean")
     with _limits("TOON"):
         _check_model(value)
         if list_over is None:
@@ -235,8 +244,11 @@ def dump_toon(value, *, delimiter=",", list_over=None):
             encoder.limit = list_over
             encoder.root(value)
             text = "\n".join(encoder.lines)
-        if parse_toon(text) != value:
+        restored = parse_toon(text)
+        if restored != value:
             raise ValueError("value does not round-trip through TOON")
+        if require_native_types and not _same_native_model(value, restored):
+            raise ValueError("native types do not round-trip through TOON; use project_typed_json for JSON source")
     return text if text.endswith("\n") or not text else text + "\n"
 
 
@@ -385,6 +397,8 @@ def project_typed_json(source):
     The lexical digest binds normalized compact JSON with exact numeric tokens, key order,
     structure and strings. The source digest additionally binds the original UTF-8 bytes;
     an existing consumer formatter can verify byte identity with verify_projected_json().
+    Canonical TOON may change integral float tokens to integers or erase the sign
+    of negative zero; the number annotations restore the original types and tokens.
     Arbitrary source whitespace or string escape spelling is not duplicated in this schema.
     """
     source_text = _text(source, "JSON")

@@ -1,8 +1,4 @@
-import copy
-import json
-import math
-import random
-import struct
+import copy, json, math, random, struct, unittest
 
 import pytest
 
@@ -121,3 +117,108 @@ def test_shared_projection_functions_use_the_existing_public_module_namespace():
     from ironlib import json_structure
     assert {"project_typed_json", "restore_typed_json", "typed_json_text", "verify_projected_json"} <= set(json_structure.__all__)
     assert {"parse_json", "parse_toon", "dump_toon"} <= set(json_structure.__all__)
+
+
+class ToonNumericContract(unittest.TestCase):
+    def test_canonical_numeric_boundaries(self):
+        cases = [
+            (0.0, "0", int), (-0.0, "0", int), (292163.0, "292163", int),
+            (-292163.0, "-292163", int), (float(2**60), str(2**60), int),
+            (float(2**53 + 2), str(2**53 + 2), int),
+            (1e20, "100000000000000000000", int),
+            (math.nextafter(1e21, 0.0), str(int(math.nextafter(1e21, 0.0))), int),
+            (1e21, "1e+21", float), (-1e21, "-1e+21", float),
+            (1e-6, "0.000001", float), (1e-7, "1e-7", float),
+            (math.ulp(0.0), "5e-324", float), (1.25, "1.25", float),
+            (9007199254740993, "9007199254740993", int),
+        ]
+        for value, expected, kind in cases:
+            with self.subTest(value=value, expected=expected):
+                text = dump_toon(value)
+                self.assertEqual(text, expected + "\n")
+                self.assertEqual(parse_toon(text, preserve_numbers=True), (expected,))
+                actual = parse_toon(text)
+                self.assertEqual(actual, value)
+                self.assertIs(type(actual), kind)
+                if type(value) is kind:
+                    self.assertEqual(dump_toon(value, require_native_types=True), text)
+                else:
+                    with self.assertRaisesRegex(ValueError, "native types"):
+                        dump_toon(value, require_native_types=True)
+
+    def test_strict_recurses_all_forms_without_changing_default(self):
+        for delimiter in (",", "\t", "|"):
+            for limit in (None, 0, 14, 1000):
+                for value in (
+                    {"a": 0.0}, [292163.0, 292163],
+                    {"rows": [{"n": 0.0, "s": "0.0"}, {"n": 1, "s": "1"}]},
+                    {"keyed": {"first": {"n": -0.0}, "second": {"n": 2}}},
+                    {"mixed": [True, 1, False, -0.0, "0.0", None, [1.25]]},
+                ):
+                    with self.subTest(delimiter=delimiter, limit=limit, value=value):
+                        self.assertEqual(parse_toon(dump_toon(value, delimiter=delimiter, list_over=limit)), value)
+                        with self.assertRaisesRegex(ValueError, "native types"):
+                            dump_toon(value, delimiter=delimiter, list_over=limit, require_native_types=True)
+                clean = {"a": [True, 1, False, 0, "0.0", None, 1.25, 1e21]}
+                self.assertEqual(dump_toon(clean, delimiter=delimiter, list_over=limit, require_native_types=True),
+                                 dump_toon(clean, delimiter=delimiter, list_over=limit))
+
+    def test_typed_round_trip_restores_lexemes_and_float_bits(self):
+        source = r'{"rows":[{"n":0.0,"s":"0.0"},{"n":292163.0,"s":"292163.0"}],"nested":[-0.0,-0,1,1.0,1e0,1.2500E+02,1e-06,1e-7,1e21,9007199254740993,1152921504606846976.0,5e-324,1e-999,true,false,null,"1e0"]}'
+        original = parse_json(source)
+        exact = parse_json(source, preserve_numbers=True)
+        for delimiter in (",", "\t", "|"):
+            for limit in (None, 0, 80):
+                with self.subTest(delimiter=delimiter, limit=limit):
+                    document = project_typed_json(source)
+                    text = dump_toon(document, delimiter=delimiter, list_over=limit, require_native_types=True)
+                    decoded = parse_toon(text)
+                    self.assertEqual(restore_typed_json(decoded, preserve_numbers=True), exact)
+                    self.assertEqual(typed_json_text(decoded), source)
+                    self.assertTrue(verify_projected_json(decoded, source))
+                    # JSON serialization independently checks bool/int/float, signed zero and nesting.
+                    self.assertEqual(json.dumps(restore_typed_json(decoded)), json.dumps(original))
+                    self.assertEqual(math.copysign(1, restore_typed_json(decoded)["nested"][0]), -1)
+        for source in ("0.0", "-0", "-0.0", "1.2300e+02", "1e-999"):
+            document = parse_toon(dump_toon(project_typed_json(source), require_native_types=True))
+            self.assertEqual(typed_json_text(document), source)
+
+    def test_lexemes_not_source_whitespace_or_string_escapes(self):
+        source = r'{ "x" : 1.2500E+02, "s" : "\u0061" }'
+        result = parse_toon(dump_toon(project_typed_json(source), require_native_types=True))
+        self.assertEqual(typed_json_text(result), '{"x":1.2500E+02,"s":"a"}')
+        self.assertTrue(verify_projected_json(result, source))
+        with self.assertRaisesRegex(ValueError, "source digest"):
+            verify_projected_json(result, typed_json_text(result))
+
+    def test_invalid_modes_inputs_and_annotation_tampering(self):
+        for invalid in (None, 1, 0, "true", []):
+            with self.assertRaisesRegex(ValueError, "require_native_types"):
+                dump_toon(1, require_native_types=invalid)
+        for invalid in (math.nan, math.inf, -math.inf, ("0.0",), {1: "x"}):
+            for strict in (True, False):
+                with self.assertRaises(ValueError):
+                    dump_toon(invalid, require_native_types=strict)
+        for raw in ("1e999", "NaN", '{"x":0,"x":1}'):
+            with self.assertRaises(ValueError):
+                project_typed_json(raw)
+        for token in ("1.0", "NaN", "0", " 0.0", '"0.0"'):
+            doc = project_typed_json('{"x":0.0}')
+            doc["number_tokens"][0]["token"] = token
+            with self.assertRaises(ValueError):
+                restore_typed_json(doc)
+
+    def test_seeded_finite_binary64_samples(self):
+        rng = random.Random(231)
+        for _ in range(512):
+            value = struct.unpack(">d", rng.getrandbits(64).to_bytes(8, "big"))[0]
+            if not math.isfinite(value):
+                continue
+            decoded = parse_toon(dump_toon(value))
+            self.assertEqual(decoded, value)
+            if type(decoded) is float:
+                self.assertEqual(decoded.hex(), value.hex())
+                self.assertEqual(parse_toon(dump_toon(value, require_native_types=True)).hex(), value.hex())
+            else:
+                with self.assertRaisesRegex(ValueError, "native types"):
+                    dump_toon(value, require_native_types=True)
